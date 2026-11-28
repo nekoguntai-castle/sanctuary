@@ -31,7 +31,7 @@ on:
     types: [checks_requested]
 
   push:
-    branches: [main]
+    branches: [main, 'gitea-mq/*']
 
 env:
   GIT_CONFIG_COUNT: '1'
