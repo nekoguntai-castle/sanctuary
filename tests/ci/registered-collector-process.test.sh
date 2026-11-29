@@ -53,6 +53,8 @@ grep -Fq 'coproc SANCTUARY_BACKEND' scripts/ci/run-browser-e2e-subject.sh
 grep -Fq -- '--import "$SCRIPT_DIR/registered-start-gate.mjs"' \
   scripts/ci/run-browser-e2e-subject.sh
 grep -Fq 'registered-collector-process.sh" register' scripts/ci/run-browser-e2e-subject.sh
+grep -Fq 'browser-e2e-backend' scripts/ci/run-browser-e2e-subject.sh
+grep -Fq 'browser-e2e-preview' scripts/ci/run-browser-e2e-subject.sh
 grep -Fq 'registered-collector-process.sh" terminal' scripts/ci/run-browser-e2e-subject.sh
 grep -Fq "trap 'exit 143' TERM" scripts/ci/run-browser-e2e-subject.sh
 
@@ -120,6 +122,12 @@ cleanup_live_test() {
   fi
   if [[ -n ${cancel_root:-} && -d $cancel_root ]]; then
     rm -rf -- "$cancel_root"
+  fi
+  if [[ -n ${dual_root:-} && -d $dual_root ]]; then
+    rm -rf -- "$dual_root"
+  fi
+  if [[ -n ${dual_failure_root:-} && -d $dual_failure_root ]]; then
+    rm -rf -- "$dual_failure_root"
   fi
   return "$status"
 }
@@ -204,5 +212,52 @@ jq -e '.state == "no_op" and .resourceCounts.total == 0' \
   "$cancel_root/artifacts/final-upload.json" >/dev/null
 rm -rf -- "$cancel_root"
 cancel_root=''
+
+dual_root=$(mktemp -d "${TMPDIR:-/tmp}/sanctuary-registered-collector-dual.XXXXXX")
+chmod 700 "$dual_root"
+dual_pid_output="$dual_root/collector.pid"
+SANCTUARY_LOCAL_CLEANUP_AUTHORITY=1 \
+SANCTUARY_LOCAL_CLEANUP_RUN_ID="registered-collector-dual-$$" \
+SANCTUARY_CI_TEMP_DIR_OVERRIDE="$dual_root" \
+  scripts/ci/cleanup-ci-callsite.sh run \
+    --lane registered-collector-dual-test \
+    --runtime "$dual_root/runtime" \
+    --artifact-dir "$dual_root/artifacts" \
+    --engine host \
+    --checkout-root "$PROJECT_ROOT" \
+    -- tests/ci/registered-collector-subject.sh "$dual_pid_output" dual-fifo
+dual_first_pid=$(<"$dual_pid_output")
+dual_second_pid=$(<"${dual_pid_output}.second")
+if process_is_runnable "$dual_first_pid" || process_is_runnable "$dual_second_pid"; then
+  echo "Dual registered collectors remain runnable after coordinator receipt: $dual_first_pid $dual_second_pid" >&2
+  exit 1
+fi
+jq -e '.state == "cleaned" and .resourceCounts.cleaned == 2 and .resultCounts.cleaned == 2' \
+  "$dual_root/artifacts/final-upload.json" >/dev/null
+rm -rf -- "$dual_root"
+dual_root=''
+
+dual_failure_root=$(mktemp -d "${TMPDIR:-/tmp}/sanctuary-registered-collector-dual-fail.XXXXXX")
+chmod 700 "$dual_failure_root"
+dual_failure_pid_output="$dual_failure_root/collector.pid"
+SANCTUARY_LOCAL_CLEANUP_AUTHORITY=1 \
+SANCTUARY_LOCAL_CLEANUP_RUN_ID="registered-collector-dual-fail-$$" \
+SANCTUARY_CI_TEMP_DIR_OVERRIDE="$dual_failure_root" \
+  scripts/ci/cleanup-ci-callsite.sh run \
+    --lane collector-fifo-register-fail \
+    --runtime "$dual_failure_root/runtime" \
+    --artifact-dir "$dual_failure_root/artifacts" \
+    --engine host \
+    --checkout-root "$PROJECT_ROOT" \
+    -- tests/ci/registered-collector-subject.sh "$dual_failure_pid_output" dual-fifo-failure
+dual_failure_pid=$(<"$dual_failure_pid_output")
+if process_is_runnable "$dual_failure_pid" || [[ -e $dual_failure_pid_output.started ]]; then
+  echo 'FIFO registration-failure gate allowed an unregistered collector to start or survive' >&2
+  exit 1
+fi
+jq -e '.state == "no_op" and .resourceCounts.total == 0' \
+  "$dual_failure_root/artifacts/final-upload.json" >/dev/null
+rm -rf -- "$dual_failure_root"
+dual_failure_root=''
 
 echo 'registered collector process callsite checks passed'

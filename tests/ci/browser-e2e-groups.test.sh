@@ -112,6 +112,130 @@ assert_subject_refuses_unassigned_spec() {
   run_subject_fixture "$fixture_root/complete" tests/e2e/render-regression.spec.ts || true
   [ -e "$fixture_root/complete/node-invoked" ] ||
     fail "subject did not reach node with complete coverage: $(cat "$fixture_root/complete/subject.log")"
+
+  assert_run_groups_worker_and_reuse_contract "$fixture_root/run-groups"
+}
+
+assert_run_groups_worker_and_reuse_contract() {
+  local fixture_dir="$1"
+  local fixture_real spec group output calls_file bad_workers completed_file
+
+  mkdir -p "$fixture_dir/scripts/ci" "$fixture_dir/tests/e2e" "$fixture_dir/bin"
+  fixture_real="$(cd "$fixture_dir" && pwd -P)"
+  cp "$GROUP_SCRIPT" "$SUBJECT_SCRIPT" "$fixture_dir/scripts/ci/"
+  while IFS= read -r group; do
+    while IFS= read -r spec; do
+      : > "$fixture_dir/$spec"
+    done < <("$GROUP_SCRIPT" "$group")
+  done < <("$GROUP_SCRIPT" --groups)
+
+  cat > "$fixture_dir/scripts/ci/retry-playwright-infrastructure-failure.sh" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+shift
+exec "$@"
+STUB
+  cat > "$fixture_dir/scripts/ci/time-command.sh" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+label="$1"
+shift
+printf 'LABEL=%s TIMING=%s WS=%s CMD=%s\n' \
+  "$label" "${PLAYWRIGHT_TIMING_OUTPUT_DIR:-}" "${SANCTUARY_PLAYWRIGHT_WS_ENDPOINT:-}" "$*" \
+  >> "${STUB_CALLS_FILE:?}"
+exec "$@"
+STUB
+  cat > "$fixture_dir/bin/node" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+exit 0
+STUB
+  chmod +x \
+    "$fixture_dir/scripts/ci/retry-playwright-infrastructure-failure.sh" \
+    "$fixture_dir/scripts/ci/time-command.sh" \
+    "$fixture_dir/bin/node"
+
+  # --run-groups refuses to run without the shared browser server endpoint.
+  if output="$(PATH="$fixture_dir/bin:$PATH" SANCTUARY_CLEANUP_COORDINATED=1 \
+    BROWSER_E2E_API_URL='http://localhost:3999/api/v1' \
+    bash "$fixture_dir/scripts/ci/run-browser-e2e-subject.sh" --run-groups 2>&1)"; then
+    fail "--run-groups should fail without SANCTUARY_PLAYWRIGHT_WS_ENDPOINT"
+  fi
+  grep -Fq 'SANCTUARY_PLAYWRIGHT_WS_ENDPOINT' <<< "$output" ||
+    fail "--run-groups did not report missing endpoint: $output"
+
+  # Invalid SANCTUARY_BROWSER_E2E_WORKERS values fail closed.
+  for bad_workers in 0 -1 abc; do
+    if PATH="$fixture_dir/bin:$PATH" SANCTUARY_CLEANUP_COORDINATED=1 \
+      SANCTUARY_BROWSER_E2E_WORKERS="$bad_workers" \
+      SANCTUARY_PLAYWRIGHT_WS_ENDPOINT='ws://127.0.0.1:42000/token' \
+      BROWSER_E2E_API_URL='http://localhost:3999/api/v1' \
+      bash "$fixture_dir/scripts/ci/run-browser-e2e-subject.sh" --run-groups >/dev/null 2>&1; then
+      fail "--run-groups accepted invalid SANCTUARY_BROWSER_E2E_WORKERS=${bad_workers}"
+    fi
+  done
+
+  # Default worker counts: --workers=1 for live-backend groups, --workers=3 for
+  # 100% mocked groups, preserving per-group timing dirs and both projects.
+  calls_file="$fixture_dir/calls-default.log"
+  : > "$calls_file"
+  PATH="$fixture_dir/bin:$PATH" \
+    STUB_CALLS_FILE="$calls_file" \
+    SANCTUARY_CLEANUP_COORDINATED=1 \
+    SANCTUARY_PLAYWRIGHT_WS_ENDPOINT='ws://127.0.0.1:42000/token' \
+    BROWSER_E2E_API_URL='http://localhost:3999/api/v1' \
+    bash "$fixture_dir/scripts/ci/run-browser-e2e-subject.sh" --run-groups >/dev/null
+
+  for group in auth-accessibility wallet-settings; do
+    grep -Fq "LABEL=browser-flow E2E ${group} TIMING=${fixture_real}/.tmp/ci-timing/browser/${group} WS=ws://127.0.0.1:42000/token CMD=node ${fixture_real}/scripts/ci/run-sandboxed-playwright.mjs -- npm run test:e2e -- --project=chromium --project=mobile-chrome --workers=1 " "$calls_file" ||
+      fail "live-backend group ${group} did not keep --workers=1: $(cat "$calls_file")"
+  done
+  for group in admin-operations wallet-create-import wallet-journeys wallet-error-recovery wallet-send wallet-dashboard; do
+    grep -Fq "LABEL=browser-flow E2E ${group} TIMING=${fixture_real}/.tmp/ci-timing/browser/${group} WS=ws://127.0.0.1:42000/token CMD=node ${fixture_real}/scripts/ci/run-sandboxed-playwright.mjs -- npm run test:e2e -- --project=chromium --project=mobile-chrome --workers=3 " "$calls_file" ||
+      fail "mocked group ${group} did not run with --workers=3: $(cat "$calls_file")"
+  done
+
+  # A mocked group that starts referencing BROWSER_E2E_FIXTURES automatically
+  # falls back to --workers=1, and SANCTUARY_BROWSER_E2E_WORKERS overrides the
+  # default mocked worker count.
+  printf 'import { BROWSER_E2E_FIXTURES } from "./support/browserE2EFixtures";\n' \
+    > "$fixture_dir/tests/e2e/send-transaction-flow.spec.ts"
+  calls_file="$fixture_dir/calls-override.log"
+  : > "$calls_file"
+  PATH="$fixture_dir/bin:$PATH" \
+    STUB_CALLS_FILE="$calls_file" \
+    SANCTUARY_CLEANUP_COORDINATED=1 \
+    SANCTUARY_BROWSER_E2E_WORKERS=2 \
+    SANCTUARY_PLAYWRIGHT_WS_ENDPOINT='ws://127.0.0.1:42000/token' \
+    BROWSER_E2E_API_URL='http://localhost:3999/api/v1' \
+    bash "$fixture_dir/scripts/ci/run-browser-e2e-subject.sh" --run-groups >/dev/null
+
+  grep -Eq '^LABEL=browser-flow E2E wallet-send .*--workers=1 ' "$calls_file" ||
+    fail "group using BROWSER_E2E_FIXTURES did not fall back to --workers=1"
+  grep -Eq '^LABEL=browser-flow E2E wallet-dashboard .*--workers=2 ' "$calls_file" ||
+    fail "mocked group did not honor SANCTUARY_BROWSER_E2E_WORKERS=2"
+
+  # Resume checkpoint skips already-completed groups and appends remaining ones.
+  completed_file="$fixture_dir/completed-groups.txt"
+  printf 'admin-operations\nauth-accessibility\n' > "$completed_file"
+  calls_file="$fixture_dir/calls-resume.log"
+  : > "$calls_file"
+  PATH="$fixture_dir/bin:$PATH" \
+    STUB_CALLS_FILE="$calls_file" \
+    SANCTUARY_CLEANUP_COORDINATED=1 \
+    SANCTUARY_PLAYWRIGHT_WS_ENDPOINT='ws://127.0.0.1:42000/token' \
+    SANCTUARY_BROWSER_E2E_COMPLETED_GROUPS_FILE="$completed_file" \
+    BROWSER_E2E_API_URL='http://localhost:3999/api/v1' \
+    bash "$fixture_dir/scripts/ci/run-browser-e2e-subject.sh" --run-groups >/dev/null
+
+  ! grep -Eq '^LABEL=browser-flow E2E (admin-operations|auth-accessibility) ' "$calls_file" ||
+    fail "resume checkpoint re-ran already-completed groups"
+  grep -Eq '^LABEL=browser-flow E2E wallet-create-import ' "$calls_file" ||
+    fail "resume checkpoint did not run remaining groups"
+  [ "$(wc -l < "$calls_file" | tr -d ' ')" = "6" ] ||
+    fail "expected 6 remaining groups after skipping 2 completed groups"
+  [ "$(wc -l < "$completed_file" | tr -d ' ')" = "8" ] ||
+    fail "expected all 8 groups recorded in completed_groups_file after resume"
 }
 
 main() {

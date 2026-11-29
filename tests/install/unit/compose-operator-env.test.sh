@@ -116,10 +116,12 @@ is_read_by_runtime() {
 
 # 1. Every pinned key is forwarded to the service that reads it, with the
 #    server-default value, and exported by start.sh.
+#    Use here-strings instead of piping $COMPOSE_ENV into sed|head or grep -q
+#    under `set -euo pipefail`, so an early exit never raises SIGPIPE (141).
 for entry in "${REQUIRED_FORWARDS[@]}"; do
   case "$entry" in '#'*) continue ;; esac
   IFS='|' read -r service key default <<< "$entry"
-  line="$(printf '%s\n' "$COMPOSE_ENV" | sed -n "s/^${service}|${key}: //p" | head -1)"
+  line="$(sed -n "/^${service}|${key}: /{ s/^${service}|${key}: //p; q; }" <<< "$COMPOSE_ENV")"
   [ -n "$line" ] || fail "docker-compose.yml service '$service' does not forward $key"
   expected="\${${key}:-${default}}"
   [ "$line" = "$expected" ] || fail "service '$service' $key is '$line', expected '$expected'"
@@ -129,7 +131,7 @@ done
 
 # 2. Exempt keys stay out of the services they must not reach.
 for key in PRICE_PROVIDERS_ENABLED PRICE_PROVIDERS_DISABLED GRAFANA_PASSWORD; do
-  ! printf '%s\n' "$COMPOSE_ENV" | grep -q "^[a-z-]*|${key}:" \
+  ! grep -q "^[a-z-]*|${key}:" <<< "$COMPOSE_ENV" \
     || fail "$key must not be forwarded to a runtime service (see exemption list)"
 done
 
@@ -148,7 +150,7 @@ while IFS= read -r key; do
   [ -n "$key" ] || continue
   is_exempt "$key" && continue
   is_env_read "$key" || continue
-  printf '%s\n' "$COMPOSE_ENV" | grep -q "^[a-z-]*|${key}:" \
+  grep -q "^[a-z-]*|${key}:" <<< "$COMPOSE_ENV" \
     || grep -qE "\\\$\{${key}[:}-]" "$COMPOSE" \
     || fail "documented setting $key is read by the runtime but docker-compose.yml never forwards it"
 done < <(documented_keys | sort -u)

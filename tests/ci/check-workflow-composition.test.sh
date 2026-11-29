@@ -2839,7 +2839,20 @@ assert_contains_in_order "$BROWSER_E2E_SUBJECT" \
   '"$SCRIPT_DIR/retry-playwright-infrastructure-failure.sh" "browser-flow E2E ${browser_group}"' \
   '"$SCRIPT_DIR/time-command.sh" "browser-flow E2E ${browser_group}"' \
   'node "$SCRIPT_DIR/run-sandboxed-playwright.mjs" --' \
-  'npm run test:e2e -- --project=chromium --project=mobile-chrome "${browser_specs[@]}"'
+  'npm run test:e2e -- --project=chromium --project=mobile-chrome "--workers=${group_workers}" "${browser_specs[@]}"'
+
+assert_contains_in_order "$BROWSER_E2E_SUBJECT" \
+  "full browser E2E shares one registered preview server and one sandboxed browser container" \
+  'browser-e2e-backend' \
+  'browser-e2e-preview' \
+  'SANCTUARY_PLAYWRIGHT_EXTERNAL_WEBSERVER=1' \
+  'node "$SCRIPT_DIR/run-sandboxed-playwright.mjs" --' \
+  'bash "$SCRIPT_DIR/run-browser-e2e-subject.sh" --run-groups'
+
+assert_contains_in_order "$REPO_ROOT/config/tooling/playwright.config.ts" \
+  "Playwright config allows skipping webServer for an externally managed preview server" \
+  "process.env.SANCTUARY_PLAYWRIGHT_EXTERNAL_WEBSERVER === '1'" \
+  'npm run preview -- --port ${PLAYWRIGHT_PORT}'
 
 assert_contains_in_order "$TEST_WORKFLOW" \
   "full render Playwright infrastructure retry" \

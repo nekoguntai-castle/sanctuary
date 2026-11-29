@@ -258,6 +258,16 @@ test('pinned Chrome for Testing toolchain matches its independent Docker build a
   }
 });
 
+test('playwright.config.ts skips webServer only when SANCTUARY_PLAYWRIGHT_EXTERNAL_WEBSERVER=1', () => {
+  const configText = readFileSync(path.join(repoRoot, 'config/tooling/playwright.config.ts'), 'utf8');
+  assert.match(
+    configText,
+    /webServer:\s*\n\s*process\.env\.SANCTUARY_PLAYWRIGHT_EXTERNAL_WEBSERVER === '1'\s*\n\s*\? undefined\s*\n\s*: \{/,
+  );
+  assert.match(configText, /npm run preview -- --port \$\{PLAYWRIGHT_PORT\}/);
+  assert.match(configText, /npm run dev -- --port \$\{PLAYWRIGHT_PORT\}/);
+});
+
 test('playwright-runner.Dockerfile records its version in an OCI label', () => {
   const dockerfileText = readFileSync(dockerfilePath, 'utf8');
 

@@ -70,16 +70,20 @@ export default defineConfig({
     },
   ],
 
-  // Run local dev server before starting tests
-  // In CI, use preview mode (serves built assets) for reliability
-  // Locally, use dev mode for faster iteration
-  webServer: {
-    command: process.env.CI
-      ? `npm run preview -- --port ${PLAYWRIGHT_PORT}`
-      : `npm run dev -- --port ${PLAYWRIGHT_PORT}`,
-    url: BASE_URL,
-    reuseExistingServer: !process.env.CI,
-    timeout: 120 * 1000,
-    cwd: repoRoot,
-  },
+  // Run local dev server before starting tests unless a caller already manages
+  // a shared preview server (e.g. scripts/ci/run-browser-e2e-subject.sh).
+  // In CI, use preview mode (serves built assets) for reliability.
+  // Locally, use dev mode for faster iteration.
+  webServer:
+    process.env.SANCTUARY_PLAYWRIGHT_EXTERNAL_WEBSERVER === '1'
+      ? undefined
+      : {
+          command: process.env.CI
+            ? `npm run preview -- --port ${PLAYWRIGHT_PORT}`
+            : `npm run dev -- --port ${PLAYWRIGHT_PORT}`,
+          url: BASE_URL,
+          reuseExistingServer: !process.env.CI,
+          timeout: 120 * 1000,
+          cwd: repoRoot,
+        },
 });
