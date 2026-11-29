@@ -31,7 +31,7 @@ on:
     types: [checks_requested]
 
   push:
-    branches: [main, 'gitea-mq/*']
+    branches: [main, 'forgejo-mq/*']
 
 env:
   GIT_CONFIG_COUNT: '1'

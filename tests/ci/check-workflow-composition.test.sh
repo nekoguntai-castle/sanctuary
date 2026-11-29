@@ -152,7 +152,7 @@ assert_event_paths_equal() {
 
 # Pass when a workflow's parsed `on:` block has no push trigger that a push to
 # main would fire (CI speed-up plan section 6, option 2). A push trigger
-# limited to tags or to explicit non-main branch patterns (such as `gitea-mq/*`)
+# limited to tags or to explicit non-main branch patterns (such as `forgejo-mq/*`)
 # passes.
 assert_no_push_to_main() {
   local file="$1"
@@ -171,7 +171,7 @@ assert_no_push_to_main() {
       Array.isArray(push.branches) &&
       push.branches.length > 0 &&
       push["branches-ignore"] === undefined &&
-      push.branches.every((b) => typeof b === "string" && b.startsWith("gitea-mq/"))
+      push.branches.every((b) => typeof b === "string" && b.startsWith("forgejo-mq/"))
     ) {
       console.log("ok");
       process.exit(0);
@@ -3349,7 +3349,7 @@ assert_contains_in_order "$REPO_ROOT/.github/workflows/verify-vectors.yml" \
   "merge_group:" \
   "types: [checks_requested]" \
   "push:" \
-  "branches: [main, 'gitea-mq/*']"
+  "branches: [main, 'forgejo-mq/*']"
 
 assert_not_contains "$REPO_ROOT/.github/workflows/verify-vectors.yml" \
   "verify-vectors has no path-filter blind spots" \

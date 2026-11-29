@@ -22,7 +22,7 @@ on:
   push:
     branches:
       - main
-      - 'gitea-mq/*'
+      - 'forgejo-mq/*'
   pull_request:
     branches:
       - main
