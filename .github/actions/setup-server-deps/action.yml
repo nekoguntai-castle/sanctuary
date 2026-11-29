@@ -29,7 +29,6 @@ runs:
           node_modules
           server/node_modules
           gateway/node_modules
-          shared/dist
         key: ${{ runner.os }}-${{ runner.arch }}-workspace-node-modules-v3-node-${{ hashFiles('.nvmrc') }}-${{ hashFiles('package.json', 'package-lock.json', 'server/package.json', 'gateway/package.json', 'shared/package.json') }}
         restore-keys: |
           ${{ runner.os }}-${{ runner.arch }}-workspace-node-modules-v3-node-${{ hashFiles('.nvmrc') }}-

@@ -1,7 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { ADMIN_USER, DEVICE_ID, MAINNET_WALLET_ID, RENDER_FIXED_NOW, mockAuthenticatedApi } from './renderRegressionHarness';
-import { waitForThemeUtilityPaint } from '../helpers';
-import { addReading, checkReadings, type TextReading } from './renderRegressionTextContrast';
+import { addReading, checkReadings, waitForRenderSettle, type TextReading } from './renderRegressionTextContrast';
 
 const OWNERS = {
   chart: 'src/components/WalletList/BalanceChart.tsx',
@@ -46,8 +45,7 @@ async function setup(page: Page, darkMode: boolean) {
 }
 
 async function settle(page: Page) {
-  await waitForThemeUtilityPaint(page);
-  await page.waitForTimeout(700);
+  await waitForRenderSettle(page);
 }
 
 function record(readings: TextReading[], locator: Locator, name: string, owner: string) {

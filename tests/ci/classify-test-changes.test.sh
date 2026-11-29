@@ -173,7 +173,10 @@ assert_mutation_irrelevant_list_is_unreachable() {
     done
   )"
   [ -n "$job_bodies" ] || fail "could not read the critical mutation jobs from test.yml"
-  printf '%s\n' "$job_bodies" | grep -q 'npm run test:mutation:critical:shard' \
+  # Use a here-string rather than a pipe into `grep -q` under `set -o pipefail`:
+  # `grep -q` exits on its first match and can leave `printf` reporting SIGPIPE
+  # (141) once `$job_bodies` exceeds a single stdio write buffer.
+  grep -q 'npm run test:mutation:critical:shard' <<< "$job_bodies" \
     || fail "critical mutation shard job body was not extracted from test.yml"
 
   local -a queue=(

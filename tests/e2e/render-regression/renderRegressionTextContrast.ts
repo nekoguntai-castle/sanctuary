@@ -1,4 +1,5 @@
-import { expect, type Locator } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
+import { waitForThemeUtilityPaint } from '../helpers';
 
 export type TextReading = {
   name: string;
@@ -73,13 +74,15 @@ export async function addReading(readings: TextReading[], locator: Locator, name
   // settle. Wait for finite entrance/transition animations on the target and
   // its ancestors before rejecting non-unit ancestor opacity.
   await locator.evaluate(async element => {
+    const isRunningFiniteAnimation = (animation: Animation): boolean => {
+      if (animation.playState !== 'running' || animation.playbackRate === 0) return false;
+      const timing = animation.effect?.getComputedTiming();
+      return timing != null && timing.iterations !== Infinity && Number.isFinite(timing.endTime);
+    };
     const animations: Animation[] = [];
     let current: Element | null = element;
     while (current) {
-      animations.push(...current.getAnimations().filter(animation => {
-        const iterations = animation.effect?.getComputedTiming().iterations;
-        return animation.playState !== 'finished' && iterations !== Infinity;
-      }));
+      animations.push(...current.getAnimations().filter(isRunningFiniteAnimation));
       current = current.parentElement;
     }
     await Promise.all(animations.map(animation => animation.finished.catch(() => undefined)));
@@ -91,4 +94,33 @@ export async function addReading(readings: TextReading[], locator: Locator, name
 export function checkReadings(readings: TextReading[], semanticFailures: string[]) {
   const failures = readings.filter(reading => reading.ratio === null || reading.ratio < 4.5);
   expect({ readabilityFailures: failures, semanticFailures }).toEqual({ readabilityFailures: [], semanticFailures: [] });
+}
+
+/**
+ * Wait for CSS transitions/animations to start and settle across retargeted
+ * passes (ignoring paused, idle, zero-rate, or infinite animations), then wait
+ * two frames for final paint settle.
+ */
+export async function waitForFiniteAnimations(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const isRunningFiniteAnimation = (animation: Animation): boolean => {
+      if (animation.playState !== 'running' || animation.playbackRate === 0) return false;
+      const timing = animation.effect?.getComputedTiming();
+      return timing != null && timing.iterations !== Infinity && Number.isFinite(timing.endTime);
+    };
+    const deadline = performance.now() + 5000;
+    for (let pass = 0; pass < 5 && performance.now() < deadline; pass += 1) {
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+      const finiteAnimations = document.getAnimations().filter(isRunningFiniteAnimation);
+      if (finiteAnimations.length === 0) break;
+      await Promise.all(finiteAnimations.map(animation => animation.finished.catch(() => undefined)));
+    }
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  });
+}
+
+/** Wait for theme utility paint and any active finite CSS transitions/animations. */
+export async function waitForRenderSettle(page: Page): Promise<void> {
+  await waitForThemeUtilityPaint(page);
+  await waitForFiniteAnimations(page);
 }

@@ -963,14 +963,9 @@ jobs:
       - name: Verify Node.js toolchain
         uses: ./.github/actions/setup-node-toolchain
 
-      - name: Install dependencies
+      - name: Setup workspace dependencies
         id: install-dependencies
-        run: >
-          scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/install-dependencies.log"
-          scripts/ci/with-runner-lock.sh node-toolchain
-          scripts/ci/retry-command.sh "frontend typecheck npm ci"
-          scripts/ci/time-command.sh "frontend typecheck npm ci"
-          npm ci --strict-allow-scripts --audit=false --fund=false --cache .tmp/npm-cache
+        uses: ./.github/actions/setup-server-deps
 
       - name: Run strict app typecheck
         if: always() && steps.install-dependencies.outcome == 'success'
@@ -1046,13 +1041,8 @@ jobs:
       - name: Verify Node.js toolchain
         uses: ./.github/actions/setup-node-toolchain
 
-      - name: Install dependencies
-        run: >
-          scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/install-dependencies.log"
-          scripts/ci/with-runner-lock.sh node-toolchain
-          scripts/ci/retry-command.sh "frontend coverage npm ci"
-          scripts/ci/time-command.sh "frontend coverage npm ci"
-          npm ci --strict-allow-scripts --audit=false --fund=false --cache .tmp/npm-cache
+      - name: Setup workspace dependencies
+        uses: ./.github/actions/setup-server-deps
 
       - name: Install verifier test dependencies
         run: >
@@ -1443,15 +1433,9 @@ jobs:
 
       - name: Verify Node.js toolchain
         uses: ./.github/actions/setup-node-toolchain
-      - name: Install frontend dependencies
-        run: >
-          scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/install-frontend-dependencies.log"
-          scripts/ci/with-runner-lock.sh node-toolchain
-          scripts/ci/retry-command.sh "browser npm ci"
-          scripts/ci/time-command.sh "browser npm ci"
-          npm ci --strict-allow-scripts --audit=false --fund=false --cache .tmp/npm-cache
-        env:
-          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+
+      - name: Setup workspace dependencies
+        uses: ./.github/actions/setup-server-deps
 
       # No "Cache Playwright browsers" step here: the CI image bakes the
       # independently pinned Chrome for Testing archive into /opt/chrome.
@@ -1507,8 +1491,6 @@ jobs:
       - name: Setup backend
         working-directory: server
         run: |
-          "${{ github.workspace }}/scripts/ci/run-with-log.sh" "$DIAGNOSTIC_DIR/setup-server-dependencies.log" \
-            "${{ github.workspace }}/scripts/ci/setup-server-dependencies.sh"
           "${{ github.workspace }}/scripts/ci/run-with-log.sh" "$DIAGNOSTIC_DIR/prisma-migrate.log" \
             "${{ github.workspace }}/scripts/ci/retry-command.sh" "browser prisma migrate" \
             "${{ github.workspace }}/scripts/ci/time-command.sh" "browser prisma migrate" \
@@ -1647,15 +1629,9 @@ jobs:
 
       - name: Verify Node.js toolchain
         uses: ./.github/actions/setup-node-toolchain
-      - name: Install dependencies
-        run: >
-          scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/install-dependencies.log"
-          scripts/ci/with-runner-lock.sh node-toolchain
-          scripts/ci/retry-command.sh "render npm ci"
-          scripts/ci/time-command.sh "render npm ci"
-          npm ci --strict-allow-scripts --audit=false --fund=false --cache .tmp/npm-cache
-        env:
-          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+
+      - name: Setup workspace dependencies
+        uses: ./.github/actions/setup-server-deps
 
       # The image provides the pinned Chrome archive; see full-browser-e2e-tests.
       - name: Ensure pinned Chromium and Playwright FFmpeg
@@ -1674,11 +1650,11 @@ jobs:
         env:
           VITE_API_URL: http://localhost:3001
 
-      # Three workers: the render routes are independent and run against a
-      # mocked API. One worker took 12-15 minutes; locally, three workers
-      # finished all 220 tests in about 5 minutes with no retries and matching
-      # snapshots across repeated runs (R1 of
-      # tasks/ci-speedup-analysis-2026-09-29.md).
+      # Three workers on Desktop Chromium: route-level regressions run at
+      # 1280x720 plus explicit 1920x1080/390x844 checks, and the visual
+      # consistency / contrast / drawer suites sweep desktop (1440) and narrow
+      # mobile viewports (640/390/320) explicitly (docs/reference/ci-cd-strategy.md).
+      # Running mobile-chrome duplicated 260 viewport-pinned tests at 2.75x DPR.
       - name: Run render regression E2E tests
         run: >
           scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/render-regression-e2e.log"
@@ -1687,7 +1663,7 @@ jobs:
           scripts/ci/retry-playwright-infrastructure-failure.sh "render regression E2E"
           scripts/ci/time-command.sh "render regression E2E"
           node scripts/ci/run-sandboxed-playwright.mjs --
-          npm run test:e2e -- --project=chromium --project=mobile-chrome --workers=3 tests/e2e/render-regression.spec.ts
+          npm run test:e2e -- --project=chromium --workers=3 tests/e2e/render-regression.spec.ts
         env:
           CI: 'true'
           NODE_ENV: test
@@ -1748,13 +1724,11 @@ jobs:
       - name: Verify Node.js toolchain
         uses: ./.github/actions/setup-node-toolchain
 
+      - name: Setup workspace dependencies
+        uses: ./.github/actions/setup-server-deps
+
       - name: Build frontend
         run: |
-          scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/frontend-install-dependencies.log" \
-            scripts/ci/with-runner-lock.sh node-toolchain \
-            scripts/ci/retry-command.sh "build check frontend npm ci" \
-            scripts/ci/time-command.sh "build check frontend npm ci" \
-            npm ci --strict-allow-scripts --audit=false --fund=false --cache .tmp/npm-cache
           scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/frontend-build.log" \
             scripts/ci/with-runner-lock.sh node-toolchain \
             scripts/ci/retry-command.sh "build check frontend build" \
@@ -1766,8 +1740,6 @@ jobs:
           SANCTUARY_RETRY_ATTEMPTS: '5'
         working-directory: server
         run: |
-          "${{ github.workspace }}/scripts/ci/run-with-log.sh" "$DIAGNOSTIC_DIR/setup-server-dependencies.log" \
-            "${{ github.workspace }}/scripts/ci/setup-server-dependencies.sh"
           "${{ github.workspace }}/scripts/ci/run-with-log.sh" "$DIAGNOSTIC_DIR/backend-build.log" \
             "${{ github.workspace }}/scripts/ci/with-runner-lock.sh" node-toolchain \
             "${{ github.workspace }}/scripts/ci/retry-command.sh" "build check backend build" \

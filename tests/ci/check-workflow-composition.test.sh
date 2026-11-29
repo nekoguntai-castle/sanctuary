@@ -313,6 +313,33 @@ assert_named_job_not_contains() {
   fi
 }
 
+assert_named_job_occurrence_count() {
+  local file="$1"
+  local job_name="$2"
+  local label="$3"
+  local needle="$4"
+  local expected="$5"
+  local job actual
+
+  job="$(extract_named_job "$file" "$job_name")"
+  if [ -z "$job" ]; then
+    FAIL=$((FAIL + 1))
+    FAILURES+=("$label: job not found: $job_name")
+    echo "FAIL: $label" >&2
+    return
+  fi
+
+  actual="$(awk -v needle="$needle" 'index($0, needle) { count += 1 } END { print count + 0 }' <<<"$job")"
+  if [ "$actual" -eq "$expected" ]; then
+    PASS=$((PASS + 1))
+    echo "PASS: $label"
+  else
+    FAIL=$((FAIL + 1))
+    FAILURES+=("$label: expected $expected occurrences of $needle in $job_name, found $actual")
+    echo "FAIL: $label" >&2
+  fi
+}
+
 assert_named_job_contains_in_order() {
   local file="$1"
   local job_name="$2"
@@ -2597,7 +2624,7 @@ assert_contains_in_order "$TEST_WORKFLOW" \
   'scripts/ci/retry-playwright-infrastructure-failure.sh "render regression E2E"' \
   'scripts/ci/time-command.sh "render regression E2E"' \
   "node scripts/ci/run-sandboxed-playwright.mjs --" \
-  "npm run test:e2e -- --project=chromium --project=mobile-chrome --workers=3 tests/e2e/render-regression.spec.ts" \
+  "npm run test:e2e -- --project=chromium --workers=3 tests/e2e/render-regression.spec.ts" \
   "Write render E2E diagnostic summary" \
   'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Render E2E"' \
   "Upload render E2E diagnostics" \
@@ -2884,7 +2911,29 @@ assert_contains_in_order "$TEST_WORKFLOW" \
   'scripts/ci/retry-playwright-infrastructure-failure.sh "render regression E2E"' \
   'scripts/ci/time-command.sh "render regression E2E"' \
   "node scripts/ci/run-sandboxed-playwright.mjs --" \
-  "npm run test:e2e -- --project=chromium --project=mobile-chrome --workers=3 tests/e2e/render-regression.spec.ts"
+  "npm run test:e2e -- --project=chromium --workers=3 tests/e2e/render-regression.spec.ts"
+
+assert_named_job_not_contains "$TEST_WORKFLOW" \
+  "full-render-e2e-tests" \
+  "render E2E runs Desktop Chromium only without duplicating viewport-pinned suites on mobile-chrome" \
+  "--project=mobile-chrome"
+
+for cached_setup_job in full-frontend-typechecks full-frontend-coverage-merge \
+  full-browser-e2e-tests full-render-e2e-tests full-build-check; do
+  assert_named_job_occurrence_count "$TEST_WORKFLOW" \
+    "$cached_setup_job" \
+    "$cached_setup_job uses cached setup-server-deps once" \
+    "uses: ./.github/actions/setup-server-deps" \
+    1
+  assert_named_job_not_contains "$TEST_WORKFLOW" \
+    "$cached_setup_job" \
+    "$cached_setup_job does not run inline duplicate npm ci" \
+    "npm ci "
+  assert_named_job_not_contains "$TEST_WORKFLOW" \
+    "$cached_setup_job" \
+    "$cached_setup_job does not invoke setup-server-dependencies.sh directly" \
+    "setup-server-dependencies.sh"
+done
 
 # The render routes are independent and run against a mocked API; one worker
 # took 12-15 minutes on idle 16-core hosts (R1 of
@@ -3995,7 +4044,7 @@ assert_occurrence_count "$GO_RUNNER_DOCKERFILE" \
 
 declare -A strict_install_counts=(
   [quality.yml]=2
-  [test.yml]=10
+  [test.yml]=5
   [verify-vectors.yml]=7
 )
 for workflow in "${!strict_install_counts[@]}"; do

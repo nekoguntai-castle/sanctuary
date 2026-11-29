@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { json, waitForThemeUtilityPaint } from '../helpers';
 import { ADMIN_USER, MAINNET_WALLET, MAINNET_WALLET_ID, RENDER_DEVICE, mockAuthenticatedApi } from './renderRegressionHarness';
+import { waitForFiniteAnimations } from './renderRegressionTextContrast';
 
 const WALLET_ROUTE = `/#/wallets/${MAINNET_WALLET_ID}`;
 const LONG_WALLET_NAME = 'Cold storage inheritance wallet '.repeat(6).trim();
@@ -42,6 +43,7 @@ async function themeReady(page: Page, darkMode: boolean) {
 }
 
 async function capture(page: Page, name: string) {
+  if (process.env.SANCTUARY_RENDER_CAPTURE_DIAGNOSTICS !== '1') return;
   const path = test.info().outputPath(`${name}.png`);
   await page.getByRole('main').screenshot({ path });
   await test.info().attach(name, { path, contentType: 'image/png' });
@@ -123,14 +125,14 @@ export async function renderGhostActionContrast(page: Page, darkMode: boolean, a
   await control.hover();
   // Wait for the shared transition to finish; polling alone can sample the
   // readable resting color before the broken hover color has arrived.
-  await page.waitForTimeout(350);
+  await waitForFiniteAnimations(page);
   await capture(page, `${action.toLowerCase()}-hover`);
   await expectReadable(control);
   await page.mouse.move(0, 0);
   await control.focus();
   await page.keyboard.press('Shift');
   await expect(control).toBeFocused();
-  await page.waitForTimeout(350);
+  await waitForFiniteAnimations(page);
   await expect.poll(() => control.evaluate(element => {
     const style = getComputedStyle(element);
     const indicator = style.boxShadow !== 'none'

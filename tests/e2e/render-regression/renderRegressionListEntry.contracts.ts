@@ -31,6 +31,7 @@ async function setupListEntry(page: Page, darkMode: boolean) {
 }
 
 async function captureMain(page: Page, name: string) {
+  if (process.env.SANCTUARY_RENDER_CAPTURE_DIAGNOSTICS !== '1') return;
   const path = test.info().outputPath(`${name}.png`);
   await page.getByRole('main').screenshot({ path });
   await test.info().attach(name, { path, contentType: 'image/png' });

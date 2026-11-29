@@ -73,6 +73,12 @@ test.describe('Route-level rendering regressions', () => {
 
     test('dashboard stacks wallets and activity full width at 1920px', coreTests.renderDashboardWideViewportStacksSections);
   });
+
+  test.describe('narrow viewport', () => {
+    test.use({ viewport: { width: 390, height: 844 } });
+
+    test('wallet detail wraps compact transaction stat tiles at 390px', coreTests.renderWalletDetailNarrowViewportWrapsStatsTiles);
+  });
 });
 
 // Registered in the render lane, including the two narrow widths that exposed

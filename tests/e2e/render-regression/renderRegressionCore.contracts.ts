@@ -185,6 +185,38 @@ export async function renderWalletDetailRendersTabShellsAndEmptyStateContent({
   expect(unhandledRequests).toEqual([]);
 }
 
+export async function renderWalletDetailNarrowViewportWrapsStatsTiles({
+  page,
+}: {
+  page: Page;
+}): Promise<void> {
+  const unhandledRequests = await mockAuthenticatedApi(page);
+
+  await gotoAfterWalletFetch(page, `/#/wallets/${MAINNET_WALLET_ID}`);
+  await expect(
+    page.getByRole("heading", { name: "Render Main Wallet" }),
+  ).toBeVisible();
+
+  const statsGrid = page.getByTestId("transaction-stats-grid");
+  await expect(statsGrid).toHaveAttribute("data-density", "compact");
+  await waitForThemeUtilityPaint(page);
+  const geometry = await statsGrid.evaluate((el) => ({
+    width: el.clientWidth,
+    scrollWidth: el.scrollWidth,
+    tiles: Array.from(el.children, (tile) => ({
+      height: tile.getBoundingClientRect().height,
+      top: tile.getBoundingClientRect().top,
+    })),
+  }));
+  expect(geometry.tiles).toHaveLength(7);
+  expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.width);
+  for (const tile of geometry.tiles) expect(tile.height).toBeLessThan(80);
+  // Narrow screens wrap the compact tiles into multiple short rows.
+  expect(new Set(geometry.tiles.map((tile) => tile.top)).size).toBeGreaterThan(1);
+
+  expect(unhandledRequests).toEqual([]);
+}
+
 export async function renderDeviceDetailRendersAddAccountFlowOptionsWithoutCrashing({
   page,
 }: {

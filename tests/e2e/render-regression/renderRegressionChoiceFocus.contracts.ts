@@ -1,7 +1,7 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { ADMIN_USER, DEVICE_ID, MAINNET_WALLET_ID, RENDER_DEVICE, RENDER_FIXED_NOW, mockAuthenticatedApi } from './renderRegressionHarness';
 import { json, waitForThemeUtilityPaint } from '../helpers';
-import { addReading, checkReadings, type TextReading } from './renderRegressionTextContrast';
+import { addReading, checkReadings, waitForRenderSettle, type TextReading } from './renderRegressionTextContrast';
 
 const OWNERS = {
   dashboard: 'src/components/Dashboard/PriceChart/TimeframeControls.tsx',
@@ -54,8 +54,7 @@ async function setup(page: Page, darkMode: boolean, unit: 'sats' | 'btc' = 'sats
 
 
 async function settle(page: Page) {
-  await waitForThemeUtilityPaint(page);
-  await page.waitForTimeout(700);
+  await waitForRenderSettle(page);
 }
 
 
@@ -123,12 +122,16 @@ export async function renderSettingsChoiceContrastAndSemantics(page: Page, darkM
   for (const name of ['Sanctuary', 'Cyber']) {
     const button = colorThemeCard.getByRole('button', { name, exact: true });
     await button.click();
+    // Wait for React's post-paint theme effect to commit before awaiting CSS transitions.
+    await expect.poll(() => button.getAttribute('aria-pressed'), { timeout: 1500 }).toBe('true').catch(() => undefined);
     await settle(page);
     const pressed = await button.getAttribute('aria-pressed');
     if (pressed !== 'true') semanticFailures.push(`theme ${name} did not expose aria-pressed=true`);
     await addReading(readings, button.getByText(name, { exact: true }), `Color Theme selected ${name}`, OWNERS.theme);
   }
-  await colorThemeCard.getByRole('button', { name: 'Sanctuary', exact: true }).click();
+  const sanctuaryThemeButton = colorThemeCard.getByRole('button', { name: 'Sanctuary', exact: true });
+  await sanctuaryThemeButton.click();
+  await expect.poll(() => sanctuaryThemeButton.getAttribute('aria-pressed'), { timeout: 1500 }).toBe('true').catch(() => undefined);
   await settle(page);
 
   const backgroundCard = page.getByRole('heading', { name: 'Backgrounds', exact: true }).locator('xpath=../..');
@@ -219,8 +222,7 @@ async function focusWithKeyboard(page: Page, control: Locator) {
   await page.keyboard.press('Tab');
   await page.keyboard.press('Shift+Tab');
   await expect(control).toBeFocused();
-  await waitForThemeUtilityPaint(page);
-  await page.waitForTimeout(700);
+  await waitForRenderSettle(page);
   return control.evaluate(element => {
     const style = getComputedStyle(element);
     type RGBA = [number, number, number, number];
