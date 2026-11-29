@@ -128,9 +128,8 @@ export default {
   // mutated files and the recorded test entries, so a changed contracts file
   // or helper would keep stale kills (D-12.C3). Every run executes all mutants.
   incremental: false,
-  // Saturate the 4-vCPU ubuntu-latest runner used by the mutation jobs.
-  // The default `cpus/2` was leaving half the runner idle.
-  concurrency: 4,
+  // Saturate the mutation runner CPUs; default `cpus/2` left capacity idle.
+  concurrency: 6,
   timeoutMS: 30000,
   timeoutFactor: 2,
 };

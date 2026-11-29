@@ -4,6 +4,7 @@
 x-bitcoin-core: &bitcoin-core
   image: bitcoin/bitcoin:31.1@sha256:da25cedc66b1daefff9f412ee196c901a899c3fa68a33b20849c3e08b5c40d63
   restart: "no"
+  stop_grace_period: 1s
   tmpfs:
     - /home/bitcoin/.bitcoin
 

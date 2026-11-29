@@ -1006,6 +1006,8 @@ jobs:
           # Unit tests for CI scripts that previously ran only locally.
           node --test tests/ci/npm-audit-gate.test.mjs
           node --test tests/ci/check-wallet-safety-mutation-map.test.mjs
+          node --check scripts/ci/run-two-pass-mutation-proof.mjs
+          node --test tests/ci/run-two-pass-mutation-proof.test.mjs
           node --test tests/ci/is-main-module.test.mjs tests/ci/esm-main-guard-symlink.test.mjs
           node --test tests/ci/runtime-image-evidence.test.mjs
           node --test tests/ci/runtime-prisma-dependencies.test.cjs

@@ -28,6 +28,6 @@ export default {
   disableBail: true,
   incremental: false,
   timeoutMS: 30000,
-  concurrency: 4,
+  concurrency: 6,
   ignorePatterns: [...baseConfig.ignorePatterns, '.tmp'],
 };

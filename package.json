@@ -146,7 +146,7 @@
     "test:release-distribution": "bash tests/release/previous-release-tag.test.sh && bash tests/release/create-forge-release.test.sh && bash tests/release/cleanup-trap-exit-status.test.sh && bash tests/release/publish-release.test.sh && bash tests/release/promote-release.test.sh && node --test tests/release/wallet-safety-audit-review.test.mjs tests/release/release-policy.test.mjs tests/release/bump-version.test.mjs tests/release/bump-funds-critical.test.mjs tests/release/changelog-coverage.test.mjs tests/release/release-candidate-canary.test.mjs tests/release/canary-probe-tooling.test.mjs tests/release/verify-prepared-release.test.mjs && node tests/release/verify-release-artifacts.test.mjs && node tests/release/prepare-release-assets.test.mjs && node tests/release/publish-release-assets.test.mjs",
     "test:release-artifacts": "node tests/release/verify-release-artifacts.test.mjs",
     "test:mutation": "stryker run config/tooling/stryker.config.mjs",
-    "test:mutation:psbt-account-binding:browser": "stryker run config/tooling/stryker.psbt-account-binding.config.mjs",
+    "test:mutation:psbt-account-binding:browser": "node scripts/ci/run-two-pass-mutation-proof.mjs --profile browserPsbtAccountBinding --config config/tooling/stryker.psbt-account-binding.config.mjs",
     "test:mutation:wallet-policy": "stryker run config/tooling/stryker.wallet-policy.config.mjs",
     "test:mutation:backend": "cd server && npx stryker run",
     "test:mutation:critical:backend": "cd server && npm run test:mutation:critical:gate",

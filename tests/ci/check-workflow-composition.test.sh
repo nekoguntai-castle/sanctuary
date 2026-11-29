@@ -1976,12 +1976,30 @@ assert_contains_in_order "$VV" \
 # The seven wallet-safety Stryker proofs run beside the vector lane in two
 # jobs, each with its own CPU quota: concurrency inside one job gained nothing
 # (#1344), and fee-policy alone is as long as the other five proofs together.
-# A join job runs the mutation-map check once over all seven reports. The
-# proofs, their bounds, the report set and the map check are unchanged.
+# summary joins them and runs the mutation-map check once over all seven
+# reports. The proofs, their bounds, the report set and the map check are
+# unchanged, and summary requires both mutation jobs and the map check.
 assert_named_job_not_contains "$VV" \
   "verify-vectors" \
   "verify-vectors no longer runs the mutation proofs inline" \
   "test:mutation:"
+for cached_vv_job in \
+  verify-vectors \
+  verify-vectors-mutation-binding \
+  verify-vectors-mutation-fee \
+  verify-trezor-emulator \
+  verify-ledger-emulator \
+  verify-jade-emulator; do
+  assert_named_job_occurrence_count "$VV" \
+    "$cached_vv_job" \
+    "$cached_vv_job uses cached setup-server-deps once" \
+    "uses: ./.github/actions/setup-server-deps" \
+    1
+  assert_named_job_not_contains "$VV" \
+    "$cached_vv_job" \
+    "$cached_vv_job does not invoke setup-server-dependencies.sh directly" \
+    "setup-server-dependencies.sh"
+done
 for mutation_job in verify-vectors-mutation-binding verify-vectors-mutation-fee; do
   assert_named_job_contains "$VV" \
     "$mutation_job" \
@@ -1993,7 +2011,7 @@ for mutation_job in verify-vectors-mutation-binding verify-vectors-mutation-fee;
     "if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false'"
   assert_named_job_not_contains "$VV" \
     "$mutation_job" \
-    "$mutation_job leaves the map check to the join job" \
+    "$mutation_job leaves the map check to summary" \
     "check-wallet-safety-mutation-map.mjs"
 done
 assert_named_job_contains_in_order "$VV" \
@@ -2032,10 +2050,13 @@ assert_named_job_contains_in_order "$VV" \
   "server/reports/mutation/fee-policy.json" \
   "server/reports/mutation/receive-evidence.json" \
   "if-no-files-found: error"
+assert_not_contains "$VV" \
+  "verify-vectors-mutation is folded into summary" \
+  "verify-vectors-mutation:"
 assert_named_job_contains_in_order "$VV" \
-  "verify-vectors-mutation" \
-  "verify-vectors-mutation joins both proof jobs and checks the map over all seven reports" \
-  "needs: [determine-verify-scope, verify-vectors-mutation-binding, verify-vectors-mutation-fee]" \
+  "summary" \
+  "summary downloads both mutation report artifacts and checks the map over all seven reports" \
+  "needs: [determine-verify-scope, verify-vectors, verify-vectors-mutation-binding, verify-vectors-mutation-fee, verify-trezor-emulator, verify-ledger-emulator, verify-jade-emulator]" \
   "name: psbt-account-binding-mutation-reports" \
   "name: fee-policy-mutation-reports" \
   "path: server/reports/mutation" \
@@ -2043,23 +2064,27 @@ assert_named_job_contains_in_order "$VV" \
 assert_occurrence_count "$VV" \
   "the mutation-map check runs exactly once" \
   "node scripts/ci/check-wallet-safety-mutation-map.mjs" 1
-for mutation_job in verify-vectors-mutation-binding verify-vectors-mutation-fee verify-vectors-mutation; do
+for mutation_job in verify-vectors-mutation-binding verify-vectors-mutation-fee; do
   assert_named_job_not_contains "$VV" \
     "$mutation_job" \
     "$mutation_job runs beside the vector lane, not after it" \
     "needs: [verify-vectors]"
 done
-# summary requires every mutation job's result.
+# summary requires both mutation jobs and the mutation-map step outcome.
 assert_named_job_step_contains_in_order "$VV" \
   "summary" \
   "Check results" \
   "verify-vectors summary requires mutation proofs to pass, or to skip only on docs-only changes" \
   '[ "$VERIFY_VECTORS_MUTATION_BINDING" == "success" ]' \
   '[ "$VERIFY_VECTORS_MUTATION_FEE" == "success" ]' \
-  '[ "$VERIFY_VECTORS_MUTATION" == "success" ]' \
+  '[ "$DOWNLOAD_BINDING_REPORTS_OUTCOME" == "success" ]' \
+  '[ "$DOWNLOAD_FEE_REPORTS_OUTCOME" == "success" ]' \
+  '[ "$MUTATION_MAP_OUTCOME" == "success" ]' \
   '[ "$VERIFY_VECTORS_MUTATION_BINDING" == "skipped" ]' \
   '[ "$VERIFY_VECTORS_MUTATION_FEE" == "skipped" ]' \
-  '[ "$VERIFY_VECTORS_MUTATION" == "skipped" ]'
+  '[ "$DOWNLOAD_BINDING_REPORTS_OUTCOME" == "skipped" ]' \
+  '[ "$DOWNLOAD_FEE_REPORTS_OUTCOME" == "skipped" ]' \
+  '[ "$MUTATION_MAP_OUTCOME" == "skipped" ]'
 assert_occurrence_count "$VV" \
   "verify-vectors binds every cleanup evidence upload to its verification root" \
   'cleanup-root:' 8
@@ -3383,10 +3408,9 @@ assert_contains_in_order "$REPO_ROOT/.github/workflows/verify-vectors.yml" \
   "node scripts/ci/hardware-emulator-source-inventory.mjs validate" \
   "Run pinned Jade vendor protocol harness" \
   "npm run test:jade-protocol-harness" \
-  "Run hardware capability truthfulness tests" \
+  "Run Bitcoin address and PSBT unit verification tests" \
   "tests/unit/services/bitcoin/hardwareWalletCompatibility.test.ts" \
   "tests/unit/services/hardwareWalletCapabilities.test.ts" \
-  "Replay hardware-signed fixture contracts" \
   "tests/unit/services/bitcoin/psbt.hardware-signed-vectors.test.ts" \
   "Run pinned Trezor emulator proof" \
   "npm run test:trezor-emulator-proof" \
@@ -3516,13 +3540,13 @@ assert_named_job_step_contains "$VV" \
 assert_contains_in_order "$VV" \
   "vector summary requires the scope classifier, software, mutation, Trezor, Ledger, and Jade proofs" \
   "summary:" \
-  "needs: [determine-verify-scope, verify-vectors, verify-vectors-mutation-binding, verify-vectors-mutation-fee, verify-vectors-mutation, verify-trezor-emulator, verify-ledger-emulator, verify-jade-emulator]" \
+  "needs: [determine-verify-scope, verify-vectors, verify-vectors-mutation-binding, verify-vectors-mutation-fee, verify-trezor-emulator, verify-ledger-emulator, verify-jade-emulator]" \
   '${{ needs.determine-verify-scope.outputs.run_verify_vectors }}' \
   '${{ needs.determine-verify-scope.result }}' \
   '${{ needs.verify-vectors.result }}' \
   '${{ needs.verify-vectors-mutation-binding.result }}' \
   '${{ needs.verify-vectors-mutation-fee.result }}' \
-  '${{ needs.verify-vectors-mutation.result }}' \
+  '${{ steps.mutation_map.outcome }}' \
   '${{ needs.verify-trezor-emulator.result }}' \
   '${{ needs.verify-ledger-emulator.result }}' \
   '${{ needs.verify-jade-emulator.result }}'
@@ -3925,11 +3949,11 @@ assert_contains_in_order \
 assert_occurrence_count \
   "$REPO_ROOT/.github/workflows/verify-vectors.yml" \
   "verify-vectors jobs use the immutable checksum-built wallet verifier image" \
-  "nexus.tabineko.dev/nekoguntai-castle/sanctuary-ci-go@sha256:89b8e327e5a135548f6bcc143fec2d63031c01b09a177135976fa7ea79cc4f35" 8
+  "nexus.tabineko.dev/nekoguntai-castle/sanctuary-ci-go@sha256:89b8e327e5a135548f6bcc143fec2d63031c01b09a177135976fa7ea79cc4f35" 7
 assert_occurrence_count \
   "$REPO_ROOT/.github/workflows/verify-vectors.yml" \
   "verify-vectors jobs disable network npm repair" \
-  "install-npm: 'false'" 8
+  "install-npm: 'false'" 7
 
 GO_RUNNER_DOCKERFILE="$REPO_ROOT/scripts/ci/images/go-runner.Dockerfile"
 assert_occurrence_count "$GO_RUNNER_DOCKERFILE" \
@@ -3954,7 +3978,7 @@ assert_occurrence_count "$GO_RUNNER_DOCKERFILE" \
 declare -A strict_install_counts=(
   [quality.yml]=2
   [test.yml]=3
-  [verify-vectors.yml]=7
+  [verify-vectors.yml]=3
 )
 for workflow in "${!strict_install_counts[@]}"; do
   assert_occurrence_count \

@@ -65,13 +65,21 @@ a merge until the whole workflow is re-run under the retrigger discipline in
 `CLAUDE.md`; Forgejo has no single-job re-run.
 
 Its proof lanes run as parallel jobs. `verify-vectors` runs the vector, derivation
-and live Bitcoin Core PSBT proofs, and the Trezor, Ledger and Jade emulator jobs
-start after it. The seven wallet-safety Stryker proofs run beside them in two
-jobs, `verify-vectors-mutation-binding` and `verify-vectors-mutation-fee`: the
-proofs are CPU-bound, so each job needs its own CPU quota to overlap the other
-lanes, and fee-policy alone takes about as long as the other five together.
-`verify-vectors-mutation` then runs the mutation-map check once over all seven
-reports (`tasks/ci-speedup-analysis-2026-10-05.md`).
+and live Bitcoin Core PSBT proofs (with the 13 server Bitcoin address and PSBT
+unit specs batched into one Vitest invocation, cached workspace dependencies via
+`setup-server-deps`, and `stop_grace_period: 1s` on the ephemeral verifier
+containers), and the Trezor, Ledger and Jade emulator jobs start after it. The
+seven wallet-safety Stryker proofs run beside them in two jobs,
+`verify-vectors-mutation-binding` and `verify-vectors-mutation-fee`: the proofs
+are CPU-bound, so each job needs its own CPU quota to overlap the other lanes,
+and fee-policy alone takes about as long as the other five together. For the
+multi-file `serverFeePolicy`, `serverPsbtAccountBinding`, and
+`browserPsbtAccountBinding` profiles, `scripts/ci/run-two-pass-mutation-proof.mjs`
+runs Pass 1 with `disableBail: false` over the full profile and Pass 2 with
+`disableBail: true` over the canary line ranges only, then merges deterministic
+`killedBy` attribution into the canonical report. `summary` then downloads all
+seven reports and runs `check-wallet-safety-mutation-map.mjs` once across them
+(`tasks/ci-speedup-analysis-2026-10-05.md`).
 
 Do not globally require `Validate Docker Images` or `Install Test Summary`. Those
 workflows are path-gated or release-gated, and requiring them would block

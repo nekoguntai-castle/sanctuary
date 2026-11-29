@@ -94,6 +94,7 @@ const SITES = [
   ['ci/forward-live-annotations.mjs', [], { input: 'esm-main-guard-symlink-probe\n' }],
   ['ci/hardware-emulator-source-inventory.mjs', []],
   ['ci/check-wallet-safety-mutation-map.mjs', []],
+  ['ci/run-two-pass-mutation-proof.mjs', []],
   ['ci/check-critical-mutation-config.mjs', []],
   ['ci/classify-hardware-emulator-shadow.mjs', []],
   ['ci/check-wallet-safety-classifier.mjs', []],

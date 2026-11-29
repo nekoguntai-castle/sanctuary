@@ -258,15 +258,7 @@ jobs:
 
       - name: Install server dependencies
         timeout-minutes: 10
-        run: |
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/install-server-dependencies.log" \
-            ${{ github.workspace }}/scripts/ci/with-runner-lock.sh node-toolchain bash -c '
-            set -euo pipefail
-            ${{ github.workspace }}/scripts/ci/retry-command.sh "vector root npm ci" npm ci --strict-allow-scripts --ignore-scripts
-            ${{ github.workspace }}/scripts/ci/retry-command.sh "vector shared workspace build" npm --workspace shared run build
-            cd server
-            ${{ github.workspace }}/scripts/ci/retry-command.sh "vector prisma generate" npx prisma generate
-          '
+        uses: ./.github/actions/setup-server-deps
 
       - name: Run cross-implementation address verifier
         timeout-minutes: 15
@@ -324,83 +316,24 @@ jobs:
           ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/signer-inventory.log"
           npm run verify:signer-inventory
 
-      - name: Run address derivation tests
-        timeout-minutes: 5
+      - name: Run Bitcoin address and PSBT unit verification tests
+        timeout-minutes: 10
         working-directory: server
         run: >
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/address-derivation-tests.log"
+          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/bitcoin-address-psbt-unit-tests.log"
           ${{ github.workspace }}/scripts/ci/with-runner-lock.sh node-toolchain
           npm run test:run:ci --
           tests/unit/services/bitcoin/addressDerivation.parse.test.ts
           tests/unit/services/bitcoin/addressDerivation.verified.test.ts
           tests/unit/services/bitcoin/canonicalDescriptorSemantics.test.ts
-
-      - name: Run derivation path tests
-        timeout-minutes: 5
-        working-directory: server
-        run: >
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/derivation-path-tests.log"
-          ${{ github.workspace }}/scripts/ci/with-runner-lock.sh node-toolchain
-          npm run test:run:ci -- tests/unit/services/scriptTypes/derivationPaths.test.ts
-
-      - name: Run multisig key ordering tests
-        timeout-minutes: 5
-        working-directory: server
-        run: >
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/multisig-key-ordering-tests.log"
-          ${{ github.workspace }}/scripts/ci/with-runner-lock.sh node-toolchain
-          npm run test:run:ci -- tests/unit/services/bitcoin/multisigKeyOrdering.test.ts
-
-      - name: Run xpub validation tests
-        timeout-minutes: 5
-        working-directory: server
-        run: >
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/xpub-validation-tests.log"
-          ${{ github.workspace }}/scripts/ci/with-runner-lock.sh node-toolchain
-          npm run test:run:ci -- tests/unit/services/bitcoin/xpubValidation.test.ts
-
-      - name: Run hardware capability truthfulness tests
-        timeout-minutes: 5
-        working-directory: server
-        run: >
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/hardware-capability-tests.log"
-          ${{ github.workspace }}/scripts/ci/with-runner-lock.sh node-toolchain
-          npm run test:run:ci --
+          tests/unit/services/scriptTypes/derivationPaths.test.ts
+          tests/unit/services/bitcoin/multisigKeyOrdering.test.ts
+          tests/unit/services/bitcoin/xpubValidation.test.ts
           tests/unit/services/bitcoin/hardwareWalletCompatibility.test.ts
           tests/unit/services/hardwareWalletCapabilities.test.ts
-
-      - name: Replay hardware-signed fixture contracts
-        timeout-minutes: 5
-        working-directory: server
-        run: >
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/hardware-signed-fixture-replay.log"
-          ${{ github.workspace }}/scripts/ci/with-runner-lock.sh node-toolchain
-          npm run test:run:ci --
           tests/unit/services/bitcoin/psbt.hardware-signed-vectors.test.ts
-
-      - name: Run property-based tests
-        timeout-minutes: 5
-        working-directory: server
-        run: >
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/property-based-tests.log"
-          ${{ github.workspace }}/scripts/ci/with-runner-lock.sh node-toolchain
-          npm run test:run:ci -- tests/unit/services/bitcoin/propertyBased.test.ts
-
-      - name: Run descriptor checksum tests
-        timeout-minutes: 5
-        working-directory: server
-        run: >
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/descriptor-checksum-tests.log"
-          ${{ github.workspace }}/scripts/ci/with-runner-lock.sh node-toolchain
-          npm run test:run:ci -- tests/unit/services/bitcoin/descriptorChecksum.test.ts
-
-      - name: Run PSBT BIP-174 verification tests
-        timeout-minutes: 5
-        working-directory: server
-        run: >
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/psbt-bip174-tests.log"
-          ${{ github.workspace }}/scripts/ci/with-runner-lock.sh node-toolchain
-          npm run test:run:ci --
+          tests/unit/services/bitcoin/propertyBased.test.ts
+          tests/unit/services/bitcoin/descriptorChecksum.test.ts
           tests/unit/services/bitcoin/psbt.verified.test.ts
           tests/unit/services/bitcoin/psbt.signed-vectors.test.ts
 
@@ -478,9 +411,9 @@ jobs:
   # concurrently inside one job gained nothing (#1344); each job here gets its
   # own quota. fee-policy alone takes about as long as the other five proofs
   # together, so it and receive-evidence form one job and the binding and
-  # taproot proofs the other. verify-vectors-mutation joins them and runs the
-  # mutation-map check once over all seven reports. Every proof, bound and
-  # report is unchanged, and summary requires all three jobs.
+  # taproot proofs the other. summary joins them and runs the mutation-map
+  # check once over all seven reports. Every proof, bound and report is
+  # unchanged, and summary requires both mutation jobs plus the map check.
   verify-vectors-mutation-binding:
     name: Wallet-safety mutation proofs (binding)
     needs: [determine-verify-scope]
@@ -505,9 +438,7 @@ jobs:
 
       - name: Install server dependencies
         timeout-minutes: 10
-        run: >
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/install-server-dependencies.log"
-          ${{ github.workspace }}/scripts/ci/setup-server-dependencies.sh
+        uses: ./.github/actions/setup-server-deps
 
       - name: Prove PSBT account-binding invariants by mutation
         timeout-minutes: 15
@@ -587,9 +518,7 @@ jobs:
 
       - name: Install server dependencies
         timeout-minutes: 10
-        run: >
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/install-server-dependencies.log"
-          ${{ github.workspace }}/scripts/ci/setup-server-dependencies.sh
+        uses: ./.github/actions/setup-server-deps
 
       - name: Prove exact transaction fee invariants by mutation
         # A prior attempt was interrupted at about 15 minutes; the identical
@@ -649,43 +578,6 @@ jobs:
           include-hidden-files: true
           retention-days: 14
 
-  verify-vectors-mutation:
-    name: Wallet-safety mutation map
-    needs: [determine-verify-scope, verify-vectors-mutation-binding, verify-vectors-mutation-fee]
-    if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false'
-    runs-on: docker-socket
-    container:
-      image: nexus.tabineko.dev/nekoguntai-castle/sanctuary-ci-go@sha256:89b8e327e5a135548f6bcc143fec2d63031c01b09a177135976fa7ea79cc4f35
-    timeout-minutes: 10
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-
-      - name: Verify Node.js toolchain
-        uses: ./.github/actions/setup-node-toolchain
-        with:
-          install-npm: 'false'
-
-      # Artifacts keep paths relative to their files' common parent: the
-      # binding reports span reports/ and server/reports/, so they download to
-      # the repository root; both fee reports share server/reports/mutation/.
-      - name: Download PSBT account-binding mutation reports
-        uses: ./.github/actions/download-artifact
-        with:
-          name: psbt-account-binding-mutation-reports
-          path: .
-
-      - name: Download fee-policy mutation reports
-        uses: ./.github/actions/download-artifact
-        with:
-          name: fee-policy-mutation-reports
-          path: server/reports/mutation
-
-      - name: Check the wallet-safety mutation map
-        timeout-minutes: 2
-        run: node scripts/ci/check-wallet-safety-mutation-map.mjs
-
   verify-trezor-emulator:
     # This proof was pinned to x300 while kumo's rootless Podman archive
     # endpoint could wedge unnoticed. The fleet archive-health probe now checks
@@ -736,13 +628,7 @@ jobs:
 
       - name: Install Trezor proof dependencies
         timeout-minutes: 10
-        run: |
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/install-trezor-proof-dependencies.log" \
-            ${{ github.workspace }}/scripts/ci/with-runner-lock.sh node-toolchain bash -c '
-            set -euo pipefail
-            ${{ github.workspace }}/scripts/ci/retry-command.sh "Trezor proof root npm ci" npm ci --strict-allow-scripts --ignore-scripts
-            ${{ github.workspace }}/scripts/ci/retry-command.sh "Trezor proof shared workspace build" npm --workspace shared run build
-          '
+        uses: ./.github/actions/setup-server-deps
 
       - name: Run pinned Trezor emulator proof
         # Prefer the exact preloaded image. A cold digest-pinned TUE pull has
@@ -864,13 +750,7 @@ jobs:
 
       - name: Install Ledger proof dependencies
         timeout-minutes: 10
-        run: |
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/install-ledger-proof-dependencies.log" \
-            ${{ github.workspace }}/scripts/ci/with-runner-lock.sh node-toolchain bash -c '
-            set -euo pipefail
-            ${{ github.workspace }}/scripts/ci/retry-command.sh "Ledger proof root npm ci" npm ci --strict-allow-scripts --ignore-scripts
-            ${{ github.workspace }}/scripts/ci/retry-command.sh "Ledger proof shared workspace build" npm --workspace shared run build
-          '
+        uses: ./.github/actions/setup-server-deps
 
       - name: Run pinned Ledger emulator proof
         timeout-minutes: 10
@@ -989,13 +869,7 @@ jobs:
 
       - name: Install Jade proof dependencies
         timeout-minutes: 10
-        run: |
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/install-jade-proof-dependencies.log" \
-            ${{ github.workspace }}/scripts/ci/with-runner-lock.sh node-toolchain bash -c '
-            set -euo pipefail
-            ${{ github.workspace }}/scripts/ci/retry-command.sh "Jade proof root npm ci" npm ci --strict-allow-scripts --ignore-scripts
-            ${{ github.workspace }}/scripts/ci/retry-command.sh "Jade proof shared workspace build" npm --workspace shared run build
-          '
+        uses: ./.github/actions/setup-server-deps
 
       - name: Run pinned Jade QEMU proof
         timeout-minutes: 55
@@ -1262,20 +1136,65 @@ jobs:
 
   # Summary job
   summary:
-    needs: [determine-verify-scope, verify-vectors, verify-vectors-mutation-binding, verify-vectors-mutation-fee, verify-vectors-mutation, verify-trezor-emulator, verify-ledger-emulator, verify-jade-emulator]
+    needs: [determine-verify-scope, verify-vectors, verify-vectors-mutation-binding, verify-vectors-mutation-fee, verify-trezor-emulator, verify-ledger-emulator, verify-jade-emulator]
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     if: always()
 
     steps:
+      - name: Checkout repository
+        id: checkout
+        if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false' && needs.verify-vectors-mutation-binding.result == 'success' && needs.verify-vectors-mutation-fee.result == 'success'
+        continue-on-error: true
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+
+      - name: Verify Node.js toolchain
+        id: node_toolchain
+        if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false' && needs.verify-vectors-mutation-binding.result == 'success' && needs.verify-vectors-mutation-fee.result == 'success'
+        continue-on-error: true
+        uses: ./.github/actions/setup-node-toolchain
+
+      # Artifacts keep paths relative to their files' common parent: the
+      # binding reports span reports/ and server/reports/, so they download to
+      # the repository root; both fee reports share server/reports/mutation/.
+      - name: Download PSBT account-binding mutation reports
+        id: download_binding_reports
+        if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false' && needs.verify-vectors-mutation-binding.result == 'success' && needs.verify-vectors-mutation-fee.result == 'success'
+        continue-on-error: true
+        uses: ./.github/actions/download-artifact
+        with:
+          name: psbt-account-binding-mutation-reports
+          path: .
+
+      - name: Download fee-policy mutation reports
+        id: download_fee_reports
+        if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false' && needs.verify-vectors-mutation-binding.result == 'success' && needs.verify-vectors-mutation-fee.result == 'success'
+        continue-on-error: true
+        uses: ./.github/actions/download-artifact
+        with:
+          name: fee-policy-mutation-reports
+          path: server/reports/mutation
+
+      - name: Check the wallet-safety mutation map
+        id: mutation_map
+        if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false' && needs.verify-vectors-mutation-binding.result == 'success' && needs.verify-vectors-mutation-fee.result == 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: node scripts/ci/check-wallet-safety-mutation-map.mjs
+
       - name: Check results
+        if: always()
         env:
           RUN_VERIFY_VECTORS: ${{ needs.determine-verify-scope.outputs.run_verify_vectors }}
           DETERMINE_VERIFY_SCOPE: ${{ needs.determine-verify-scope.result }}
           VERIFY_VECTORS: ${{ needs.verify-vectors.result }}
           VERIFY_VECTORS_MUTATION_BINDING: ${{ needs.verify-vectors-mutation-binding.result }}
           VERIFY_VECTORS_MUTATION_FEE: ${{ needs.verify-vectors-mutation-fee.result }}
-          VERIFY_VECTORS_MUTATION: ${{ needs.verify-vectors-mutation.result }}
+          CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
+          NODE_TOOLCHAIN_OUTCOME: ${{ steps.node_toolchain.outcome }}
+          DOWNLOAD_BINDING_REPORTS_OUTCOME: ${{ steps.download_binding_reports.outcome }}
+          DOWNLOAD_FEE_REPORTS_OUTCOME: ${{ steps.download_fee_reports.outcome }}
+          MUTATION_MAP_OUTCOME: ${{ steps.mutation_map.outcome }}
           VERIFY_TREZOR_EMULATOR: ${{ needs.verify-trezor-emulator.result }}
           VERIFY_LEDGER_EMULATOR: ${{ needs.verify-ledger-emulator.result }}
           VERIFY_JADE_EMULATOR: ${{ needs.verify-jade-emulator.result }}
@@ -1285,7 +1204,11 @@ jobs:
           echo "VERIFY_VECTORS=$VERIFY_VECTORS"
           echo "VERIFY_VECTORS_MUTATION_BINDING=$VERIFY_VECTORS_MUTATION_BINDING"
           echo "VERIFY_VECTORS_MUTATION_FEE=$VERIFY_VECTORS_MUTATION_FEE"
-          echo "VERIFY_VECTORS_MUTATION=$VERIFY_VECTORS_MUTATION"
+          echo "CHECKOUT_OUTCOME=$CHECKOUT_OUTCOME"
+          echo "NODE_TOOLCHAIN_OUTCOME=$NODE_TOOLCHAIN_OUTCOME"
+          echo "DOWNLOAD_BINDING_REPORTS_OUTCOME=$DOWNLOAD_BINDING_REPORTS_OUTCOME"
+          echo "DOWNLOAD_FEE_REPORTS_OUTCOME=$DOWNLOAD_FEE_REPORTS_OUTCOME"
+          echo "MUTATION_MAP_OUTCOME=$MUTATION_MAP_OUTCOME"
           echo "VERIFY_TREZOR_EMULATOR=$VERIFY_TREZOR_EMULATOR"
           echo "VERIFY_LEDGER_EMULATOR=$VERIFY_LEDGER_EMULATOR"
           echo "VERIFY_JADE_EMULATOR=$VERIFY_JADE_EMULATOR"
@@ -1298,7 +1221,11 @@ jobs:
           if [ "$VERIFY_VECTORS" == "success" ] && \
              [ "$VERIFY_VECTORS_MUTATION_BINDING" == "success" ] && \
              [ "$VERIFY_VECTORS_MUTATION_FEE" == "success" ] && \
-             [ "$VERIFY_VECTORS_MUTATION" == "success" ] && \
+             [ "$CHECKOUT_OUTCOME" == "success" ] && \
+             [ "$NODE_TOOLCHAIN_OUTCOME" == "success" ] && \
+             [ "$DOWNLOAD_BINDING_REPORTS_OUTCOME" == "success" ] && \
+             [ "$DOWNLOAD_FEE_REPORTS_OUTCOME" == "success" ] && \
+             [ "$MUTATION_MAP_OUTCOME" == "success" ] && \
              [ "$VERIFY_TREZOR_EMULATOR" == "success" ] && \
              [ "$VERIFY_LEDGER_EMULATOR" == "success" ] && \
              [ "$VERIFY_JADE_EMULATOR" == "success" ]; then
@@ -1310,7 +1237,11 @@ jobs:
              [ "$VERIFY_VECTORS" == "skipped" ] && \
              [ "$VERIFY_VECTORS_MUTATION_BINDING" == "skipped" ] && \
              [ "$VERIFY_VECTORS_MUTATION_FEE" == "skipped" ] && \
-             [ "$VERIFY_VECTORS_MUTATION" == "skipped" ] && \
+             [ "$CHECKOUT_OUTCOME" == "skipped" ] && \
+             [ "$NODE_TOOLCHAIN_OUTCOME" == "skipped" ] && \
+             [ "$DOWNLOAD_BINDING_REPORTS_OUTCOME" == "skipped" ] && \
+             [ "$DOWNLOAD_FEE_REPORTS_OUTCOME" == "skipped" ] && \
+             [ "$MUTATION_MAP_OUTCOME" == "skipped" ] && \
              [ "$VERIFY_TREZOR_EMULATOR" == "skipped" ] && \
              [ "$VERIFY_LEDGER_EMULATOR" == "skipped" ] && \
              [ "$VERIFY_JADE_EMULATOR" == "skipped" ]; then
