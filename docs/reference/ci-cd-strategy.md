@@ -307,28 +307,26 @@ The PR quick lane and path-aware full lane start concurrently after changed-file
 classification. Both lanes are part of the required pre-merge contract, but the
 quick lane is feedback rather than a prerequisite for starting exhaustive work.
 
-`Test Suite` runs changed-file detection and then conditionally runs:
+`Test Suite` runs changed-file detection (including test hygiene directly on
+changed test files via `scripts/test-hygiene.mjs`, requiring no dependency
+install) and then conditionally runs:
 
-- Test hygiene for changed tests.
-- Frontend related Vitest tests; strict typechecks run once in the full lane.
-- Backend related non-integration Vitest tests. The test typecheck runs once in
-  the full lane.
-- Backend integration smoke for backend changes that touch integration-sensitive surfaces, such as API routes, middleware, repositories, Prisma migrations, worker/queue infrastructure, package/config files, or integration tests. Clearly unit-scoped backend helper changes still run backend typecheck and related non-integration tests, but skip the DB-backed smoke lane.
-- Gateway and LLM egress proxy changes rely on their full jobs, which start
-  immediately after classification and include the former quick signal plus
-  production build and coverage enforcement.
-- Browser-flow and render changes rely on their full Playwright jobs. The
-  retired quick copies exercised no unique specs, repeated dependency and
-  browser setup, and contended with the exhaustive jobs for the shared E2E
-  lock.
-- Critical mutation configuration sanity for critical
-  Bitcoin/auth/access-control paths. The full lane owns the single exhaustive
-  pre-merge mutation execution.
+- Critical mutation configuration sanity for critical Bitcoin/auth/access-control
+  paths. The full lane owns the single exhaustive pre-merge mutation execution.
+- Frontend, backend, gateway, LLM egress proxy, browser-flow, and render changes
+  rely directly on their path-aware full jobs, which start immediately after
+  classification without duplicate quick-lane copies.
 
-`PR Required Checks` fails if any required quick-lane child or `Full Test
-Summary` fails, and allows skipped path-conditional children.
+`PR Required Checks` fails if `Detect Changed Files`, `Quick Critical Mutation
+Configuration`, or `Full Test Summary` fails, and allows skipped path-conditional
+children.
 
-`Code Quality` runs lint, gitleaks, lizard, and jscpd on every PR. `Code Quality Required Checks` fails if any of those children fail.
+`Code Quality` packs its fast static-analysis and lint checks (`gitleaks`,
+`lint`, `semgrep-sast`, `lizard`, `jscpd`, `large-file-classification`, and
+`lifecycle-callsites`) into one `static-analysis` job (`Static analysis & lint`)
+alongside the independent dependency/workflow/classifier jobs. `Code Quality
+Required Checks` fails if `static-analysis`, any in-scope sub-check, or any
+required sibling job fails.
 
 The CI lizard job scans `.js`, `.ts` and `.tsx` (lizard's `typescript` language does not include `.tsx`, so `-l tsx` is passed explicitly) and gates a measured CI-scope baseline of 86 warnings. That prevents new complexity regressions while the broader remediation loop continues ratcheting down the full lizard backlog. Lower `LIZARD_WARNING_BASELINE` whenever the CI-scope warning count is reduced; `tests/ci/quality-lizard-bootstrap.test.sh` keeps the workflow value and the `scripts/quality.sh` default identical.
 
@@ -373,10 +371,10 @@ Markdown and MDX files are docs-only for the test classifiers, including package
 Two kinds of documentation are not plain docs. A doc listed in `config/wallet-safety-critical-paths.json` forces a `Test Suite` full scan and runs `verify-vectors.yml`. A doc listed in `config/hardware-emulator-source-inventory.json` runs `verify-vectors.yml` only, because the emulator proofs that hash it live there; it stays docs-only for `Test Suite`.
 
 - Full backend typecheck for backend changes, test-workflow changes, or exhaustive runs. This job does not start Postgres or run migrations.
-- Full backend unit coverage for backend changes, test-workflow changes, or exhaustive runs. This remains DB-backed and keeps publishing the stable `backend-coverage` artifact.
+- Full backend unit coverage for backend changes, test-workflow changes, or exhaustive runs. Four logical shards run as concurrent processes after one checkout/install in one job (`scripts/ci/backend-coverage-shards.sh`; each keeps its single-worker contract), which then merges their four blob reports and runs the coverage threshold once (`scripts/ci/backend-coverage-merge.sh`) while continuing to publish `backend-coverage`.
 - Full backend integration tests for integration-sensitive backend changes, test-workflow changes, or exhaustive runs. Integration-sensitive paths include API routes, middleware, repositories, Prisma migrations, worker/queue infrastructure, package/config files, and integration tests. The job provisions digest-pinned Postgres and Redis services. Each Redis health check installs a job-unique password; the resolver prefers a runner-assigned published port and, when Forgejo omits it, authenticates every concrete service-alias IP and accepts exactly one. With `SANCTUARY_REQUIRE_REDIS_INTEGRATION=true`, the four Redis worker suites fail during test collection if Redis evidence is unavailable instead of silently skipping. Clearly unit-scoped backend helpers skip the DB-backed integration groups on merge/main but still run backend typecheck and unit coverage.
 - `Full Test Summary` resolves the backend, frontend and critical-mutation aggregate results itself (its "Resolve lane results" step, with the rules the former `Full Backend Tests`, `Full Frontend Tests` and `Full Critical Mutation Gate` jobs applied), and it merges and gates the critical mutation shard reports. Branch protection still depends only on `Full Test Summary` and `PR Required Checks`, never on path-conditional leaf jobs. The separate aggregate jobs were removed because each waited for a runner slot in series (`tasks/ci-speedup-analysis-2026-10-05.md`).
-- Full frontend app typecheck, test typecheck, and threshold-enforced coverage for frontend changes, test-workflow changes, or exhaustive runs. The three typecheck commands run as separately timed steps after one checkout/install. The two logical coverage shards run as concurrent processes after one checkout/install in the coverage job (`scripts/ci/frontend-coverage-shards.sh`; each keeps its single-worker contract), which then combines their blob reports, generates the normal `coverage/` output, and enforces the existing thresholds once. They stay in one job because separate matrix jobs lost the saving to runner queueing (PR #884).
+- Full frontend app typecheck, test typecheck, and threshold-enforced coverage for frontend changes, test-workflow changes, or exhaustive runs. The three typecheck commands run as separately timed steps after one checkout/install. The four logical coverage shards run as concurrent processes after one checkout/install in the coverage job (`scripts/ci/frontend-coverage-shards.sh`; each keeps its single-worker contract), which then combines their blob reports, generates the normal `coverage/` output, and enforces the existing thresholds once. They stay in one job because separate matrix jobs lost the saving to runner queueing (PR #884).
 - Full gateway coverage for gateway changes, test-workflow changes, or exhaustive runs.
 - Full LLM egress proxy build plus `tests/llm-egress-proxy` for LLM egress proxy changes, test-workflow changes, or exhaustive runs.
 - Critical mutation gate for critical mutation paths, for full-scan triggers the gate can read, and for scheduled and manual runs. The classifier decides this over the whole diff and emits it as `critical_mutation_required`. A full-scan trigger skips the gate only when it is named in `is_mutation_irrelevant_full_scan_trigger_file` (`scripts/ci/classify-files-lib.sh`): other packages' manifests and configs, lint and scanner configuration, and the integration-database and Playwright helpers. Anything not named there still runs the gate, including root and server manifests and lockfiles, the shared TypeScript, Vitest and Stryker configs, `test.yml`, the composite actions, and `.github/ci-performance-budget.json`. `tests/ci/classify-test-changes.test.sh` walks what the mutation jobs execute and fails if any of it is on the list. Before this split, 21 of 26 PR mutation runs between 2026-11-04 and 2026-11-17 came from the full-scan flag alone (`tasks/ci-openclaw-playbook-review-2026-11-17.md`). The critical mutation gate runs non-incrementally, so a change to a killing test is re-proved (D-12.C3).

@@ -6,7 +6,7 @@
 #
 # COMMANDS holds one command per line; blank lines and `#` comments are skipped.
 # Every command runs to completion under `bash -euo pipefail -c`, with at most
-# SANCTUARY_PARALLEL_SUITES_JOBS (default 4) at once. Each command's combined
+# SANCTUARY_PARALLEL_SUITES_JOBS (default 6) at once. Each command's combined
 # output goes to its own log, so parallel output never interleaves. The summary
 # names every failed command and prints its log, and the run fails if any
 # command failed or if fewer commands finished than were read.
@@ -34,7 +34,7 @@ if [ "$#" -ne 1 ]; then
 fi
 
 log_dir="$1"
-jobs="${SANCTUARY_PARALLEL_SUITES_JOBS:-4}"
+jobs="${SANCTUARY_PARALLEL_SUITES_JOBS:-6}"
 case "$jobs" in
   '' | *[!0-9]* | 0)
     echo "run-parallel-suites: SANCTUARY_PARALLEL_SUITES_JOBS must be a positive integer, got '${jobs}'" >&2

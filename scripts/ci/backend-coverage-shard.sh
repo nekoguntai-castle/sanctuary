@@ -61,7 +61,7 @@ stash_attempt_coverage_artifacts() {
   local coverage_reports_dir="$1"
   local expected_blob="$2"
   local attempt="$3"
-  local reports_parent blob_parent tmp_entry
+  local reports_parent tmp_entry
 
   if [ -e "$coverage_reports_dir" ]; then
     mv "$coverage_reports_dir" "${coverage_reports_dir}-attempt-${attempt}-failed"
@@ -71,9 +71,11 @@ stash_attempt_coverage_artifacts() {
   fi
 
   reports_parent="$(dirname "$coverage_reports_dir")"
-  blob_parent="$(dirname "$expected_blob")"
-  for tmp_entry in "${reports_parent}"/.tmp-* "${blob_parent}"/.tmp-*; do
+  for tmp_entry in "${reports_parent}"/.tmp-*; do
     [ -e "$tmp_entry" ] || continue
+    case "$tmp_entry" in
+      *-failed) continue ;;
+    esac
     mv "$tmp_entry" "${tmp_entry}.attempt-${attempt}-failed"
   done
 }
@@ -177,7 +179,8 @@ main() {
     fail 'SANCTUARY_BACKEND_COVERAGE_REPORTS_DIR must be a safe relative path'
 
   if [ "${SANCTUARY_CLEANUP_COORDINATED:-0}" != 1 ]; then
-    exec "$CLEANUP_COORDINATOR" auto-run --lane backend-coverage-shard --engine host \
+    local cleanup_lane="backend-coverage-shard-${shard_index}-${shard_total}"
+    exec "$CLEANUP_COORDINATOR" auto-run --lane "$cleanup_lane" --engine host \
       --checkout-root "$PROJECT_ROOT" -- bash "$0" "$@"
   fi
 

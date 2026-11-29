@@ -7,9 +7,9 @@
 # (resolve(resolved.root, file)), so the untranslated paths became
 # `server/server/src/...` / `gateway/gateway/src/...`, matched nothing, and
 # `--passWithNoTests` exited 0 — REQUIRED PR checks that never ran a test.
-# These cases pin the translation itself for both workspaces. The workflow
-# assertion below covers only the backend lane because the quick gateway lane
-# was retired in favor of the exhaustive full gateway suite.
+# These cases pin the translation itself for both workspaces. The caller
+# assertion below covers `scripts/ci/run-lane.sh`, which drives local/CLI
+# related-test runs now that redundant quick lanes in test.yml are retired.
 
 set -uo pipefail
 
@@ -112,23 +112,24 @@ else
   pass 'multi-segment workspace is rejected'
 fi
 
-# --- the workflow must actually use the translation ------------------------
+# --- the lane runner must actually use the translation ---------------------
 
-WORKFLOW="$REPO_ROOT/.github/workflows/test.yml"
-normalized="$(tr '\n' ' ' < "$WORKFLOW" | tr -s ' ')"
+LANE_RUNNER="$REPO_ROOT/scripts/ci/run-lane.sh"
+normalized="$(tr '\n' ' ' < "$LANE_RUNNER" | tr -s ' ')"
 
-if printf '%s' "$normalized" | grep -q 'related-test-args.sh" server'; then
-  pass 'test.yml routes the server lane through the translation'
+if grep -q 'related-test-args.sh" "$workspace"' <<< "$normalized"; then
+  pass 'run-lane.sh routes related-test lanes through the translation'
 else
-  fail 'test.yml does not translate changed files for the server lane'
+  fail 'run-lane.sh does not translate changed files for workspace lanes'
 fi
 
-# Integration specs must stay out of the quick backend lane regardless of where
+# Integration specs must stay out of the backend_unit lane regardless of where
 # they live, so its Postgres-free guarantee holds.
-if printf '%s' "$normalized" | grep -q -- "--exclude \"tests/integration/\*\*\" --exclude \"\*\*/\*.integration.test.\*\""; then
-  pass 'quick backend lane excludes integration specs by directory and by name'
+if grep -Fq -- "--exclude 'tests/integration/**'" <<< "$normalized" \
+  && grep -Fq -- "--exclude '**/*.integration.test.*'" <<< "$normalized"; then
+  pass 'backend_unit lane excludes integration specs by directory and by name'
 else
-  fail 'quick backend lane is missing an integration exclusion'
+  fail 'backend_unit lane is missing an integration exclusion'
 fi
 
 echo

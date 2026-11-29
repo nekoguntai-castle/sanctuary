@@ -78,325 +78,11 @@ jobs:
           WORKFLOW_SHA: ${{ github.sha }}
         run: scripts/ci/retry-command.sh "classify changed paths" bash scripts/ci/classify-test-changes.sh
 
-  quick-test-hygiene:
-    name: Quick Test Hygiene
-    if: github.event_name == 'pull_request' && needs.detect-changes.outputs.test_files != ''
-    runs-on: ubuntu-22.04
-    timeout-minutes: 20
-    needs: [detect-changes]
-    env:
-      DIAGNOSTIC_DIR: .tmp/ci-diagnostics/quick-test-hygiene
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          clean: false
-
-      - name: Verify Node.js toolchain
-        uses: ./.github/actions/setup-node-toolchain
-
-      - name: Run quick hygiene checks in isolated workspace
+      - name: Check changed test hygiene
+        if: github.event_name == 'pull_request' && steps.classify.outputs.test_files != ''
         env:
-          CHANGED_TEST_FILES: ${{ needs.detect-changes.outputs.test_files }}
-        run: |
-          scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/quick-hygiene.log" scripts/ci/run-in-isolated-workspace.sh quick-hygiene bash -c '
-            set -euo pipefail
-            for attempt in 1 2 3; do
-              echo "npm ci (quick hygiene), attempt $attempt"
-              if npm ci --strict-allow-scripts --audit=false --fund=false --cache .tmp/npm-cache; then
-                break
-              fi
-              if [ "$attempt" -eq 3 ]; then
-                exit 1
-              fi
-              sleep $((attempt * 10))
-            done
-
-            if [ -z "${CHANGED_TEST_FILES:-}" ]; then
-              echo "No changed test files."
-              exit 0
-            fi
-            npm run test:hygiene -- $CHANGED_TEST_FILES
-          '
-
-      - name: Write quick hygiene diagnostic summary
-        if: always()
-        continue-on-error: true
-        run: scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Quick Test Hygiene"
-
-      - name: Upload quick hygiene diagnostics
-        if: failure()
-        continue-on-error: true
-        uses: ./.github/actions/upload-artifact
-        with:
-          name: ci-diagnostics-quick-test-hygiene
-          path: ${{ env.DIAGNOSTIC_DIR }}/
-          if-no-files-found: ignore
-          include-hidden-files: true
-          retention-days: 7
-
-  quick-frontend-tests:
-    name: Quick Frontend Tests
-    if: |
-      always() &&
-      github.event_name == 'pull_request' &&
-      needs.detect-changes.outputs.full_scan != 'true' &&
-      needs.detect-changes.outputs.test_suite_changed != 'true' &&
-      needs.detect-changes.outputs.frontend_changed == 'true' &&
-      (needs.quick-test-hygiene.result == 'success' ||
-       needs.quick-test-hygiene.result == 'skipped')
-    runs-on: ubuntu-22.04
-    timeout-minutes: 20
-    needs: [detect-changes, quick-test-hygiene]
-    env:
-      DIAGNOSTIC_DIR: .tmp/ci-diagnostics/quick-frontend
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          clean: false
-
-      - name: Verify Node.js toolchain
-        uses: ./.github/actions/setup-node-toolchain
-
-      - name: Run quick frontend checks in isolated workspace
-        env:
-          FRONTEND_FILES: ${{ needs.detect-changes.outputs.frontend_files }}
-        run: |
-          scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/quick-frontend.log" scripts/ci/with-runner-lock.sh node-toolchain scripts/ci/retry-vitest-infrastructure-failure.sh "quick frontend isolated checks" scripts/ci/run-in-isolated-workspace.sh quick-frontend bash -c '
-            set -euo pipefail
-            for attempt in 1 2 3; do
-              echo "npm ci (quick frontend), attempt $attempt"
-              if npm ci --strict-allow-scripts --audit=false --fund=false --cache .tmp/npm-cache; then
-                break
-              fi
-              if [ "$attempt" -eq 3 ]; then
-                exit 1
-              fi
-              sleep $((attempt * 10))
-            done
-            bash scripts/ci/setup-verifier-test-dependencies.sh
-            related_files=()
-            if [ -n "$FRONTEND_FILES" ]; then
-              read -r -a related_files <<< "$FRONTEND_FILES"
-            fi
-            npx vitest related --config config/tooling/vitest.config.ts --run --passWithNoTests --pool threads --maxWorkers=2 --no-file-parallelism "${related_files[@]}"
-          '
-
-      - name: Write quick frontend diagnostic summary
-        if: always()
-        continue-on-error: true
-        run: scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Quick Frontend"
-
-      - name: Upload quick frontend diagnostics
-        if: failure()
-        continue-on-error: true
-        uses: ./.github/actions/upload-artifact
-        with:
-          name: ci-diagnostics-quick-frontend
-          path: ${{ env.DIAGNOSTIC_DIR }}/
-          if-no-files-found: ignore
-          include-hidden-files: true
-          retention-days: 7
-
-  quick-backend-tests:
-    name: Quick Backend Tests
-    if: |
-      always() &&
-      github.event_name == 'pull_request' &&
-      needs.detect-changes.outputs.backend_changed == 'true' &&
-      (needs.detect-changes.outputs.backend_files != '' || needs.detect-changes.outputs.shared_changed != 'true')
-    runs-on: ubuntu-22.04
-    timeout-minutes: 20
-    needs: [detect-changes]
-    env:
-      DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/quick-backend-tests
-    defaults:
-      run:
-        working-directory: server
-
-    # No `services: postgres`. This lane runs `vitest related` with
-    # `--exclude tests/integration/**`, so only unit and contract tests can be
-    # selected, and none of those open a database connection — they mock Prisma
-    # or manipulate DATABASE_URL purely as a config-parsing input. Verified by
-    # running the whole selectable superset with DATABASE_URL unset —
-    # `vitest run --exclude tests/integration/**` — which passes 474 files /
-    # 10757 tests. Probed specifically with src/utils/jwt.ts, which an
-    # integration spec imports, to confirm the exclusion actually drops it.
-    #
-    # Removing the service is a #606 mitigation, not just tidiness. Idle
-    # Postgres containers are live for the whole job across ALL in-flight runs
-    # — `needs:` orders jobs only within one run — and that cross-run pressure
-    # is what OOM-kills the integration lane's Postgres, which Docker then
-    # recreates empty mid-run (schema survives, seeded rows do not, surfacing
-    # as bulk 401s).
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-
-      - name: Verify Node.js toolchain
-        uses: ./.github/actions/setup-node-toolchain
-
-      - name: Setup server dependencies
-        uses: ./.github/actions/setup-server-deps
-
-      - name: Run related backend tests
-        env:
-          JWT_SECRET: test-jwt-secret-for-ci-minimum-32-chars
-          ENCRYPTION_KEY: test-encryption-key-32-chars-long!
-          NODE_ENV: test
-          BACKEND_FILES: ${{ needs.detect-changes.outputs.backend_files }}
-        run: |
-          # BACKEND_FILES is repo-root-relative, but this step's cwd is
-          # server/. Passing it through raw made vitest look for
-          # server/server/src/... and exit 0 via --passWithNoTests, so this
-          # REQUIRED check ran no tests at all. See tests/ci/related-test-args.test.sh.
-          #
-          # Redirect to a file rather than a process substitution: under
-          # `bash -e` a failing process substitution would leave related_files
-          # empty and the step would pass having run nothing, which is the very
-          # failure mode being fixed. A plain redirect propagates the exit code.
-          args_file="$(mktemp)"
-          trap 'rm -f "$args_file"' EXIT
-          RELATED_FILES="${BACKEND_FILES:-}" \
-            "${{ github.workspace }}/scripts/ci/related-test-args.sh" server > "$args_file"
-
-          related_files=()
-          mapfile -t related_files < "$args_file"
-
-          if [ "${#related_files[@]}" -eq 0 ]; then
-            # Shared-only diffs skip this job (the full lanes cover them), so an
-            # empty list here means the classifier is broken, not that nothing
-            # changed.
-            # Fail rather than warn: the point of this whole step is that a
-            # required check must never report success having run no tests.
-            echo "::error::backend_changed was true but no backend files were classified; refusing to report success without running tests."
-            exit 1
-          fi
-
-          echo "Running related tests for ${#related_files[@]} changed backend file(s):"
-          printf '  %s\n' "${related_files[@]}"
-
-          # Signature-filtered retry, NOT retry-command.sh. retry-command.sh
-          # retries any non-zero exit up to 3 times, which was inert while this
-          # lane selected zero tests and always exited 0. Now that it runs real
-          # tests on a REQUIRED check, a blanket retry would let a genuine
-          # failure pass on attempt 2. This wrapper retries only native/worker
-          # crashes (exit 139, EPIPE, closed IPC, segfault) and never an
-          # assertion failure.
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/related-backend-tests.log" \
-            ${{ github.workspace }}/scripts/ci/retry-vitest-infrastructure-failure.sh "quick backend related tests" \
-            ${{ github.workspace }}/scripts/ci/time-command.sh "quick backend related tests" \
-            npx vitest related --run --passWithNoTests \
-            --pool threads --maxWorkers=2 --no-file-parallelism \
-            --exclude "tests/integration/**" --exclude "**/*.integration.test.*" \
-            "${related_files[@]}"
-
-      - name: Write quick backend test diagnostic summary
-        if: always()
-        continue-on-error: true
-        run: ${{ github.workspace }}/scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Quick Backend Tests"
-
-      - name: Upload quick backend test diagnostics
-        if: failure()
-        continue-on-error: true
-        uses: ./.github/actions/upload-artifact
-        with:
-          name: ci-diagnostics-quick-backend-tests
-          path: .tmp/ci-diagnostics/quick-backend-tests/
-          if-no-files-found: ignore
-          include-hidden-files: true
-          retention-days: 7
-
-  quick-backend-integration-smoke:
-    name: Quick Backend Integration Smoke
-    if: |
-      always() &&
-      github.event_name == 'pull_request' &&
-      needs.detect-changes.outputs.backend_integration_changed == 'true'
-    runs-on: ubuntu-22.04
-    timeout-minutes: 25
-    needs: [detect-changes]
-    env:
-      DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/quick-backend-integration-smoke
-    defaults:
-      run:
-        working-directory: server
-
-    services:
-      postgres:
-        image: postgres:16-alpine@sha256:57c72fd2a128e416c7fcc499958864df5301e940bca0a56f58fddf30ffc07777
-        env:
-          POSTGRES_USER: test
-          POSTGRES_PASSWORD: sanctuary-ci-${{ github.run_id }}-${{ github.run_attempt }}-quick-smoke
-          POSTGRES_DB: sanctuary_test
-        ports:
-          - 5432/tcp
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-          --memory 1g
-          --memory-reservation 256m
-          --shm-size 256m
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-
-      - name: Verify Node.js toolchain
-        uses: ./.github/actions/setup-node-toolchain
-
-      - name: Setup server dependencies
-        uses: ./.github/actions/setup-server-deps
-
-      - name: Resolve Postgres service host
-        env:
-          POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
-          POSTGRES_PASSWORD: sanctuary-ci-${{ github.run_id }}-${{ github.run_attempt }}-quick-smoke
-        run: >
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/resolve-postgres.log"
-          ${{ github.workspace }}/scripts/ci/resolve-postgres-service.sh
-
-      - name: Run database migrations
-        # See prepare-integration-db.sh — real readiness gate + post-migrate
-        # schema assertion + bounded re-migrate, replacing the racy bare migrate.
-        run: >
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/prisma-migrate.log"
-          ${{ github.workspace }}/scripts/ci/time-command.sh "quick backend smoke prisma migrate"
-          ${{ github.workspace }}/scripts/ci/prepare-integration-db.sh
-
-      - name: Run integration smoke tests
-        env:
-          JWT_SECRET: test-jwt-secret-for-ci-minimum-32-chars
-          ENCRYPTION_KEY: test-encryption-key-32-chars-long!
-          NODE_ENV: test
-        run: >
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/integration-smoke.log"
-          ${{ github.workspace }}/scripts/ci/retry-vitest-infrastructure-failure.sh "quick backend integration smoke"
-          ${{ github.workspace }}/scripts/ci/time-command.sh "quick backend integration smoke"
-          npm run test:run:ci --
-          tests/integration/websocket/websocket.integration.test.ts
-          tests/integration/flows/authCsrfRecovery.integration.test.ts
-          tests/integration/flows/auth.integration.test.ts
-          tests/integration/api/walletApprovalsAudit.test.ts
-
-      - name: Write quick backend integration smoke diagnostic summary
-        if: always()
-        continue-on-error: true
-        run: ${{ github.workspace }}/scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Quick Backend Integration Smoke"
-
-      - name: Upload quick backend integration smoke diagnostics
-        if: failure()
-        continue-on-error: true
-        uses: ./.github/actions/upload-artifact
-        with:
-          name: ci-diagnostics-quick-backend-integration-smoke
-          path: .tmp/ci-diagnostics/quick-backend-integration-smoke/
-          if-no-files-found: ignore
-          include-hidden-files: true
-          retention-days: 7
+          CHANGED_TEST_FILES: ${{ steps.classify.outputs.test_files }}
+        run: node scripts/test-hygiene.mjs
 
   quick-critical-mutation:
     name: Quick Critical Mutation Configuration
@@ -429,20 +115,12 @@ jobs:
     timeout-minutes: 15
     needs:
       - detect-changes
-      - quick-test-hygiene
-      - quick-frontend-tests
-      - quick-backend-tests
-      - quick-backend-integration-smoke
       - quick-critical-mutation
       - full-test-summary
     steps:
       - name: Check required lane results
         env:
           DETECT_CHANGES: ${{ needs.detect-changes.result }}
-          QUICK_TEST_HYGIENE: ${{ needs.quick-test-hygiene.result }}
-          QUICK_FRONTEND_TESTS: ${{ needs.quick-frontend-tests.result }}
-          QUICK_BACKEND_TESTS: ${{ needs.quick-backend-tests.result }}
-          QUICK_BACKEND_INTEGRATION_SMOKE: ${{ needs.quick-backend-integration-smoke.result }}
           QUICK_CRITICAL_MUTATION: ${{ needs.quick-critical-mutation.result }}
           FULL_TEST_SUMMARY: ${{ needs.full-test-summary.result }}
         run: |
@@ -474,10 +152,6 @@ jobs:
           }
 
           require_success "Detect Changed Files" "$DETECT_CHANGES"
-          allow_success_or_skipped "Quick Test Hygiene" "$QUICK_TEST_HYGIENE"
-          allow_success_or_skipped "Quick Frontend Tests" "$QUICK_FRONTEND_TESTS"
-          allow_success_or_skipped "Quick Backend Tests" "$QUICK_BACKEND_TESTS"
-          allow_success_or_skipped "Quick Backend Integration Smoke" "$QUICK_BACKEND_INTEGRATION_SMOKE"
           allow_success_or_skipped "Quick Critical Mutation Configuration" "$QUICK_CRITICAL_MUTATION"
           require_success "Full Test Summary" "$FULL_TEST_SUMMARY"
 
@@ -542,12 +216,13 @@ jobs:
           include-hidden-files: true
           retention-days: 14
 
-  # Sharded backend unit coverage. Each shard runs vitest with --shard X/N
-  # against tests/unit and writes a blob report; the aggregator merges blobs
-  # via `vitest --mergeReports` and runs the coverage threshold once on the
-  # combined report. Mirrors the frontend coverage-shard pattern.
-  full-backend-unit-coverage-shards:
-    name: Full Backend Unit Coverage (shard ${{ matrix.shard }}/2)
+  # Sharded backend unit coverage. Four logical shards run as concurrent
+  # processes in this one job (scripts/ci/backend-coverage-shards.sh), each
+  # keeping its single-worker contract, report directory, blob and log; then
+  # backend-coverage-merge.sh combines the four blobs via `vitest --mergeReports`
+  # and runs the coverage threshold once. Mirrors full-frontend-coverage-merge.
+  full-backend-unit-coverage:
+    name: Full Backend Unit Coverage
     if: >-
       always() &&
       needs.detect-changes.result == 'success' &&
@@ -556,110 +231,20 @@ jobs:
        needs.detect-changes.outputs.backend_changed == 'true')
     runs-on: ubuntu-22.04
     timeout-minutes: 45
-    # No typecheck gate: the shards start with the other full lanes. A type
-    # error still fails the backend lane through Full Test Summary, which
-    # requires the full-backend-typecheck result.
+    # No typecheck gate: starts with the other full lanes. A type error still
+    # fails the backend lane through Full Test Summary, which requires the
+    # full-backend-typecheck result.
     needs: [detect-changes]
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
-    env:
-      DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/backend-unit-coverage-shard-${{ matrix.shard }}
-    defaults:
-      run:
-        working-directory: server
-
-    # No `services: postgres`. backend-coverage-shard.sh passes `tests/unit` as
-    # a positional filter, so integration tests cannot be selected, and no unit
-    # test opens a database connection. The matrix meant this job alone
-    # accounted for two of the six Postgres containers per run. See the
-    # quick-backend-tests comment for why idle service containers matter to
-    # #606.
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-
-      - name: Verify Node.js toolchain
-        uses: ./.github/actions/setup-node-toolchain
-
-      - name: Setup server dependencies
-        uses: ./.github/actions/setup-server-deps
-
-      - name: Run backend unit coverage shard ${{ matrix.shard }}
-        env:
-          JWT_SECRET: test-jwt-secret-for-ci-minimum-32-chars
-          ENCRYPTION_KEY: test-encryption-key-32-chars-long!
-          NODE_ENV: test
-          SANCTUARY_BACKEND_COVERAGE_SEGFAULT_ATTEMPTS: '3'
-          SANCTUARY_BACKEND_COVERAGE_LOG_DIR: ${{ github.workspace }}/.tmp/backend-coverage-shard-${{ matrix.shard }}
-        run: >
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/unit-coverage.log"
-          ${{ github.workspace }}/scripts/ci/with-runner-lock.sh node-toolchain
-          ${{ github.workspace }}/scripts/ci/time-command.sh "backend unit coverage shard ${{ matrix.shard }}"
-          ${{ github.workspace }}/scripts/ci/backend-coverage-shard.sh ${{ matrix.shard }} 2
-
-      - name: Upload backend coverage shard blob
-        if: always()
-        uses: ./.github/actions/upload-artifact
-        with:
-          name: backend-coverage-shard-${{ matrix.shard }}-blob
-          path: server/.vitest-reports/blob-${{ matrix.shard }}-2.json
-          if-no-files-found: error
-          include-hidden-files: true
-          retention-days: 14
-
-      - name: Write backend unit coverage shard failure breadcrumb
-        if: failure()
-        continue-on-error: true
-        run: >
-          ${{ github.workspace }}/scripts/ci/write-empty-diagnostic-breadcrumb.sh
-          "$DIAGNOSTIC_DIR"
-          "backend-unit-coverage-shard-${{ matrix.shard }}-failure.log"
-          "Backend Unit Coverage shard ${{ matrix.shard }}"
-
-      - name: Write backend unit coverage shard diagnostic summary
-        if: always()
-        continue-on-error: true
-        run: ${{ github.workspace }}/scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Backend Unit Coverage shard ${{ matrix.shard }}"
-
-      - name: Upload backend unit coverage shard diagnostics
-        if: failure()
-        continue-on-error: true
-        uses: ./.github/actions/upload-artifact
-        with:
-          name: ci-diagnostics-backend-unit-coverage-shard-${{ matrix.shard }}
-          path: .tmp/ci-diagnostics/backend-unit-coverage-shard-${{ matrix.shard }}/
-          if-no-files-found: ignore
-          include-hidden-files: true
-          retention-days: 14
-
-  full-backend-unit-coverage:
-    name: Full Backend Unit Coverage
-    # Runs whenever the shards finished (success OR failure). The first step
-    # propagates a shard-level failure as a hard failure of the gate so a
-    # broken shard cannot be silently observed as 'skipped' by the umbrella.
-    # Pattern mirrors #391's mutation-gate fix.
-    if: >-
-      always() &&
-      (needs.full-backend-unit-coverage-shards.result == 'success' ||
-       needs.full-backend-unit-coverage-shards.result == 'failure')
-    runs-on: ubuntu-22.04
-    timeout-minutes: 20
-    needs: [detect-changes, full-backend-unit-coverage-shards]
     env:
       DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/backend-unit-coverage
     defaults:
       run:
         working-directory: server
 
+    # No `services: postgres`. backend-coverage-shard.sh passes `tests/unit` as
+    # a positional filter, so integration tests cannot be selected, and no unit
+    # test opens a database connection.
     steps:
-      - name: Fail fast if any shard failed
-        if: needs.full-backend-unit-coverage-shards.result != 'success'
-        run: |
-          echo "::error::One or more Backend Unit Coverage shards failed (result: ${{ needs.full-backend-unit-coverage-shards.result }}). Refusing to run the merge step so the gate cannot be silently bypassed."
-          exit 1
-
       - name: Checkout repository
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
 
@@ -669,17 +254,34 @@ jobs:
       - name: Setup server dependencies
         uses: ./.github/actions/setup-server-deps
 
-      - name: Download shard 1 blob
-        uses: ./.github/actions/download-artifact
-        with:
-          name: backend-coverage-shard-1-blob
-          path: server/.vitest-reports/
+      - name: Run backend unit coverage shards
+        env:
+          JWT_SECRET: test-jwt-secret-for-ci-minimum-32-chars
+          ENCRYPTION_KEY: test-encryption-key-32-chars-long!
+          NODE_ENV: test
+          SANCTUARY_BACKEND_COVERAGE_SEGFAULT_ATTEMPTS: '3'
+          SANCTUARY_BACKEND_COVERAGE_LOG_DIR: ${{ github.workspace }}/.tmp/backend-coverage
+        run: >
+          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/backend-coverage-shards.log"
+          ${{ github.workspace }}/scripts/ci/with-runner-lock.sh node-toolchain
+          ${{ github.workspace }}/scripts/ci/backend-coverage-shards.sh
 
-      - name: Download shard 2 blob
-        uses: ./.github/actions/download-artifact
+      - name: Verify backend coverage blobs
+        run: |
+          test -s .vitest-reports/blob-1-4.json
+          test -s .vitest-reports/blob-2-4.json
+          test -s .vitest-reports/blob-3-4.json
+          test -s .vitest-reports/blob-4-4.json
+
+      - name: Upload backend coverage shard evidence
+        if: always()
+        uses: ./.github/actions/upload-artifact
         with:
-          name: backend-coverage-shard-2-blob
-          path: server/.vitest-reports/
+          name: backend-coverage-blobs
+          path: server/.vitest-reports/blob-*-4.json
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 14
 
       - name: Merge shard blobs and run coverage threshold
         run: >
@@ -698,12 +300,12 @@ jobs:
             server/junit.xml
           retention-days: 14
 
-      - name: Write backend unit coverage merge diagnostic summary
+      - name: Write backend unit coverage diagnostic summary
         if: always()
         continue-on-error: true
-        run: ${{ github.workspace }}/scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Backend Unit Coverage Merge"
+        run: ${{ github.workspace }}/scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Backend Unit Coverage"
 
-      - name: Upload backend unit coverage merge diagnostics
+      - name: Upload backend unit coverage diagnostics
         if: failure()
         continue-on-error: true
         uses: ./.github/actions/upload-artifact
@@ -1052,7 +654,7 @@ jobs:
           scripts/ci/time-command.sh "frontend coverage verifier npm ci"
           bash scripts/ci/setup-verifier-test-dependencies.sh
 
-      # The two logical shards run as concurrent processes in this one job;
+      # The four logical shards run as concurrent processes in this one job;
       # each keeps its single-worker contract, report directory, blob and
       # log (scripts/ci/frontend-coverage-shards.sh). Separate matrix jobs
       # lost the gain to runner queueing (PR #884). Nothing is removed and
@@ -1065,23 +667,27 @@ jobs:
 
       - name: Verify frontend coverage blobs
         run: |
-          test -s .vitest-reports/blob-1-2.json
-          test -s .vitest-reports/blob-2-2.json
+          test -s .vitest-reports/blob-1-4.json
+          test -s .vitest-reports/blob-2-4.json
+          test -s .vitest-reports/blob-3-4.json
+          test -s .vitest-reports/blob-4-4.json
 
       - name: Upload frontend coverage shard evidence
         if: always()
         uses: ./.github/actions/upload-artifact
         with:
           name: frontend-coverage-blobs
-          path: .vitest-reports/blob-*-2.json
+          path: .vitest-reports/blob-*-4.json
           if-no-files-found: error
           include-hidden-files: true
           retention-days: 14
 
-      - name: Verify both frontend coverage shards are present
+      - name: Verify all four frontend coverage shards are present
         run: |
-          test -s .vitest-reports/blob-1-2.json
-          test -s .vitest-reports/blob-2-2.json
+          test -s .vitest-reports/blob-1-4.json
+          test -s .vitest-reports/blob-2-4.json
+          test -s .vitest-reports/blob-3-4.json
+          test -s .vitest-reports/blob-4-4.json
 
       - name: Merge frontend coverage (threshold-enforced)
         run: >
@@ -1382,7 +988,7 @@ jobs:
       image: nexus.tabineko.dev/nekoguntai-castle/sanctuary-ci-playwright:pw1.65.1-chrome158.0.8127.36-sandbox1@sha256:286edefb48c90499a73670121c82461f615463ed6b1262b3c4cc7ec3e3ee2c73
       options: --group-add 0
     timeout-minutes: 90
-    # Deliberately not ordered after full-backend-unit-coverage-shards. That
+    # Deliberately not ordered after full-backend-unit-coverage. That
     # edge kept heavy lanes off the shared DIND daemon; every job now runs in
     # its own rootless Podman container, this lane peaks near 4 GiB, and the
     # wait sat on the critical path (tasks/ci-speedup-analysis-2026-09-29.md,

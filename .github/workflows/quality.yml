@@ -132,55 +132,378 @@ jobs:
           include-hidden-files: true
           retention-days: 14
 
-  lint:
-    name: Lint
+  static-analysis:
+    name: Static analysis & lint
     runs-on: ubuntu-22.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     needs: [determine-scope]
-    if: always() && needs.determine-scope.outputs.run_source_quality == 'true'
+    if: always()
+    outputs:
+      gitleaks: ${{ steps.resolve.outputs.gitleaks }}
+      semgrep_sast: ${{ steps.resolve.outputs.semgrep_sast }}
+      lint: ${{ steps.resolve.outputs.lint }}
+      lizard: ${{ steps.resolve.outputs.lizard }}
+      jscpd: ${{ steps.resolve.outputs.jscpd }}
+      large_file_classification: ${{ steps.resolve.outputs.large_file_classification }}
+      lifecycle_callsites: ${{ steps.resolve.outputs.lifecycle_callsites }}
     env:
-      DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/quality-lint
+      DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/quality-static-analysis
     steps:
       - name: Checkout
+        id: checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
+          fetch-depth: 0
           clean: false
 
       - name: Verify Node.js toolchain
+        id: node_toolchain
         uses: ./.github/actions/setup-node-toolchain
 
+      - name: Verify Python toolchain
+        id: python_toolchain
+        if: needs.determine-scope.outputs.run_source_quality == 'true'
+        continue-on-error: true
+        uses: ./.github/actions/setup-python-toolchain
+
       - name: Restore npm cache
+        if: needs.determine-scope.outputs.run_source_quality == 'true'
+        continue-on-error: true
         uses: ./.github/actions/cache-npm
         with:
           lockfile-glob: package-lock.json
 
+      - name: Install gitleaks
+        id: install_gitleaks
+        continue-on-error: true
+        run: |
+          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/install-gitleaks.log" bash -euo pipefail <<'QUALITY_INSTALL_GITLEAKS'
+          curl -fsSL --connect-timeout 20 --max-time 120 --retry 5 --retry-all-errors --retry-delay 5 \
+            -o /tmp/gitleaks.tar.gz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          printf '%s  /tmp/gitleaks.tar.gz\n' "${GITLEAKS_LINUX_X64_SHA256}" > /tmp/gitleaks.sha256
+          sha256sum -c /tmp/gitleaks.sha256
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          /tmp/gitleaks version
+          QUALITY_INSTALL_GITLEAKS
+
+      - name: Run gitleaks
+        id: gitleaks
+        # The repository has older test-fixture/history false positives, so
+        # this step gates new PR commits and the latest scheduled/dispatch
+        # commit. The tracked-tree scan covers the full checked-out source
+        # while excluding ignored local artifacts such as .env, coverage,
+        # dist, and generated SSL keys.
+        if: steps.install_gitleaks.outcome == 'success'
+        continue-on-error: true
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/gitleaks.log" bash -euo pipefail <<'QUALITY_GITLEAKS'
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            /tmp/gitleaks git . \
+              --config config/tooling/gitleaks.toml \
+              --gitleaks-ignore-path config/tooling/gitleaksignore \
+              --redact \
+              --no-banner \
+              --log-opts "--no-merges --first-parent ${BASE_SHA}^..${HEAD_SHA}"
+          else
+            /tmp/gitleaks git . \
+              --config config/tooling/gitleaks.toml \
+              --gitleaks-ignore-path config/tooling/gitleaksignore \
+              --redact \
+              --no-banner \
+              --log-opts -1
+          fi
+          export GITLEAKS_BIN=/tmp/gitleaks
+          bash scripts/gitleaks-tracked-tree.sh
+          QUALITY_GITLEAKS
+
       - name: Run lint in clean workspace
+        id: lint
+        if: needs.determine-scope.outputs.run_source_quality == 'true'
+        continue-on-error: true
         run: >
           ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/lint.log"
           ${{ github.workspace }}/scripts/ci/with-runner-lock.sh node-toolchain
           bash ${{ github.workspace }}/scripts/ci/run-quality-lint.sh
 
-      - name: Write lint failure breadcrumb
+      - name: Run Semgrep baseline gate
+        id: semgrep_sast
+        if: >-
+          needs.determine-scope.outputs.run_source_quality == 'true' ||
+          needs.determine-scope.outputs.run_repo_quality == 'true' ||
+          needs.determine-scope.outputs.run_workflow_quality == 'true'
+        continue-on-error: true
+        run: |
+          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/semgrep-baseline.log" bash -euo pipefail <<'QUALITY_SEMGREP'
+          scripts/ci/run-in-isolated-workspace.sh semgrep bash -euo pipefail <<'SEMGREP_SUBJECT'
+          export SANCTUARY_CI_TEMP_DIR_OVERRIDE="$PWD/.tmp/semgrep-tools"
+          mkdir -p "$SANCTUARY_CI_TEMP_DIR_OVERRIDE"
+          semgrep_env="$PWD/.tmp/semgrep.env"
+          : > "$semgrep_env"
+          GITHUB_ENV="$semgrep_env" scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/install-semgrep.log" \
+            bash "$GITHUB_WORKSPACE/scripts/ci/install-semgrep.sh"
+          set -a
+          source "$semgrep_env"
+          set +a
+          SEMGREP_REPORT_DIR="reports/semgrep"
+          mkdir -p "$SEMGREP_REPORT_DIR"
+
+          semgrep_status=0
+          for attempt in 1 2 3; do
+            echo "semgrep scan, attempt $attempt"
+            set +e
+            "$SEMGREP_BIN" scan \
+              --config p/default \
+              --severity ERROR \
+              --error \
+              --json \
+              --output "$SEMGREP_REPORT_DIR/semgrep.json" \
+              --exclude node_modules \
+              --exclude dist \
+              --exclude build \
+              --exclude coverage \
+              --exclude reports \
+              --exclude playwright-report \
+              --exclude test-results \
+              --exclude .tmp \
+              --exclude .tmp-gh \
+              --exclude server/src/generated \
+              .
+            semgrep_status="$?"
+            set -e
+
+            if [ "$semgrep_status" -le 1 ]; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              break
+            fi
+            sleep $((attempt * 10))
+          done
+
+          baseline_status=0
+          if [ "$semgrep_status" -gt 1 ]; then
+            baseline_status="$semgrep_status"
+          else
+            node scripts/quality/check-semgrep-baseline.mjs \
+              "$SEMGREP_REPORT_DIR/semgrep.json" scripts/quality/semgrep-baseline.json || baseline_status="$?"
+          fi
+
+          upload_status=0
+          scripts/ci/upload-artifact-from-subject.sh semgrep-report \
+            "$SEMGREP_REPORT_DIR" || upload_status="$?"
+          [ "$baseline_status" -ne 0 ] && exit "$baseline_status"
+          exit "$upload_status"
+          SEMGREP_SUBJECT
+          QUALITY_SEMGREP
+
+      - name: Run lizard
+        id: lizard
+        # McCabe / NIST / SonarQube: warn on CCN > 15 (and NLOC > 200) across
+        # .js/.ts/.tsx; fail if the warning count exceeds the workflow-level
+        # LIZARD_WARNING_BASELINE. Run in an isolated workspace so a reused
+        # runner checkout cannot leave stale .tmp/quality-tools state behind.
+        if: needs.determine-scope.outputs.run_source_quality == 'true' && steps.python_toolchain.outcome == 'success'
+        continue-on-error: true
+        env:
+          QUALITY_BOOTSTRAP_TOOLS: '1'
+        run: |
+          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/lizard.log" bash -euo pipefail <<'QUALITY_LIZARD'
+          scripts/ci/run-in-isolated-workspace.sh lizard bash -euo pipefail <<'LIZARD_SUBJECT'
+          bash scripts/quality/lizard-only.sh
+          LIZARD_SUBJECT
+          QUALITY_LIZARD
+
+      - name: Run jscpd
+        id: jscpd
+        # Uses config/tooling/jscpd.json. Config owns threshold and
+        # exclusions. Installing via npx keeps the repo devDependencies
+        # lean; pin to a known-good major version to avoid drift.
+        if: needs.determine-scope.outputs.run_source_quality == 'true'
+        continue-on-error: true
+        run: |
+          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/jscpd.log" bash -euo pipefail <<'QUALITY_JSCPD'
+          scripts/ci/run-in-isolated-workspace.sh jscpd bash -euo pipefail <<'JSCPD_SUBJECT'
+          export SANCTUARY_CI_TEMP_DIR_OVERRIDE="$PWD/.tmp/jscpd-tools"
+          mkdir -p "$SANCTUARY_CI_TEMP_DIR_OVERRIDE"
+          jscpd_status=0
+          QUALITY_JSCPD_OUTPUT_DIR=reports/jscpd \
+            scripts/ci/retry-command.sh "quality jscpd" scripts/quality/jscpd-only.sh || jscpd_status="$?"
+
+          upload_status=0
+          if [ -d reports/jscpd ]; then
+            scripts/ci/upload-artifact-from-subject.sh jscpd-report reports/jscpd \
+              || upload_status="$?"
+          fi
+          [ "$jscpd_status" -ne 0 ] && exit "$jscpd_status"
+          exit "$upload_status"
+          JSCPD_SUBJECT
+          QUALITY_JSCPD
+
+      - name: Check large-file classification
+        id: large_file_classification
+        if: needs.determine-scope.outputs.run_repo_quality == 'true'
+        continue-on-error: true
+        run: >
+          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/large-file-classification.log"
+          node scripts/quality/check-large-files.mjs
+
+      - name: Check negated shell test assertions
+        id: negated_test_assertions
+        if: needs.determine-scope.outputs.run_repo_quality == 'true'
+        continue-on-error: true
+        run: >
+          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/negated-test-assertions.log"
+          node scripts/ci/check-negated-test-assertions.mjs
+
+      - name: Check lifecycle callsite registry
+        id: lifecycle_callsites
+        if: needs.determine-scope.outputs.run_lifecycle_callsites == 'true'
+        continue-on-error: true
+        run: >
+          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/lifecycle-callsites.log"
+          npm run check:resource-ownership-contract
+
+      - name: Resolve static analysis results
+        id: resolve
+        if: always()
+        env:
+          RUN_REPO_QUALITY: ${{ needs.determine-scope.outputs.run_repo_quality }}
+          RUN_SOURCE_QUALITY: ${{ needs.determine-scope.outputs.run_source_quality }}
+          RUN_WORKFLOW_QUALITY: ${{ needs.determine-scope.outputs.run_workflow_quality }}
+          RUN_LIFECYCLE_CALLSITES: ${{ needs.determine-scope.outputs.run_lifecycle_callsites }}
+          CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
+          NODE_TOOLCHAIN_OUTCOME: ${{ steps.node_toolchain.outcome }}
+          PYTHON_TOOLCHAIN_OUTCOME: ${{ steps.python_toolchain.outcome }}
+          INSTALL_GITLEAKS_OUTCOME: ${{ steps.install_gitleaks.outcome }}
+          GITLEAKS_OUTCOME: ${{ steps.gitleaks.outcome }}
+          LINT_OUTCOME: ${{ steps.lint.outcome }}
+          SEMGREP_SAST_OUTCOME: ${{ steps.semgrep_sast.outcome }}
+          LIZARD_OUTCOME: ${{ steps.lizard.outcome }}
+          JSCPD_OUTCOME: ${{ steps.jscpd.outcome }}
+          LARGE_FILE_CLASSIFICATION_OUTCOME: ${{ steps.large_file_classification.outcome }}
+          NEGATED_TEST_ASSERTIONS_OUTCOME: ${{ steps.negated_test_assertions.outcome }}
+          LIFECYCLE_CALLSITES_OUTCOME: ${{ steps.lifecycle_callsites.outcome }}
+        run: |
+          failed=false
+
+          if [ "$CHECKOUT_OUTCOME" != "success" ] || [ "$NODE_TOOLCHAIN_OUTCOME" != "success" ]; then
+            echo "::error::Static analysis prerequisite outcomes were checkout=$CHECKOUT_OUTCOME node_toolchain=$NODE_TOOLCHAIN_OUTCOME; expected success"
+            failed=true
+          fi
+
+          if [ "$CHECKOUT_OUTCOME" = "success" ] && [ "$INSTALL_GITLEAKS_OUTCOME" = "success" ] && [ "$GITLEAKS_OUTCOME" = "success" ]; then
+            gitleaks=success
+          else
+            echo "::error::Secret scan (gitleaks) failed (install=$INSTALL_GITLEAKS_OUTCOME run=$GITLEAKS_OUTCOME)"
+            gitleaks=failure
+            failed=true
+          fi
+
+          if [ "$RUN_SOURCE_QUALITY" = "true" ]; then
+            if [ "$LINT_OUTCOME" = "success" ]; then
+              lint=success
+            else
+              echo "::error::Lint failed (outcome=$LINT_OUTCOME)"
+              lint=failure
+              failed=true
+            fi
+
+            if [ "$PYTHON_TOOLCHAIN_OUTCOME" = "success" ] && [ "$LIZARD_OUTCOME" = "success" ]; then
+              lizard=success
+            else
+              echo "::error::Cyclomatic complexity (lizard) failed (python=$PYTHON_TOOLCHAIN_OUTCOME run=$LIZARD_OUTCOME)"
+              lizard=failure
+              failed=true
+            fi
+
+            if [ "$JSCPD_OUTCOME" = "success" ]; then
+              jscpd=success
+            else
+              echo "::error::Duplication (jscpd) failed (outcome=$JSCPD_OUTCOME)"
+              jscpd=failure
+              failed=true
+            fi
+          else
+            lint=skipped
+            lizard=skipped
+            jscpd=skipped
+          fi
+
+          if [ "$RUN_REPO_QUALITY" = "true" ]; then
+            if [ "$LARGE_FILE_CLASSIFICATION_OUTCOME" = "success" ] && [ "$NEGATED_TEST_ASSERTIONS_OUTCOME" = "success" ]; then
+              large_file_classification=success
+            else
+              echo "::error::Large-file classification failed (large_files=$LARGE_FILE_CLASSIFICATION_OUTCOME negated_assertions=$NEGATED_TEST_ASSERTIONS_OUTCOME)"
+              large_file_classification=failure
+              failed=true
+            fi
+          else
+            large_file_classification=skipped
+          fi
+
+          if [ "$RUN_SOURCE_QUALITY" = "true" ] || [ "$RUN_REPO_QUALITY" = "true" ] || [ "$RUN_WORKFLOW_QUALITY" = "true" ]; then
+            if [ "$SEMGREP_SAST_OUTCOME" = "success" ]; then
+              semgrep_sast=success
+            else
+              echo "::error::SAST (Semgrep) failed (outcome=$SEMGREP_SAST_OUTCOME)"
+              semgrep_sast=failure
+              failed=true
+            fi
+          else
+            semgrep_sast=skipped
+          fi
+
+          if [ "$RUN_LIFECYCLE_CALLSITES" = "true" ]; then
+            if [ "$LIFECYCLE_CALLSITES_OUTCOME" = "success" ]; then
+              lifecycle_callsites=success
+            else
+              echo "::error::Lifecycle callsite registry failed (outcome=$LIFECYCLE_CALLSITES_OUTCOME)"
+              lifecycle_callsites=failure
+              failed=true
+            fi
+          else
+            lifecycle_callsites=skipped
+          fi
+
+          {
+            echo "gitleaks=$gitleaks"
+            echo "semgrep_sast=$semgrep_sast"
+            echo "lint=$lint"
+            echo "lizard=$lizard"
+            echo "jscpd=$jscpd"
+            echo "large_file_classification=$large_file_classification"
+            echo "lifecycle_callsites=$lifecycle_callsites"
+          } >> "$GITHUB_OUTPUT"
+
+          if [ "$failed" = "true" ]; then
+            exit 1
+          fi
+
+      - name: Write static analysis failure breadcrumb
         if: failure()
         continue-on-error: true
         run: >
           ${{ github.workspace }}/scripts/ci/write-empty-diagnostic-breadcrumb.sh
           "$DIAGNOSTIC_DIR"
-          "quality-lint-failure.log"
-          "Quality Lint"
+          "quality-static-analysis-failure.log"
+          "Quality Static Analysis"
 
-      - name: Write lint diagnostic summary
+      - name: Write static analysis diagnostic summary
         if: always()
         continue-on-error: true
-        run: ${{ github.workspace }}/scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Quality Lint"
+        run: ${{ github.workspace }}/scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Quality Static Analysis"
 
-      - name: Upload lint diagnostics
+      - name: Upload static analysis diagnostics
         if: failure()
         continue-on-error: true
         uses: ./.github/actions/upload-artifact
         with:
-          name: ci-diagnostics-quality-lint
-          path: .tmp/ci-diagnostics/quality-lint/
+          name: ci-diagnostics-quality-static-analysis
+          path: .tmp/ci-diagnostics/quality-static-analysis/
           if-no-files-found: ignore
           include-hidden-files: true
           retention-days: 14
@@ -325,196 +648,6 @@ jobs:
         with:
           name: ci-diagnostics-quality-dependency-audit
           path: .tmp/ci-diagnostics/quality-dependency-audit/
-          if-no-files-found: ignore
-          include-hidden-files: true
-          retention-days: 14
-
-  gitleaks:
-    name: Secret scan (gitleaks)
-    runs-on: ubuntu-22.04
-    timeout-minutes: 20
-    needs: [determine-scope]
-    if: always()
-    env:
-      DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/quality-gitleaks
-    steps:
-      - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          clean: false
-          fetch-depth: 0
-
-      - name: Install gitleaks
-        run: |
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/install-gitleaks.log" bash -euo pipefail <<'QUALITY_INSTALL_GITLEAKS'
-          curl -fsSL --connect-timeout 20 --max-time 120 --retry 5 --retry-all-errors --retry-delay 5 \
-            -o /tmp/gitleaks.tar.gz \
-            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
-          printf '%s  /tmp/gitleaks.tar.gz\n' "${GITLEAKS_LINUX_X64_SHA256}" > /tmp/gitleaks.sha256
-          sha256sum -c /tmp/gitleaks.sha256
-          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
-          /tmp/gitleaks version
-          QUALITY_INSTALL_GITLEAKS
-
-      - name: Run gitleaks
-        # The repository has older test-fixture/history false positives, so
-        # this job gates new PR commits and the latest scheduled/dispatch
-        # commit. The tracked-tree scan covers the full checked-out source
-        # while excluding ignored local artifacts such as .env, coverage,
-        # dist, and generated SSL keys.
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/gitleaks.log" bash -euo pipefail <<'QUALITY_GITLEAKS'
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            /tmp/gitleaks git . \
-              --config config/tooling/gitleaks.toml \
-              --gitleaks-ignore-path config/tooling/gitleaksignore \
-              --redact \
-              --no-banner \
-              --log-opts "--no-merges --first-parent ${BASE_SHA}^..${HEAD_SHA}"
-          else
-            /tmp/gitleaks git . \
-              --config config/tooling/gitleaks.toml \
-              --gitleaks-ignore-path config/tooling/gitleaksignore \
-              --redact \
-              --no-banner \
-              --log-opts -1
-          fi
-          export GITLEAKS_BIN=/tmp/gitleaks
-          bash scripts/gitleaks-tracked-tree.sh
-          QUALITY_GITLEAKS
-
-      - name: Write gitleaks failure breadcrumb
-        if: failure()
-        continue-on-error: true
-        run: >
-          ${{ github.workspace }}/scripts/ci/write-empty-diagnostic-breadcrumb.sh
-          "$DIAGNOSTIC_DIR"
-          "quality-gitleaks-failure.log"
-          "Quality Gitleaks"
-
-      - name: Write gitleaks diagnostic summary
-        if: always()
-        continue-on-error: true
-        run: ${{ github.workspace }}/scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Quality Gitleaks"
-
-      - name: Upload gitleaks diagnostics
-        if: failure()
-        continue-on-error: true
-        uses: ./.github/actions/upload-artifact
-        with:
-          name: ci-diagnostics-quality-gitleaks
-          path: .tmp/ci-diagnostics/quality-gitleaks/
-          if-no-files-found: ignore
-          include-hidden-files: true
-          retention-days: 14
-
-  semgrep-sast:
-    name: SAST (Semgrep)
-    runs-on: ubuntu-22.04
-    timeout-minutes: 25
-    needs: [determine-scope]
-    if: |
-      always() &&
-      (needs.determine-scope.outputs.run_source_quality == 'true' ||
-       needs.determine-scope.outputs.run_repo_quality == 'true' ||
-       needs.determine-scope.outputs.run_workflow_quality == 'true')
-    env:
-      DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/quality-semgrep
-    steps:
-      - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          clean: false
-
-      - name: Run Semgrep baseline gate
-        run: |
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/semgrep-baseline.log" bash -euo pipefail <<'QUALITY_SEMGREP'
-          scripts/ci/run-in-isolated-workspace.sh semgrep bash -euo pipefail <<'SEMGREP_SUBJECT'
-          export SANCTUARY_CI_TEMP_DIR_OVERRIDE="$PWD/.tmp/semgrep-tools"
-          mkdir -p "$SANCTUARY_CI_TEMP_DIR_OVERRIDE"
-          semgrep_env="$PWD/.tmp/semgrep.env"
-          : > "$semgrep_env"
-          GITHUB_ENV="$semgrep_env" scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/install-semgrep.log" \
-            bash "$GITHUB_WORKSPACE/scripts/ci/install-semgrep.sh"
-          set -a
-          source "$semgrep_env"
-          set +a
-          SEMGREP_REPORT_DIR="reports/semgrep"
-          mkdir -p "$SEMGREP_REPORT_DIR"
-
-          semgrep_status=0
-          for attempt in 1 2 3; do
-            echo "semgrep scan, attempt $attempt"
-            set +e
-            "$SEMGREP_BIN" scan \
-              --config p/default \
-              --severity ERROR \
-              --error \
-              --json \
-              --output "$SEMGREP_REPORT_DIR/semgrep.json" \
-              --exclude node_modules \
-              --exclude dist \
-              --exclude build \
-              --exclude coverage \
-              --exclude reports \
-              --exclude playwright-report \
-              --exclude test-results \
-              --exclude .tmp \
-              --exclude .tmp-gh \
-              --exclude server/src/generated \
-              .
-            semgrep_status="$?"
-            set -e
-
-            if [ "$semgrep_status" -le 1 ]; then
-              break
-            fi
-            if [ "$attempt" -eq 3 ]; then
-              break
-            fi
-            sleep $((attempt * 10))
-          done
-
-          baseline_status=0
-          if [ "$semgrep_status" -gt 1 ]; then
-            baseline_status="$semgrep_status"
-          else
-            node scripts/quality/check-semgrep-baseline.mjs \
-              "$SEMGREP_REPORT_DIR/semgrep.json" scripts/quality/semgrep-baseline.json || baseline_status="$?"
-          fi
-
-          upload_status=0
-          scripts/ci/upload-artifact-from-subject.sh semgrep-report \
-            "$SEMGREP_REPORT_DIR" || upload_status="$?"
-          [ "$baseline_status" -ne 0 ] && exit "$baseline_status"
-          exit "$upload_status"
-          SEMGREP_SUBJECT
-          QUALITY_SEMGREP
-
-      - name: Write Semgrep failure breadcrumb
-        if: failure()
-        continue-on-error: true
-        run: >
-          ${{ github.workspace }}/scripts/ci/write-empty-diagnostic-breadcrumb.sh
-          "$DIAGNOSTIC_DIR"
-          "quality-semgrep-failure.log"
-          "Quality Semgrep"
-
-      - name: Write Semgrep diagnostic summary
-        if: always()
-        continue-on-error: true
-        run: ${{ github.workspace }}/scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Quality Semgrep"
-
-      - name: Upload Semgrep diagnostics
-        if: failure()
-        continue-on-error: true
-        uses: ./.github/actions/upload-artifact
-        with:
-          name: ci-diagnostics-quality-semgrep
-          path: .tmp/ci-diagnostics/quality-semgrep/
           if-no-files-found: ignore
           include-hidden-files: true
           retention-days: 14
@@ -714,6 +847,7 @@ jobs:
           bash -n scripts/ci/wait-for-docker.sh
           bash -n scripts/ci/backend-coverage-merge.sh
           bash -n scripts/ci/backend-coverage-shard.sh
+          bash -n scripts/ci/backend-coverage-shards.sh
           bash -n scripts/ci/build-runtime-image.sh
           bash -n scripts/ci/observe-runtime-image-cves.sh
           bash -n scripts/ci/check-llm-egress-proxy-shared-isolation.sh
@@ -888,7 +1022,7 @@ jobs:
           node tests/ci/forward-live-annotations.test.mjs
           node --test tests/ci/report-commit-workflows.test.mjs tests/ci/report-commit-workflows.transport.test.mjs
           node --test tests/ci/cleanup-docker-real-image-age.test.mjs
-          # Independent suites run four at a time, one log per suite under
+          # Independent suites run six at a time, one log per suite under
           # $DIAGNOSTIC_DIR/ci-classifier-suites (R7 of
           # tasks/ci-speedup-analysis-2026-09-29.md). Every suite must use its
           # own temp dirs, locks and ports; shared setup belongs above this line.
@@ -1011,229 +1145,12 @@ jobs:
           include-hidden-files: true
           retention-days: 14
 
-  # The lifecycle scanner reads nearly every source file, so this gate has its
-  # own scope instead of widening the ~80-suite classifier job. The check uses
-  # only node built-ins and tracked files, so it needs no dependency install.
-  lifecycle-callsites:
-    name: Lifecycle callsite registry
-    runs-on: ubuntu-22.04
-    timeout-minutes: 10
-    needs: [determine-scope]
-    if: always() && needs.determine-scope.outputs.run_lifecycle_callsites == 'true'
-    env:
-      DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/quality-lifecycle-callsites
-    steps:
-      - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          clean: false
-
-      - name: Verify Node.js toolchain
-        uses: ./.github/actions/setup-node-toolchain
-
-      - name: Check lifecycle callsite registry
-        run: >
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/lifecycle-callsites.log"
-          npm run check:resource-ownership-contract
-
-      - name: Write lifecycle callsite failure breadcrumb
-        if: failure()
-        continue-on-error: true
-        run: >
-          ${{ github.workspace }}/scripts/ci/write-empty-diagnostic-breadcrumb.sh
-          "$DIAGNOSTIC_DIR"
-          "quality-lifecycle-callsites-failure.log"
-          "Quality Lifecycle Callsites"
-
-      - name: Write lifecycle callsite diagnostic summary
-        if: always()
-        continue-on-error: true
-        run: ${{ github.workspace }}/scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Quality Lifecycle Callsites"
-
-      - name: Upload lifecycle callsite diagnostics
-        if: failure()
-        continue-on-error: true
-        uses: ./.github/actions/upload-artifact
-        with:
-          name: ci-diagnostics-quality-lifecycle-callsites
-          path: .tmp/ci-diagnostics/quality-lifecycle-callsites/
-          if-no-files-found: ignore
-          include-hidden-files: true
-          retention-days: 14
-
-  lizard:
-    name: Cyclomatic complexity (lizard)
-    runs-on: ubuntu-22.04
-    timeout-minutes: 20
-    needs: [determine-scope]
-    if: always() && needs.determine-scope.outputs.run_source_quality == 'true'
-    env:
-      DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/quality-lizard
-    steps:
-      - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-
-      - name: Verify Python toolchain
-        uses: ./.github/actions/setup-python-toolchain
-
-      - name: Run lizard
-        # McCabe / NIST / SonarQube: warn on CCN > 15 (and NLOC > 200) across
-        # .js/.ts/.tsx; fail the job if the warning count exceeds the
-        # workflow-level LIZARD_WARNING_BASELINE.
-        env:
-          QUALITY_BOOTSTRAP_TOOLS: '1'
-        run: >
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/lizard.log"
-          bash ${{ github.workspace }}/scripts/quality/lizard-only.sh
-
-      - name: Write lizard failure breadcrumb
-        if: failure()
-        continue-on-error: true
-        run: >
-          ${{ github.workspace }}/scripts/ci/write-empty-diagnostic-breadcrumb.sh
-          "$DIAGNOSTIC_DIR"
-          "quality-lizard-failure.log"
-          "Quality Lizard"
-
-      - name: Write lizard diagnostic summary
-        if: always()
-        continue-on-error: true
-        run: ${{ github.workspace }}/scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Quality Lizard"
-
-      - name: Upload lizard diagnostics
-        if: failure()
-        continue-on-error: true
-        uses: ./.github/actions/upload-artifact
-        with:
-          name: ci-diagnostics-quality-lizard
-          path: .tmp/ci-diagnostics/quality-lizard/
-          if-no-files-found: ignore
-          include-hidden-files: true
-          retention-days: 14
-
-  jscpd:
-    name: Duplication (jscpd)
-    runs-on: ubuntu-22.04
-    timeout-minutes: 20
-    needs: [determine-scope]
-    if: always() && needs.determine-scope.outputs.run_source_quality == 'true'
-    env:
-      DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/quality-jscpd
-    steps:
-      - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          clean: false
-
-      - name: Verify Node.js toolchain
-        uses: ./.github/actions/setup-node-toolchain
-
-      - name: Run jscpd
-        # Uses config/tooling/jscpd.json. Config owns threshold and
-        # exclusions. Installing via npx keeps the repo devDependencies
-        # lean; pin to a known-good major version to avoid drift.
-        run: |
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/jscpd.log" bash -euo pipefail <<'QUALITY_JSCPD'
-          scripts/ci/run-in-isolated-workspace.sh jscpd bash -euo pipefail <<'JSCPD_SUBJECT'
-          export SANCTUARY_CI_TEMP_DIR_OVERRIDE="$PWD/.tmp/jscpd-tools"
-          mkdir -p "$SANCTUARY_CI_TEMP_DIR_OVERRIDE"
-          jscpd_status=0
-          QUALITY_JSCPD_OUTPUT_DIR=reports/jscpd \
-            scripts/ci/retry-command.sh "quality jscpd" scripts/quality/jscpd-only.sh || jscpd_status="$?"
-
-          upload_status=0
-          if [ -d reports/jscpd ]; then
-            scripts/ci/upload-artifact-from-subject.sh jscpd-report reports/jscpd \
-              || upload_status="$?"
-          fi
-          [ "$jscpd_status" -ne 0 ] && exit "$jscpd_status"
-          exit "$upload_status"
-          JSCPD_SUBJECT
-          QUALITY_JSCPD
-
-      - name: Write jscpd failure breadcrumb
-        if: failure()
-        continue-on-error: true
-        run: >
-          ${{ github.workspace }}/scripts/ci/write-empty-diagnostic-breadcrumb.sh
-          "$DIAGNOSTIC_DIR"
-          "quality-jscpd-failure.log"
-          "Quality JSCPD"
-
-      - name: Write jscpd diagnostic summary
-        if: always()
-        continue-on-error: true
-        run: ${{ github.workspace }}/scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Quality JSCPD"
-
-      - name: Upload jscpd diagnostics
-        if: failure()
-        continue-on-error: true
-        uses: ./.github/actions/upload-artifact
-        with:
-          name: ci-diagnostics-quality-jscpd
-          path: .tmp/ci-diagnostics/quality-jscpd/
-          if-no-files-found: ignore
-          include-hidden-files: true
-          retention-days: 14
-
-  large-file-classification:
-    name: Large-file classification
-    runs-on: ubuntu-22.04
-    timeout-minutes: 15
-    needs: [determine-scope]
-    if: always() && needs.determine-scope.outputs.run_repo_quality == 'true'
-    env:
-      DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/quality-large-file-classification
-    steps:
-      - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          clean: false
-
-      - name: Verify Node.js toolchain
-        uses: ./.github/actions/setup-node-toolchain
-
-      - name: Check large-file classification
-        run: >
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/large-file-classification.log"
-          node scripts/quality/check-large-files.mjs
-
-      - name: Check negated shell test assertions
-        run: >
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/negated-test-assertions.log"
-          node scripts/ci/check-negated-test-assertions.mjs
-
-      - name: Write large-file classification failure breadcrumb
-        if: failure()
-        continue-on-error: true
-        run: >
-          ${{ github.workspace }}/scripts/ci/write-empty-diagnostic-breadcrumb.sh
-          "$DIAGNOSTIC_DIR"
-          "quality-large-file-classification-failure.log"
-          "Quality Large File Classification"
-
-      - name: Write large-file classification diagnostic summary
-        if: always()
-        continue-on-error: true
-        run: ${{ github.workspace }}/scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Quality Large File Classification"
-
-      - name: Upload large-file classification diagnostics
-        if: failure()
-        continue-on-error: true
-        uses: ./.github/actions/upload-artifact
-        with:
-          name: ci-diagnostics-quality-large-file-classification
-          path: .tmp/ci-diagnostics/quality-large-file-classification/
-          if-no-files-found: ignore
-          include-hidden-files: true
-          retention-days: 14
-
   quality-required-checks:
     name: Code Quality Required Checks
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     if: always()
-    needs: [determine-scope, lint, lockfile-peer-resolution, dependency-audit, gitleaks, semgrep-sast, workflow-action-runtime-guard, ci-classifier-tests, lifecycle-callsites, lizard, jscpd, large-file-classification]
+    needs: [determine-scope, static-analysis, lockfile-peer-resolution, dependency-audit, workflow-action-runtime-guard, ci-classifier-tests]
     env:
       DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/quality-required-checks
     steps:
@@ -1250,17 +1167,18 @@ jobs:
           RUN_CI_CLASSIFIER_TESTS: ${{ needs.determine-scope.outputs.run_ci_classifier_tests }}
           RUN_LIFECYCLE_CALLSITES: ${{ needs.determine-scope.outputs.run_lifecycle_callsites }}
           DETERMINE_SCOPE: ${{ needs.determine-scope.result }}
-          LINT: ${{ needs.lint.result }}
+          STATIC_ANALYSIS: ${{ needs.static-analysis.result }}
+          LINT: ${{ needs.static-analysis.outputs.lint }}
           LOCKFILE_PEER_RESOLUTION: ${{ needs.lockfile-peer-resolution.result }}
           DEPENDENCY_AUDIT: ${{ needs.dependency-audit.result }}
-          GITLEAKS: ${{ needs.gitleaks.result }}
-          SEMGREP_SAST: ${{ needs.semgrep-sast.result }}
+          GITLEAKS: ${{ needs.static-analysis.outputs.gitleaks }}
+          SEMGREP_SAST: ${{ needs.static-analysis.outputs.semgrep_sast }}
           WORKFLOW_ACTION_RUNTIME_GUARD: ${{ needs.workflow-action-runtime-guard.result }}
           CI_CLASSIFIER_TESTS: ${{ needs.ci-classifier-tests.result }}
-          LIFECYCLE_CALLSITES: ${{ needs.lifecycle-callsites.result }}
-          LIZARD: ${{ needs.lizard.result }}
-          JSCPD: ${{ needs.jscpd.result }}
-          LARGE_FILE_CLASSIFICATION: ${{ needs.large-file-classification.result }}
+          LIFECYCLE_CALLSITES: ${{ needs.static-analysis.outputs.lifecycle_callsites }}
+          LIZARD: ${{ needs.static-analysis.outputs.lizard }}
+          JSCPD: ${{ needs.static-analysis.outputs.jscpd }}
+          LARGE_FILE_CLASSIFICATION: ${{ needs.static-analysis.outputs.large_file_classification }}
         run: |
           ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/quality-required-checks.log" bash -euo pipefail <<'QUALITY_REQUIRED_CHECKS'
           echo "=== quality-required-checks scope inputs ==="
@@ -1272,6 +1190,7 @@ jobs:
           echo "RUN_LIFECYCLE_CALLSITES=$RUN_LIFECYCLE_CALLSITES"
           echo "=== sub-job results ==="
           echo "DETERMINE_SCOPE=$DETERMINE_SCOPE"
+          echo "STATIC_ANALYSIS=$STATIC_ANALYSIS"
           echo "LINT=$LINT"
           echo "LOCKFILE_PEER_RESOLUTION=$LOCKFILE_PEER_RESOLUTION"
           echo "DEPENDENCY_AUDIT=$DEPENDENCY_AUDIT"
@@ -1298,6 +1217,7 @@ jobs:
           }
 
           require_success "Determine Quality Scope" "$DETERMINE_SCOPE"
+          require_success "Static analysis & lint" "$STATIC_ANALYSIS"
           require_success "Secret scan (gitleaks)" "$GITLEAKS"
 
           allow_success_or_skipped() {

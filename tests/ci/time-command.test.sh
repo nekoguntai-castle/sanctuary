@@ -28,13 +28,17 @@ node -e '
   const fs = require("node:fs");
   const config = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
   const rolloutLabels = [
-    "backend unit coverage shard 1",
-    "backend unit coverage shard 2",
+    "backend unit coverage shard 1/4",
+    "backend unit coverage shard 2/4",
+    "backend unit coverage shard 3/4",
+    "backend unit coverage shard 4/4",
     "critical mutation shard 1",
     "critical mutation shard 2",
     "critical mutation shard 3",
-    "frontend coverage shard 1/2",
-    "frontend coverage shard 2/2",
+    "frontend coverage shard 1/4",
+    "frontend coverage shard 2/4",
+    "frontend coverage shard 3/4",
+    "frontend coverage shard 4/4",
     "frontend coverage merge",
     "frontend coverage npm ci",
     "fresh install e2e",

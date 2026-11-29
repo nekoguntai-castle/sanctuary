@@ -33,7 +33,7 @@ export function inspectWorkspaceAbsoluteHelperCalls(workflow, relativePath, stat
 }
 
 export function inspectStrictFullTestSummaryGate(workflow, relativePath, state) {
-  if (relativePath !== '.github/workflows/test.yml') {
+  if (relativePath.replace(/\\/g, '/') !== '.github/workflows/test.yml') {
     return;
   }
 
@@ -109,12 +109,6 @@ export function inspectStrictFullTestSummaryGate(workflow, relativePath, state) 
 
 function inspectExhaustivePrDeduplication(workflow, relativePath, state) {
   const mappings = [
-    [
-      'quick-frontend-tests',
-      'full-frontend-coverage-merge',
-      'frontend_changed',
-      "needs.detect-changes.outputs.full_scan == 'true'",
-    ],
     // The mutation gate covers a full scan through the classifier's whole-diff
     // critical_mutation_required output, which is true for every full-scan
     // trigger the gate can read and for schedule and manual runs.
@@ -178,6 +172,35 @@ function inspectTestSuiteWorkflowName(workflow, relativePath, state) {
 }
 
 function inspectFullLaneParallelization(workflow, relativePath, state) {
+  const backendCoverageBody = requireJobBody(
+    workflow,
+    relativePath,
+    state,
+    'full-backend-unit-coverage',
+  );
+  forbidJobNeeds(
+    backendCoverageBody,
+    relativePath,
+    state,
+    'full-backend-unit-coverage',
+    'full-backend-unit-coverage',
+  );
+  requireJobTextInOrder(
+    backendCoverageBody,
+    relativePath,
+    state,
+    'full-backend-unit-coverage',
+    [
+      'backend-coverage-shards.sh',
+      'test -s .vitest-reports/blob-1-4.json',
+      'test -s .vitest-reports/blob-2-4.json',
+      'test -s .vitest-reports/blob-3-4.json',
+      'test -s .vitest-reports/blob-4-4.json',
+      'backend-coverage-merge.sh',
+    ],
+    'must run all four backend coverage shards concurrently in this job, verify all four blobs, and merge them',
+  );
+
   const coverageMergeBody = requireJobBody(
     workflow,
     relativePath,
@@ -198,11 +221,13 @@ function inspectFullLaneParallelization(workflow, relativePath, state) {
     'full-frontend-coverage-merge',
     [
       'npm run test:coverage:shards',
-      'test -s .vitest-reports/blob-1-2.json',
-      'test -s .vitest-reports/blob-2-2.json',
+      'test -s .vitest-reports/blob-1-4.json',
+      'test -s .vitest-reports/blob-2-4.json',
+      'test -s .vitest-reports/blob-3-4.json',
+      'test -s .vitest-reports/blob-4-4.json',
       'npm run test:coverage:merge -- .vitest-reports',
     ],
-    'must run both frontend coverage shards concurrently in this job, verify both blobs, and merge them',
+    'must run all four frontend coverage shards concurrently in this job, verify all four blobs, and merge them',
   );
 
   const backendIntegrationBody = requireJobBody(
@@ -289,17 +314,17 @@ function inspectFalseFullLaneDependencies(workflow, relativePath, state) {
     // DIND-era co-residence orderings. Each Playwright lane runs in its own
     // job container under rootless Podman and peaks at 3-5 GiB, so these
     // edges only put an idle wait on the critical path.
-    ['full-browser-e2e-tests', 'full-backend-unit-coverage-shards'],
+    ['full-browser-e2e-tests', 'full-backend-unit-coverage'],
     ['full-render-e2e-tests', 'full-browser-e2e-tests'],
     // The same DIND-era orderings on the backend tail: integration waited for
     // the coverage shards and the browser lane, and so finished last in every
     // sampled run. With 3 jobs per host, MemAvailable stayed >= 16 GiB
     // (tasks/ci-speedup-analysis-2026-10-05.md).
-    ['full-backend-integration-tests', 'full-backend-unit-coverage-shards'],
+    ['full-backend-integration-tests', 'full-backend-unit-coverage'],
     ['full-backend-integration-tests', 'full-browser-e2e-tests'],
     // Typecheck is a fail-fast gate. It still blocks the backend lane through
-    // Full Test Summary; gating the shards on it only delayed them.
-    ['full-backend-unit-coverage-shards', 'full-backend-typecheck'],
+    // Full Test Summary; gating coverage on it only delayed it.
+    ['full-backend-unit-coverage', 'full-backend-typecheck'],
   ];
 
   for (const [jobId, forbiddenNeed] of forbiddenNeeds) {

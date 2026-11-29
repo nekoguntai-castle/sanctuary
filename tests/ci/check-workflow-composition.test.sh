@@ -2363,36 +2363,27 @@ assert_contains_in_order "$TEST_WORKFLOW" \
   "ci-diagnostics-backend-typecheck"
 
 assert_contains_in_order "$TEST_WORKFLOW" \
-  "full backend unit coverage shards diagnostics" \
-  "full-backend-unit-coverage-shards:" \
-  'matrix:' \
-  'shard: [1, 2]' \
-  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/unit-coverage.log"' \
+  "full backend unit coverage single-job chain" \
+  "full-backend-unit-coverage:" \
+  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/backend-coverage-shards.log"' \
   "scripts/ci/with-runner-lock.sh node-toolchain" \
-  'scripts/ci/time-command.sh "backend unit coverage shard ${{ matrix.shard }}"' \
-  'scripts/ci/backend-coverage-shard.sh ${{ matrix.shard }} 2' \
-  "Upload backend coverage shard blob" \
-  'path: server/.vitest-reports/blob-${{ matrix.shard }}-2.json' \
+  'scripts/ci/backend-coverage-shards.sh' \
+  "test -s .vitest-reports/blob-1-4.json" \
+  "test -s .vitest-reports/blob-2-4.json" \
+  "test -s .vitest-reports/blob-3-4.json" \
+  "test -s .vitest-reports/blob-4-4.json" \
+  "Upload backend coverage shard evidence" \
+  'path: server/.vitest-reports/blob-*-4.json' \
   'if-no-files-found: error' \
   'include-hidden-files: true' \
-  "Write backend unit coverage shard failure breadcrumb" \
-  'scripts/ci/write-empty-diagnostic-breadcrumb.sh' \
-  '"backend-unit-coverage-shard-${{ matrix.shard }}-failure.log"' \
-  "Write backend unit coverage shard diagnostic summary" \
-  'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Backend Unit Coverage shard ${{ matrix.shard }}"' \
-  "Upload backend unit coverage shard diagnostics" \
-  "ci-diagnostics-backend-unit-coverage-shard-"
-
-assert_contains_in_order "$TEST_WORKFLOW" \
-  "full backend unit coverage merge aggregate" \
-  "full-backend-unit-coverage:" \
-  "needs.full-backend-unit-coverage-shards.result == 'success'" \
-  "Fail fast if any shard failed" \
-  "needs.full-backend-unit-coverage-shards.result != 'success'" \
-  "Download shard 1 blob" \
-  "Download shard 2 blob" \
+  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/coverage-merge.log"' \
+  "scripts/ci/with-runner-lock.sh node-toolchain" \
+  'scripts/ci/time-command.sh "backend coverage merge"' \
   'scripts/ci/backend-coverage-merge.sh' \
   "Upload merged backend coverage" \
+  "Write backend unit coverage diagnostic summary" \
+  'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Backend Unit Coverage"' \
+  "Upload backend unit coverage diagnostics" \
   "ci-diagnostics-backend-unit-coverage"
 
 assert_contains_in_order "$TEST_WORKFLOW" \
@@ -2483,10 +2474,9 @@ assert_not_contains "$TEST_WORKFLOW" \
 assert_occurrence_count "$TEST_WORKFLOW" \
   "all Postgres-backed lanes use the verified service resolver" \
   "scripts/ci/resolve-postgres-service.sh" \
-  3
+  2
 
 for postgres_password in \
-  'sanctuary-ci-${{ github.run_id }}-${{ github.run_attempt }}-quick-smoke' \
   'sanctuary-ci-${{ github.run_id }}-${{ github.run_attempt }}-full-integration' \
   'sanctuary-ci-${{ github.run_id }}-${{ github.run_attempt }}-browser-e2e'; do
   assert_occurrence_count "$TEST_WORKFLOW" \
@@ -2653,73 +2643,17 @@ assert_contains_in_order "$TEST_WORKFLOW" \
   "Upload build-check diagnostics" \
   "ci-diagnostics-build-check"
 
-assert_contains_in_order "$TEST_WORKFLOW" \
-  "quick test hygiene diagnostics" \
-  "quick-test-hygiene:" \
-  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/quick-hygiene.log"' \
-  "npm run test:hygiene" \
-  "Write quick hygiene diagnostic summary" \
-  'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Quick Test Hygiene"' \
-  "Upload quick hygiene diagnostics" \
-  "ci-diagnostics-quick-test-hygiene"
-
-assert_contains_in_order "$TEST_WORKFLOW" \
-  "quick frontend diagnostics" \
-  "quick-frontend-tests:" \
-  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/quick-frontend.log"' \
-  "scripts/ci/with-runner-lock.sh node-toolchain" \
-  'scripts/ci/retry-vitest-infrastructure-failure.sh "quick frontend isolated checks"' \
-  "bash scripts/ci/setup-verifier-test-dependencies.sh" \
-  "npx vitest related --config config/tooling/vitest.config.ts --run --passWithNoTests" \
-  "Write quick frontend diagnostic summary" \
-  'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Quick Frontend"' \
-  "Upload quick frontend diagnostics" \
-  "ci-diagnostics-quick-frontend"
-
-assert_named_job_not_contains "$TEST_WORKFLOW" \
-  "quick-frontend-tests" \
-  "quick frontend does not repeat full typechecks" \
-  "npm run typecheck:"
-
-# The retry here MUST be signature-filtered. retry-command.sh retries any
-# non-zero exit up to 3 times; it was harmless while this lane selected zero
-# tests, but on a REQUIRED check that now runs real tests it would let a genuine
-# assertion failure pass on a later attempt.
-assert_contains_in_order "$TEST_WORKFLOW" \
-  "quick backend test diagnostics" \
-  "quick-backend-tests:" \
-  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/related-backend-tests.log"' \
-  'scripts/ci/retry-vitest-infrastructure-failure.sh "quick backend related tests"' \
-  "npx vitest related --run --passWithNoTests" \
-  "Write quick backend test diagnostic summary" \
-  'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Quick Backend Tests"' \
-  "Upload quick backend test diagnostics" \
-  "ci-diagnostics-quick-backend-tests"
-
-assert_contains_in_order "$TEST_WORKFLOW" \
-  "quick backend integration smoke diagnostics" \
-  "quick-backend-integration-smoke:" \
-  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/integration-smoke.log"' \
-  'scripts/ci/retry-vitest-infrastructure-failure.sh "quick backend integration smoke"' \
-  "npm run test:run:ci -- tests/integration/websocket/websocket.integration.test.ts tests/integration/flows/authCsrfRecovery.integration.test.ts tests/integration/flows/auth.integration.test.ts" \
-  "Write quick backend integration smoke diagnostic summary" \
-  'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Quick Backend Integration Smoke"' \
-  "Upload quick backend integration smoke diagnostics" \
-  "ci-diagnostics-quick-backend-integration-smoke"
-
-assert_named_job_not_contains "$TEST_WORKFLOW" \
-  "quick-backend-tests" \
-  "quick backend tests do not wait for typecheck" \
-  "quick-backend-typecheck"
+assert_named_job_step_contains_in_order "$TEST_WORKFLOW" \
+  "detect-changes" \
+  "Check changed test hygiene" \
+  "detect-changes checks changed test hygiene directly" \
+  "if: github.event_name == 'pull_request' && steps.classify.outputs.test_files != ''" \
+  'CHANGED_TEST_FILES: ${{ steps.classify.outputs.test_files }}' \
+  "node scripts/test-hygiene.mjs"
 
 assert_not_contains "$TEST_WORKFLOW" \
   "quick lane does not duplicate backend typecheck" \
   "quick-backend-typecheck:"
-
-assert_named_job_not_contains "$TEST_WORKFLOW" \
-  "quick-backend-integration-smoke" \
-  "quick backend integration does not wait for unit tests" \
-  "quick-backend-tests"
 
 assert_contains_in_order "$TEST_WORKFLOW" \
   "quick critical mutation validates configuration only" \
@@ -2739,13 +2673,8 @@ while IFS='|' read -r diagnostic_job diagnostic_step; do
     "$diagnostic_job uploads verbose diagnostics only on failure" \
     "if: failure()"
 done <<'DIAGNOSTIC_UPLOADS'
-quick-test-hygiene|Upload quick hygiene diagnostics
-quick-frontend-tests|Upload quick frontend diagnostics
-quick-backend-tests|Upload quick backend test diagnostics
-quick-backend-integration-smoke|Upload quick backend integration smoke diagnostics
 full-backend-typecheck|Upload backend typecheck diagnostics
-full-backend-unit-coverage-shards|Upload backend unit coverage shard diagnostics
-full-backend-unit-coverage|Upload backend unit coverage merge diagnostics
+full-backend-unit-coverage|Upload backend unit coverage diagnostics
 full-backend-integration-tests|Upload backend integration diagnostics
 full-frontend-typechecks|Upload frontend typecheck diagnostics
 full-frontend-coverage-merge|Upload frontend coverage merge diagnostics
@@ -2772,7 +2701,7 @@ while IFS='|' read -r evidence_job evidence_step; do
     "$evidence_job retains required evidence on every outcome" \
     "if: always()"
 done <<'REQUIRED_EVIDENCE_UPLOADS'
-full-backend-unit-coverage-shards|Upload backend coverage shard blob
+full-backend-unit-coverage|Upload backend coverage shard evidence
 full-backend-unit-coverage|Upload merged backend coverage
 full-frontend-coverage-merge|Upload frontend coverage shard evidence
 full-frontend-coverage-merge|Upload frontend coverage
@@ -2785,38 +2714,19 @@ full-render-e2e-tests|Upload test results
 REQUIRED_EVIDENCE_UPLOADS
 
 for retired_quick_job in \
+  "quick-test-hygiene:" \
+  "quick-frontend-tests:" \
+  "quick-backend-tests:" \
+  "quick-backend-integration-smoke:" \
   "quick-gateway-tests:" \
   "quick-llm-egress-proxy-tests:" \
   "quick-browser-smoke:" \
-  "quick-render-regression:"; do
+  "quick-render-regression:" \
+  "full-backend-unit-coverage-shards:"; do
   assert_not_contains "$TEST_WORKFLOW" \
     "retired duplicate job $retired_quick_job stays absent" \
     "$retired_quick_job"
 done
-
-# Changed filenames must reach vitest as array data, never interpolated into
-# the command string. They additionally go through related-test-args.sh, which
-# re-roots the repo-relative paths for the lane's working-directory — without
-# it vitest resolves server/server/... and silently selects nothing. See
-# tests/ci/related-test-args.test.sh.
-assert_contains_in_order "$TEST_WORKFLOW" \
-  "quick backend changed files passed as data" \
-  "Run related backend tests" \
-  'BACKEND_FILES: ${{ needs.detect-changes.outputs.backend_files }}' \
-  'RELATED_FILES="${BACKEND_FILES:-}"' \
-  'scripts/ci/related-test-args.sh" server' \
-  'mapfile -t related_files < "$args_file"' \
-  'npx vitest related --run --passWithNoTests' \
-  '"${related_files[@]}"'
-
-assert_not_contains "$TEST_WORKFLOW" \
-  "quick backend changed files must not interpolate into command" \
-  'npx vitest related --run --passWithNoTests ${{ needs.detect-changes.outputs.backend_files }}'
-
-# A blanket retry on this lane would mask real regressions; see above.
-assert_not_contains "$TEST_WORKFLOW" \
-  "quick backend related tests must not use the blanket retry wrapper" \
-  'scripts/ci/retry-command.sh "quick backend related tests"'
 
 assert_contains_in_order "$TEST_WORKFLOW" \
   "PR required checks require full summary" \
@@ -2855,7 +2765,7 @@ assert_not_contains "$TEST_WORKFLOW" \
 
 # Full lanes start directly after classification and gate on its result; the
 # former full-lane-ready pass-through job cost one dispatch in front of each.
-for full_lane_job in full-backend-typecheck full-backend-unit-coverage-shards \
+for full_lane_job in full-backend-typecheck full-backend-unit-coverage \
   full-backend-integration-tests full-frontend-typechecks full-frontend-coverage-merge \
   full-gateway-tests full-llm-egress-proxy-tests full-critical-mutation-shards \
   full-browser-e2e-tests full-render-e2e-tests full-build-check; do
@@ -2951,8 +2861,10 @@ assert_contains_in_order "$TEST_WORKFLOW" \
   'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/frontend-coverage-shards.log"' \
   "scripts/ci/with-runner-lock.sh node-toolchain" \
   "npm run test:coverage:shards" \
-  "test -s .vitest-reports/blob-1-2.json" \
-  "test -s .vitest-reports/blob-2-2.json" \
+  "test -s .vitest-reports/blob-1-4.json" \
+  "test -s .vitest-reports/blob-2-4.json" \
+  "test -s .vitest-reports/blob-3-4.json" \
+  "test -s .vitest-reports/blob-4-4.json" \
   'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/frontend-coverage-merge.log"' \
   "scripts/ci/with-runner-lock.sh node-toolchain" \
   'scripts/ci/retry-vitest-infrastructure-failure.sh "frontend coverage merge"' \
@@ -2962,7 +2874,7 @@ assert_contains_in_order "$TEST_WORKFLOW" \
 assert_occurrence_count "$TEST_WORKFLOW" \
   "every frontend verifier-test lane installs nested dependencies" \
   "bash scripts/ci/setup-verifier-test-dependencies.sh" \
-  "2"
+  "1"
 
 assert_contains_in_order "$TEST_WORKFLOW" \
   "full frontend coverage merge diagnostic upload" \
@@ -3042,9 +2954,6 @@ assert_contains_in_order "$TEST_WORKFLOW" \
 
 assert_contains_in_order "$TEST_WORKFLOW" \
   "exhaustive PRs skip duplicate quick jobs" \
-  "quick-frontend-tests:" \
-  "needs.detect-changes.outputs.full_scan != 'true'" \
-  "needs.detect-changes.outputs.test_suite_changed != 'true'" \
   "quick-critical-mutation:" \
   "needs.detect-changes.outputs.full_scan != 'true'" \
   "needs.detect-changes.outputs.test_suite_changed != 'true'"
@@ -3935,7 +3844,7 @@ assert_contains_in_order "$QUALITY_WORKFLOW" \
 # Release tool downloads must fail on an HTTP error, retry transient ones and
 # verify a pinned digest before extracting. Without -f, a GitHub 504 page was
 # saved as the archive and tar reported "not in gzip format" (run 23026).
-assert_named_job_step_contains_in_order "$QUALITY_WORKFLOW" "gitleaks" \
+assert_named_job_step_contains_in_order "$QUALITY_WORKFLOW" "static-analysis" \
   "Install gitleaks" \
   "quality gitleaks install fails on HTTP errors, retries and verifies its digest" \
   'curl -fsSL --connect-timeout 20 --max-time 120 --retry 5 --retry-all-errors --retry-delay 5' \
@@ -4044,7 +3953,7 @@ assert_occurrence_count "$GO_RUNNER_DOCKERFILE" \
 
 declare -A strict_install_counts=(
   [quality.yml]=2
-  [test.yml]=5
+  [test.yml]=3
   [verify-vectors.yml]=7
 )
 for workflow in "${!strict_install_counts[@]}"; do
@@ -4202,15 +4111,34 @@ assert_named_job_not_contains "$QUALITY_WORKFLOW" "ci-classifier-tests" \
   "supply-chain lock gate has one owner" 'npm run check:supply-chain-locks'
 
 assert_contains_in_order "$QUALITY_WORKFLOW" \
-  "quality lint diagnostics" \
-  "lint:" \
-  'DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/quality-lint' \
+  "quality static-analysis diagnostics" \
+  "static-analysis:" \
+  'DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/quality-static-analysis' \
+  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/install-gitleaks.log"' \
+  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/gitleaks.log"' \
+  "scripts/gitleaks-tracked-tree.sh" \
   'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/lint.log"' \
   "scripts/ci/with-runner-lock.sh node-toolchain" \
   "scripts/ci/run-quality-lint.sh" \
-  "Write lint diagnostic summary" \
-  'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Quality Lint"' \
-  "ci-diagnostics-quality-lint"
+  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/semgrep-baseline.log"' \
+  "scripts/ci/run-in-isolated-workspace.sh semgrep" \
+  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/install-semgrep.log"' \
+  "scripts/ci/install-semgrep.sh" \
+  "check-semgrep-baseline.mjs" \
+  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/lizard.log"' \
+  "scripts/quality/lizard-only.sh" \
+  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/jscpd.log"' \
+  'scripts/ci/retry-command.sh "quality jscpd"' \
+  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/large-file-classification.log"' \
+  "check-large-files.mjs" \
+  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/negated-test-assertions.log"' \
+  "check-negated-test-assertions.mjs" \
+  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/lifecycle-callsites.log"' \
+  "npm run check:resource-ownership-contract" \
+  "Resolve static analysis results" \
+  "Write static analysis diagnostic summary" \
+  'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Quality Static Analysis"' \
+  "ci-diagnostics-quality-static-analysis"
 
 assert_contains_in_order "$QUALITY_WORKFLOW" \
   "quality lockfile diagnostics" \
@@ -4238,30 +4166,6 @@ assert_contains_in_order "$QUALITY_WORKFLOW" \
   "Write dependency audit diagnostic summary" \
   'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Quality Dependency Audit"' \
   "ci-diagnostics-quality-dependency-audit"
-
-assert_contains_in_order "$QUALITY_WORKFLOW" \
-  "quality gitleaks diagnostics" \
-  "gitleaks:" \
-  'DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/quality-gitleaks' \
-  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/install-gitleaks.log"' \
-  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/gitleaks.log"' \
-  "scripts/gitleaks-tracked-tree.sh" \
-  "Write gitleaks diagnostic summary" \
-  'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Quality Gitleaks"' \
-  "ci-diagnostics-quality-gitleaks"
-
-assert_contains_in_order "$QUALITY_WORKFLOW" \
-  "quality semgrep diagnostics" \
-  "semgrep-sast:" \
-  'DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/quality-semgrep' \
-  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/semgrep-baseline.log"' \
-  "scripts/ci/run-in-isolated-workspace.sh semgrep" \
-  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/install-semgrep.log"' \
-  "scripts/ci/install-semgrep.sh" \
-  "check-semgrep-baseline.mjs" \
-  "Write Semgrep diagnostic summary" \
-  'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Quality Semgrep"' \
-  "ci-diagnostics-quality-semgrep"
 
 assert_contains_in_order "$QUALITY_WORKFLOW" \
   "quality Semgrep report survives the signed isolated subject" \
@@ -4341,36 +4245,6 @@ assert_contains_in_order "$QUALITY_WORKFLOW" \
   "ci-diagnostics-quality-ci-classifier-tests"
 
 assert_contains_in_order "$QUALITY_WORKFLOW" \
-  "quality lizard diagnostics" \
-  "lizard:" \
-  'DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/quality-lizard' \
-  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/lizard.log"' \
-  "scripts/quality/lizard-only.sh" \
-  "Write lizard diagnostic summary" \
-  'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Quality Lizard"' \
-  "ci-diagnostics-quality-lizard"
-
-assert_contains_in_order "$QUALITY_WORKFLOW" \
-  "quality jscpd diagnostics" \
-  "jscpd:" \
-  'DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/quality-jscpd' \
-  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/jscpd.log"' \
-  'scripts/ci/retry-command.sh "quality jscpd"' \
-  "Write jscpd diagnostic summary" \
-  'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Quality JSCPD"' \
-  "ci-diagnostics-quality-jscpd"
-
-assert_contains_in_order "$QUALITY_WORKFLOW" \
-  "quality large-file diagnostics" \
-  "large-file-classification:" \
-  'DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/quality-large-file-classification' \
-  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/large-file-classification.log"' \
-  "check-large-files.mjs" \
-  "Write large-file classification diagnostic summary" \
-  'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Quality Large File Classification"' \
-  "ci-diagnostics-quality-large-file-classification"
-
-assert_contains_in_order "$QUALITY_WORKFLOW" \
   "quality required-checks diagnostics" \
   "quality-required-checks:" \
   'DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/quality-required-checks' \
@@ -4378,6 +4252,7 @@ assert_contains_in_order "$QUALITY_WORKFLOW" \
   'RUN_REPO_QUALITY=$RUN_REPO_QUALITY' \
   'DETERMINE_SCOPE=$DETERMINE_SCOPE' \
   "Determine Quality Scope" \
+  "Static analysis & lint" \
   "Secret scan (gitleaks)" \
   "Write quality required checks diagnostic summary" \
   'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Quality Required Checks"' \
@@ -4390,14 +4265,17 @@ assert_named_job_contains "$QUALITY_WORKFLOW" "determine-scope" \
   "quality scope exposes dependency flag" \
   'run_dependency_audit: ${{ steps.classify.outputs.run_dependency_audit }}'
 
-for quality_scope_job in lint lizard jscpd; do
-  assert_named_job_contains "$QUALITY_WORKFLOW" "$quality_scope_job" \
-    "quality $quality_scope_job is source-scoped" \
-    "if: always() && needs.determine-scope.outputs.run_source_quality == 'true'"
-  assert_named_job_not_contains "$QUALITY_WORKFLOW" "$quality_scope_job" \
-    "quality $quality_scope_job no longer uses coarse repo scope" \
+for quality_step_name in "Run lint in clean workspace" "Run jscpd"; do
+  assert_named_job_step_contains "$QUALITY_WORKFLOW" "static-analysis" "$quality_step_name" \
+    "quality $quality_step_name is source-scoped" \
+    "if: needs.determine-scope.outputs.run_source_quality == 'true'"
+  assert_named_job_step_not_contains "$QUALITY_WORKFLOW" "static-analysis" "$quality_step_name" \
+    "quality $quality_step_name no longer uses coarse repo scope" \
     "needs.determine-scope.outputs.run_repo_quality == 'true'"
 done
+assert_named_job_step_contains "$QUALITY_WORKFLOW" "static-analysis" "Run lizard" \
+  "quality Run lizard is source-scoped" \
+  "needs.determine-scope.outputs.run_source_quality == 'true'"
 
 for quality_scope_job in lockfile-peer-resolution dependency-audit; do
   assert_named_job_contains "$QUALITY_WORKFLOW" "$quality_scope_job" \
@@ -4408,23 +4286,32 @@ for quality_scope_job in lockfile-peer-resolution dependency-audit; do
     "needs.determine-scope.outputs.run_repo_quality == 'true'"
 done
 
-assert_named_job_contains "$QUALITY_WORKFLOW" "large-file-classification" \
+assert_named_job_step_contains "$QUALITY_WORKFLOW" "static-analysis" "Check large-file classification" \
   "large-file classification retains repo-wide scope" \
-  "if: always() && needs.determine-scope.outputs.run_repo_quality == 'true'"
-assert_named_job_not_contains "$QUALITY_WORKFLOW" "large-file-classification" \
+  "if: needs.determine-scope.outputs.run_repo_quality == 'true'"
+assert_named_job_step_not_contains "$QUALITY_WORKFLOW" "static-analysis" "Check large-file classification" \
   "large-file classification is not narrowed to source scope" \
   "needs.determine-scope.outputs.run_source_quality == 'true'"
-assert_named_job_not_contains "$QUALITY_WORKFLOW" "large-file-classification" \
+assert_named_job_step_not_contains "$QUALITY_WORKFLOW" "static-analysis" "Check large-file classification" \
   "large-file classification is not narrowed to dependency scope" \
   "needs.determine-scope.outputs.run_dependency_audit == 'true'"
 
-assert_named_job_if_equals "$QUALITY_WORKFLOW" "semgrep-sast" \
+assert_named_job_step_contains_in_order "$QUALITY_WORKFLOW" "static-analysis" "Run Semgrep baseline gate" \
   "Semgrep runs for any owning quality scope" \
-  "always() && (needs.determine-scope.outputs.run_source_quality == 'true' || needs.determine-scope.outputs.run_repo_quality == 'true' || needs.determine-scope.outputs.run_workflow_quality == 'true')"
+  "needs.determine-scope.outputs.run_source_quality == 'true' ||" \
+  "needs.determine-scope.outputs.run_repo_quality == 'true' ||" \
+  "needs.determine-scope.outputs.run_workflow_quality == 'true'"
 
 for aggregate_scope in \
   'RUN_SOURCE_QUALITY: ${{ needs.determine-scope.outputs.run_source_quality }}' \
-  'RUN_DEPENDENCY_AUDIT: ${{ needs.determine-scope.outputs.run_dependency_audit }}'; do
+  'RUN_DEPENDENCY_AUDIT: ${{ needs.determine-scope.outputs.run_dependency_audit }}' \
+  'STATIC_ANALYSIS: ${{ needs.static-analysis.result }}' \
+  'LINT: ${{ needs.static-analysis.outputs.lint }}' \
+  'GITLEAKS: ${{ needs.static-analysis.outputs.gitleaks }}' \
+  'SEMGREP_SAST: ${{ needs.static-analysis.outputs.semgrep_sast }}' \
+  'LIZARD: ${{ needs.static-analysis.outputs.lizard }}' \
+  'JSCPD: ${{ needs.static-analysis.outputs.jscpd }}' \
+  'LARGE_FILE_CLASSIFICATION: ${{ needs.static-analysis.outputs.large_file_classification }}'; do
   assert_named_job_step_contains "$QUALITY_WORKFLOW" "quality-required-checks" \
     "Check quality job results" \
     "quality aggregate exposes $aggregate_scope" \
@@ -4432,6 +4319,7 @@ for aggregate_scope in \
 done
 
 for aggregate_contract in \
+  'require_success "Static analysis & lint" "$STATIC_ANALYSIS"' \
   'if [ "$RUN_SOURCE_QUALITY" = "true" ]; then' \
   'require_success "Lint" "$LINT"' \
   'allow_success_or_skipped "Lint" "$LINT"' \
@@ -4505,44 +4393,37 @@ assert_named_job_step_contains_in_order "$QUALITY_WORKFLOW" "quality-required-ch
   'fi'
 for aggregate_lifecycle in \
   'RUN_LIFECYCLE_CALLSITES: ${{ needs.determine-scope.outputs.run_lifecycle_callsites }}' \
-  'LIFECYCLE_CALLSITES: ${{ needs.lifecycle-callsites.result }}'; do
+  'LIFECYCLE_CALLSITES: ${{ needs.static-analysis.outputs.lifecycle_callsites }}'; do
   assert_named_job_step_contains "$QUALITY_WORKFLOW" "quality-required-checks" \
     "Check quality job results" \
     "quality aggregate exposes $aggregate_lifecycle" \
     "$aggregate_lifecycle"
 done
 assert_named_job_contains "$QUALITY_WORKFLOW" "quality-required-checks" \
-  "quality aggregate waits for the lifecycle callsite gate" \
-  "workflow-action-runtime-guard, ci-classifier-tests, lifecycle-callsites, lizard"
+  "quality aggregate waits for packed static-analysis and remaining quality jobs" \
+  "needs: [determine-scope, static-analysis, lockfile-peer-resolution, dependency-audit, workflow-action-runtime-guard, ci-classifier-tests]"
 assert_named_job_contains "$QUALITY_WORKFLOW" "determine-scope" \
   "quality scope exposes lifecycle callsite flag" \
   'run_lifecycle_callsites: ${{ steps.classify.outputs.run_lifecycle_callsites }}'
-assert_named_job_contains "$QUALITY_WORKFLOW" "lifecycle-callsites" \
-  "lifecycle callsite gate runs for its own scanner scope" \
-  "if: always() && needs.determine-scope.outputs.run_lifecycle_callsites == 'true'"
-assert_named_job_step_contains_in_order "$QUALITY_WORKFLOW" "lifecycle-callsites" \
+assert_named_job_step_contains_in_order "$QUALITY_WORKFLOW" "static-analysis" \
   "Check lifecycle callsite registry" \
-  "lifecycle callsite gate runs only the ownership contract check" \
+  "lifecycle callsite gate runs for its own scanner scope with no dependency install" \
+  "if: needs.determine-scope.outputs.run_lifecycle_callsites == 'true'" \
   'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/lifecycle-callsites.log"' \
   'npm run check:resource-ownership-contract'
-assert_named_job_not_contains "$QUALITY_WORKFLOW" "lifecycle-callsites" \
+assert_named_job_step_not_contains "$QUALITY_WORKFLOW" "static-analysis" \
+  "Check lifecycle callsite registry" \
   "lifecycle callsite gate needs no dependency install" \
   "npm ci"
 
 quality_failure_diagnostic_steps=(
   "determine-scope|Upload quality scope diagnostics|Write quality scope diagnostic summary"
-  "lint|Upload lint diagnostics|Write lint diagnostic summary"
+  "static-analysis|Upload static analysis diagnostics|Write static analysis diagnostic summary"
   "lockfile-peer-resolution|Upload lockfile peer diagnostics|Write lockfile peer diagnostic summary"
   "dependency-audit|Upload dependency audit diagnostics|Write dependency audit diagnostic summary"
-  "gitleaks|Upload gitleaks diagnostics|Write gitleaks diagnostic summary"
-  "semgrep-sast|Upload Semgrep diagnostics|Write Semgrep diagnostic summary"
   "workflow-action-runtime-guard|Upload workflow lint diagnostics|Write workflow lint diagnostic summary"
   "workflow-action-runtime-guard|Upload workflow action runtime guard diagnostics|Write workflow action runtime guard diagnostic summary"
   "ci-classifier-tests|Upload CI classifier diagnostics|Write CI classifier diagnostic summary"
-  "lifecycle-callsites|Upload lifecycle callsite diagnostics|Write lifecycle callsite diagnostic summary"
-  "lizard|Upload lizard diagnostics|Write lizard diagnostic summary"
-  "jscpd|Upload jscpd diagnostics|Write jscpd diagnostic summary"
-  "large-file-classification|Upload large-file classification diagnostics|Write large-file classification diagnostic summary"
   "quality-required-checks|Upload quality required checks diagnostics|Write quality required checks diagnostic summary"
 )
 
@@ -4569,9 +4450,9 @@ for quality_diagnostic in "${quality_failure_diagnostic_steps[@]}"; do
 done
 
 assert_occurrence_count "$QUALITY_WORKFLOW" \
-  "quality has exactly fourteen verbose diagnostic artifact names" \
+  "quality has exactly eight verbose diagnostic artifact names" \
   "name: ci-diagnostics-quality-" \
-  14
+  8
 
 for quality_evidence in \
   "ci-performance-report|Upload CI performance report"; do
@@ -4588,12 +4469,12 @@ done
 assert_jobs_use_node24_runners \
   "$QUALITY_WORKFLOW" \
   "quality jobs select Node 24-capable runners" \
-  14
+  8
 
 assert_jobs_use_node24_runners \
   "$REPO_ROOT/.github/workflows/test.yml" \
   "test jobs select Node 24-capable runners" \
-  20
+  15
 
 assert_runner_parser_rejects_post_comment_drift
 assert_cache_calls_use_wrapper

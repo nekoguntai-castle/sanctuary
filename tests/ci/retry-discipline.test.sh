@@ -44,10 +44,12 @@ require_text "$strategy" 'workflow-dispatch input'
 require_text "$strategy" 'UI/API reruns remain procedural'
 
 workflow="$ROOT_DIR/.github/workflows/test.yml"
-require_text "$workflow" 'retry-vitest-infrastructure-failure.sh "quick frontend isolated checks"'
-require_text "$workflow" 'retry-vitest-infrastructure-failure.sh "quick backend integration smoke"'
-reject_text "$workflow" 'retry-command.sh "quick frontend isolated checks"'
-reject_text "$workflow" 'retry-command.sh "quick backend integration smoke"'
+require_text "$workflow" 'retry-vitest-infrastructure-failure.sh" \'
+require_text "$workflow" 'retry-vitest-infrastructure-failure.sh "frontend coverage merge"'
+require_text "$workflow" 'retry-vitest-infrastructure-failure.sh "LLM egress proxy coverage"'
+reject_text "$workflow" 'retry-command.sh "backend integration"'
+reject_text "$workflow" 'retry-command.sh "frontend coverage merge"'
+reject_text "$workflow" 'retry-command.sh "LLM egress proxy coverage"'
 
 quality="$ROOT_DIR/.github/workflows/quality.yml"
 require_text "$quality" 'bash -n tests/ci/retry-discipline.test.sh'

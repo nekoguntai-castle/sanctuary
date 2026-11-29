@@ -1023,7 +1023,7 @@ EOF_DOC
   # Lane-infrastructure helpers that test.yml executes wrap every lane, so a
   # diff that touches only one of them must force a full scan.
   local infra_script
-  for infra_script in backend-coverage-shard.sh prepare-integration-db.sh with-runner-lock.sh \
+  for infra_script in backend-coverage-shard.sh backend-coverage-shards.sh prepare-integration-db.sh with-runner-lock.sh \
     subject-budget.mjs record-command-timing.mjs create-isolated-workspace.sh; do
     base_sha="$(git -C "$repo_dir" rev-parse HEAD)"
     printf '#!/usr/bin/env bash\necho %s\n' "$infra_script" > "$repo_dir/scripts/ci/$infra_script"

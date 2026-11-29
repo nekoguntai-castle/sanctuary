@@ -531,6 +531,8 @@ jobs:
   assert.equal(result.findings.length, 0);
 }
 
+const EMPTY_WORKFLOW = 'name: Runtime Check\non: pull_request\njobs: {}\n';
+
 function validTestSuiteWorkflow() {
   return `
 name: Test Suite
@@ -539,12 +541,18 @@ jobs:
   # ============================================
   # Full Lane (pull requests, merge queue, main, nightly, manual)
   # ============================================
-  full-backend-unit-coverage-shards:
-    name: Full Backend Unit Coverage (shard \${{ matrix.shard }}/2)
+  full-backend-unit-coverage:
+    name: Full Backend Unit Coverage
     runs-on: ubuntu-latest
     needs: [detect-changes]
     steps:
-      - run: echo backend shard
+      - run: |
+          scripts/ci/backend-coverage-shards.sh
+          test -s .vitest-reports/blob-1-4.json
+          test -s .vitest-reports/blob-2-4.json
+          test -s .vitest-reports/blob-3-4.json
+          test -s .vitest-reports/blob-4-4.json
+          scripts/ci/backend-coverage-merge.sh
   full-backend-integration-tests:
     name: Full Backend Integration Tests
     runs-on: ubuntu-latest
@@ -567,8 +575,10 @@ jobs:
     steps:
       - run: |
           npm run test:coverage:shards
-          test -s .vitest-reports/blob-1-2.json
-          test -s .vitest-reports/blob-2-2.json
+          test -s .vitest-reports/blob-1-4.json
+          test -s .vitest-reports/blob-2-4.json
+          test -s .vitest-reports/blob-3-4.json
+          test -s .vitest-reports/blob-4-4.json
           npm run test:coverage:merge -- .vitest-reports
   full-gateway-tests:
     name: Full Gateway Tests
@@ -801,24 +811,33 @@ jobs:
 
 async function assertBlocksMissingFrontendCoverageShard() {
   const workflow = validTestSuiteWorkflow().replace(
-    '          test -s .vitest-reports/blob-2-2.json\n',
-    '',
+    '          test -s .vitest-reports/blob-4-4.json\n          npm run test:coverage:merge',
+    '          npm run test:coverage:merge',
   );
-  const result = await runFixture(
-    `
-name: Runtime Check
-on: pull_request
-jobs: {}
-`,
-    (rootDir) => {
-      writeFile(path.join(rootDir, '.github/workflows/test.yml'), workflow);
-    },
-  );
+  const result = await runFixture(EMPTY_WORKFLOW, (rootDir) => {
+    writeFile(path.join(rootDir, '.github/workflows/test.yml'), workflow);
+  });
 
   assert.equal(result.findings.length, 0);
   assert.match(
     result.errors.join('\n'),
-    /must run both frontend coverage shards concurrently in this job/,
+    /must run all four frontend coverage shards concurrently in this job/,
+  );
+}
+
+async function assertBlocksMissingBackendCoverageShard() {
+  const workflow = validTestSuiteWorkflow().replace(
+    '          test -s .vitest-reports/blob-4-4.json\n          scripts/ci/backend-coverage-merge.sh',
+    '          scripts/ci/backend-coverage-merge.sh',
+  );
+  const result = await runFixture(EMPTY_WORKFLOW, (rootDir) => {
+    writeFile(path.join(rootDir, '.github/workflows/test.yml'), workflow);
+  });
+
+  assert.equal(result.findings.length, 0);
+  assert.match(
+    result.errors.join('\n'),
+    /must run all four backend coverage shards concurrently in this job/,
   );
 }
 
@@ -827,16 +846,9 @@ async function assertBlocksCoverageShardSelfDependency() {
     /(  full-frontend-coverage-merge:[\s\S]*?    needs: )\[detect-changes\]/,
     '$1[detect-changes, full-frontend-coverage-merge]',
   );
-  const result = await runFixture(
-    `
-name: Runtime Check
-on: pull_request
-jobs: {}
-`,
-    (rootDir) => {
-      writeFile(path.join(rootDir, '.github/workflows/test.yml'), workflow);
-    },
-  );
+  const result = await runFixture(EMPTY_WORKFLOW, (rootDir) => {
+    writeFile(path.join(rootDir, '.github/workflows/test.yml'), workflow);
+  });
 
   assert.equal(result.findings.length, 0);
   assert.match(
@@ -850,16 +862,9 @@ async function assertBlocksFalseFullLaneDependency() {
     /(  full-llm-egress-proxy-tests:[\s\S]*?    needs: )\[detect-changes\]/,
     '$1[detect-changes, full-gateway-tests]',
   );
-  const result = await runFixture(
-    `
-name: Runtime Check
-on: pull_request
-jobs: {}
-`,
-    (rootDir) => {
-      writeFile(path.join(rootDir, '.github/workflows/test.yml'), workflow);
-    },
-  );
+  const result = await runFixture(EMPTY_WORKFLOW, (rootDir) => {
+    writeFile(path.join(rootDir, '.github/workflows/test.yml'), workflow);
+  });
 
   assert.equal(result.findings.length, 0);
   assert.match(
@@ -871,11 +876,11 @@ jobs: {}
 async function assertBlocksSerializedFullLanes() {
   let workflow = validTestSuiteWorkflow();
   const edges = [
-    ['full-browser-e2e-tests', 'full-backend-unit-coverage-shards'],
+    ['full-browser-e2e-tests', 'full-backend-unit-coverage'],
     ['full-render-e2e-tests', 'full-browser-e2e-tests'],
-    ['full-backend-integration-tests', 'full-backend-unit-coverage-shards'],
+    ['full-backend-integration-tests', 'full-backend-unit-coverage'],
     ['full-backend-integration-tests', 'full-browser-e2e-tests'],
-    ['full-backend-unit-coverage-shards', 'full-backend-typecheck'],
+    ['full-backend-unit-coverage', 'full-backend-typecheck'],
     ['full-gateway-tests', 'full-lane-ready'],
   ];
   for (const [jobId, need] of edges) {
@@ -884,7 +889,7 @@ async function assertBlocksSerializedFullLanes() {
       `$1[detect-changes$2, ${need}]`,
     );
   }
-  const result = await runFixture('name: Runtime Check\non: pull_request\njobs: {}\n', (rootDir) =>
+  const result = await runFixture(EMPTY_WORKFLOW, (rootDir) =>
     writeFile(path.join(rootDir, '.github/workflows/test.yml'), workflow));
   assert.equal(result.findings.length, 0);
   const errors = result.errors.join('\n');
@@ -899,48 +904,34 @@ async function assertBlocksReintroducedAggregateJob() {
     '  full-test-summary:\n',
     '  full-backend-tests:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hop\n  full-test-summary:\n',
   );
-  const result = await runFixture('name: Runtime Check\non: pull_request\njobs: {}\n', (rootDir) =>
+  const result = await runFixture(EMPTY_WORKFLOW, (rootDir) =>
     writeFile(path.join(rootDir, '.github/workflows/test.yml'), workflow));
   assert.equal(result.findings.length, 0);
   assert.match(result.errors.join('\n'), /full-backend-tests is folded into full-test-summary/);
 }
 
 async function assertBlocksRenamedTestSuiteWorkflow() {
-  const result = await runFixture(
-    `
-name: Runtime Check
-on: pull_request
-jobs: {}
-`,
-    (rootDir) => {
-      writeFile(
-        path.join(rootDir, '.github/workflows/test.yml'),
-        validTestSuiteWorkflow().replace('name: Test Suite', 'name: Tests'),
-      );
-    },
-  );
+  const result = await runFixture(EMPTY_WORKFLOW, (rootDir) => {
+    writeFile(
+      path.join(rootDir, '.github/workflows/test.yml'),
+      validTestSuiteWorkflow().replace('name: Test Suite', 'name: Tests'),
+    );
+  });
 
   assert.equal(result.findings.length, 0);
   assert.match(result.errors.join('\n'), /workflow must be named "Test Suite"/);
 }
 
 async function assertBlocksBackendIntegrationMatrix() {
-  const result = await runFixture(
-    `
-name: Runtime Check
-on: pull_request
-jobs: {}
-`,
-    (rootDir) => {
-      writeFile(
-        path.join(rootDir, '.github/workflows/test.yml'),
-        validTestSuiteWorkflow().replace(
-          '    name: Full Backend Integration Tests\n',
-          '    name: Full Backend Integration Tests\n    strategy:\n      matrix:\n        group: [api, flows]\n',
-        ),
-      );
-    },
-  );
+  const result = await runFixture(EMPTY_WORKFLOW, (rootDir) => {
+    writeFile(
+      path.join(rootDir, '.github/workflows/test.yml'),
+      validTestSuiteWorkflow().replace(
+        '    name: Full Backend Integration Tests\n',
+        '    name: Full Backend Integration Tests\n    strategy:\n      matrix:\n        group: [api, flows]\n',
+      ),
+    );
+  });
 
   assert.equal(result.findings.length, 0);
   assert.match(
@@ -950,19 +941,9 @@ jobs: {}
 }
 
 async function assertAllowsRealFullTestSummaryGate() {
-  const result = await runFixture(
-    `
-name: Runtime Check
-on: pull_request
-jobs: {}
-`,
-    (rootDir) => {
-      writeFile(
-        path.join(rootDir, '.github/workflows/test.yml'),
-        validTestSuiteWorkflow(),
-      );
-    },
-  );
+  const result = await runFixture(EMPTY_WORKFLOW, (rootDir) => {
+    writeFile(path.join(rootDir, '.github/workflows/test.yml'), validTestSuiteWorkflow());
+  });
 
   assert.equal(result.errors.length, 0);
   assert.equal(result.findings.length, 0);
@@ -985,6 +966,7 @@ await assertBlocksManualFullTestSummaryStatusPost();
 await assertBlocksSkippedAsSuccessfulFullLanePrerequisite();
 await assertBlocksBrowserE2eMatrixFanout();
 await assertBlocksMissingFrontendCoverageShard();
+await assertBlocksMissingBackendCoverageShard();
 await assertBlocksCoverageShardSelfDependency();
 await assertBlocksFalseFullLaneDependency();
 await assertBlocksSerializedFullLanes();
