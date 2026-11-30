@@ -48,7 +48,7 @@ set -euo pipefail
 ${wait_for}
 echo "suite \$1 ran"
 OVERLAP
-  M="$markers" bash "$RUNNER" "$TEST_TEMP_DIR/logs" >"$out" 2>&1 <<COMMANDS ||
+  env -u SANCTUARY_PARALLEL_SUITES_JOBS M="$markers" bash "$RUNNER" "$TEST_TEMP_DIR/logs" >"$out" 2>&1 <<COMMANDS ||
 # a comment line
 
 bash $TEST_TEMP_DIR/overlap.sh a b
@@ -56,6 +56,7 @@ bash $TEST_TEMP_DIR/overlap.sh a b
 COMMANDS
     { cat "$out" >&2; fail 'expected two overlapping commands to pass'; }
   assert_contains '2/2 commands finished, 0 failed' "$out"
+  assert_contains 'with 6 jobs' "$out"
   assert_contains 'suite a ran' "$TEST_TEMP_DIR/logs/0.log"
   assert_contains 'suite b ran' "$TEST_TEMP_DIR/logs/1.log"
 

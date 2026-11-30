@@ -890,16 +890,21 @@ assert_contains_in_order "$RELEASE_GATES" \
 
 # Issue #1020: release lanes that only run on RC tags let seven regressions
 # reach v0.8.70's candidates. A PR that touches the release surface must run
-# the same lanes on its exact head commit.
+# the same lanes on its exact head commit, while broad `scripts/ci/**` /
+# `.github/workflows/**` / `.github/actions/**` wildcards stay retired so
+# unrelated CI edits do not trigger Docker E2E.
 assert_contains_in_order "$RC" \
-  "release-candidate runs as smoke on pull requests touching the release surface" \
+  "release-candidate runs as smoke on pull requests touching the narrowed release surface" \
   "pull_request:" \
   "branches: [main]" \
   "paths:" \
-  "- 'scripts/ci/**'" \
+  "- '.github/workflows/release-candidate.yml'" \
+  "- '.github/actions/setup-node-toolchain/**'" \
+  "- 'scripts/ci/cleanup-ci-callsite.sh'" \
+  "- 'scripts/ci/observe-runtime-image-cves.sh'" \
+  "- 'scripts/ci/wallet-sync-replay-image.sh'" \
   "- 'scripts/ownership/**'" \
   "- 'tests/install/**'" \
-  "- '.github/workflows/**'" \
   "- '**/Dockerfile'" \
   "- 'docker-compose*.yml'" \
   "- 'docker/compose/**'" \
@@ -907,6 +912,15 @@ assert_contains_in_order "$RC" \
   "- 'install.sh'" \
   "- 'scripts/setup.sh'" \
   "workflow_call:"
+
+for forbidden_rc_glob in "'scripts/ci/**'" "'.github/workflows/**'" "'.github/actions/**'"; do
+  assert_not_contains "$RC" \
+    "release-candidate retires broad PR path wildcard $forbidden_rc_glob" \
+    "$forbidden_rc_glob"
+  assert_not_contains "$REPO_ROOT/.github/workflows/install-test.yml" \
+    "install-test retires broad PR/push path wildcard $forbidden_rc_glob" \
+    "$forbidden_rc_glob"
+done
 
 # Installer helper scripts: a PR that edits a script the installer entrypoints
 # invoke must trigger Install Tests. Discover the referenced scripts and require
@@ -1413,9 +1427,9 @@ for ownership_trigger in \
 done
 
 assert_occurrence_count "$REPO_ROOT/.github/workflows/release-candidate.yml" \
-  "release-candidate unit lane runs the same shared suite runner" \
+  "release-candidate PR path list and unit lane both reference the shared suite runner" \
   'scripts/ci/run-install-unit-tests.sh' \
-  1
+  2
 
 assert_contains_in_order "$IT" \
   "install unit lane establishes the pinned Node toolchain" \
@@ -3941,7 +3955,7 @@ assert_named_job_step_contains_in_order "$QUALITY_WORKFLOW" "static-analysis" \
   '"${GITLEAKS_LINUX_X64_SHA256}"' \
   'sha256sum -c /tmp/gitleaks.sha256' \
   'tar -xzf /tmp/gitleaks.tar.gz'
-assert_named_job_step_contains_in_order "$QUALITY_WORKFLOW" "workflow-action-runtime-guard" \
+assert_named_job_step_contains_in_order "$QUALITY_WORKFLOW" "policy-and-audit" \
   "Install actionlint + shellcheck" \
   "quality actionlint install fails on HTTP errors, retries and verifies its digest" \
   'curl -fsSL --connect-timeout 20 --max-time 120 --retry 5 --retry-all-errors --retry-delay 5' \
@@ -4149,8 +4163,8 @@ done
 assert_contains_in_order "$QUALITY_WORKFLOW" \
   "quality frontend Compose contract" \
   "Run CI classifier tests" \
-  "node tests/ci/check-hardware-emulator-source-inventory.test.mjs" \
   "node --check scripts/ci/check-redis-service.mjs" \
+  "node tests/ci/check-hardware-emulator-source-inventory.test.mjs" \
   "node tests/ci/check-redis-service.test.mjs" \
   "node tests/ci/check-npm-install-scripts.test.mjs" \
   "node tests/ci/check-root-layout.test.mjs" \
@@ -4199,50 +4213,49 @@ assert_named_job_not_contains "$QUALITY_WORKFLOW" "determine-scope" \
 assert_named_job_not_contains "$QUALITY_WORKFLOW" "ci-classifier-tests" \
   "supply-chain lock gate has one owner" 'npm run check:supply-chain-locks'
 
+STATIC_ANALYSIS_RUNNER="$REPO_ROOT/scripts/ci/run-quality-static-analysis.sh"
+
 assert_contains_in_order "$QUALITY_WORKFLOW" \
-  "quality static-analysis diagnostics" \
+  "quality static-analysis delegates to the parallel static-analysis runner and resolves outputs" \
   "static-analysis:" \
   'DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/quality-static-analysis' \
   'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/install-gitleaks.log"' \
-  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/gitleaks.log"' \
-  "scripts/gitleaks-tracked-tree.sh" \
-  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/lint.log"' \
-  "scripts/ci/with-runner-lock.sh node-toolchain" \
-  "scripts/ci/run-quality-lint.sh" \
-  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/semgrep-baseline.log"' \
-  "scripts/ci/run-in-isolated-workspace.sh semgrep" \
-  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/install-semgrep.log"' \
-  "scripts/ci/install-semgrep.sh" \
-  "check-semgrep-baseline.mjs" \
-  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/lizard.log"' \
-  "scripts/quality/lizard-only.sh" \
-  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/jscpd.log"' \
-  'scripts/ci/retry-command.sh "quality jscpd"' \
-  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/large-file-classification.log"' \
-  "check-large-files.mjs" \
-  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/negated-test-assertions.log"' \
-  "check-negated-test-assertions.mjs" \
-  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/lifecycle-callsites.log"' \
-  "npm run check:resource-ownership-contract" \
+  "Run static analysis checks in parallel" \
+  "scripts/ci/run-quality-static-analysis.sh" \
   "Resolve static analysis results" \
   "Write static analysis diagnostic summary" \
   'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Quality Static Analysis"' \
   "ci-diagnostics-quality-static-analysis"
 
-assert_contains_in_order "$QUALITY_WORKFLOW" \
-  "quality lockfile diagnostics" \
-  "lockfile-peer-resolution:" \
-  'DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/quality-lockfile-peer-resolution' \
-  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/lockfile-peer-resolution.log"' \
-  "check-lockfile-peer-resolution.sh" \
-  "Write lockfile peer diagnostic summary" \
-  'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Quality Lockfile Peer Resolution"' \
-  "ci-diagnostics-quality-lockfile-peer-resolution"
+assert_contains_in_order "$STATIC_ANALYSIS_RUNNER" \
+  "quality parallel static-analysis runner captures every per-check diagnostic log" \
+  'run-with-log.sh" "$DIAGNOSTIC_DIR/gitleaks.log"' \
+  "scripts/gitleaks-tracked-tree.sh" \
+  'run-with-log.sh" "$DIAGNOSTIC_DIR/lint.log"' \
+  'with-runner-lock.sh" node-toolchain' \
+  'run-quality-lint.sh"' \
+  'run-with-log.sh" "$DIAGNOSTIC_DIR/semgrep-baseline.log"' \
+  'run-in-isolated-workspace.sh" semgrep' \
+  'run-with-log.sh "$DIAGNOSTIC_DIR/install-semgrep.log"' \
+  "scripts/ci/install-semgrep.sh" \
+  "check-semgrep-baseline.mjs" \
+  'run-with-log.sh" "$DIAGNOSTIC_DIR/lizard.log"' \
+  "scripts/quality/lizard-only.sh" \
+  'run-with-log.sh" "$DIAGNOSTIC_DIR/jscpd.log"' \
+  'scripts/ci/retry-command.sh "quality jscpd"' \
+  'run-with-log.sh" "$DIAGNOSTIC_DIR/large-file-classification.log"' \
+  "check-large-files.mjs" \
+  'run-with-log.sh" "$DIAGNOSTIC_DIR/negated-test-assertions.log"' \
+  "check-negated-test-assertions.mjs" \
+  'run-with-log.sh" "$DIAGNOSTIC_DIR/lifecycle-callsites.log"' \
+  "npm run check:resource-ownership-contract"
 
 assert_contains_in_order "$QUALITY_WORKFLOW" \
-  "quality dependency audit diagnostics" \
-  "dependency-audit:" \
-  'DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/quality-dependency-audit' \
+  "quality policy-and-audit packs lockfile, dependency audit, and workflow guards with full diagnostics" \
+  "policy-and-audit:" \
+  'DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/quality-policy-and-audit' \
+  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/lockfile-peer-resolution.log"' \
+  "check-lockfile-peer-resolution.sh" \
   'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/npm-deprecations.log"' \
   'scripts/ci/run-in-isolated-workspace.sh npm-deprecations' \
   'source scripts/ci/redactor.sh' \
@@ -4252,21 +4265,27 @@ assert_contains_in_order "$QUALITY_WORKFLOW" \
   "node scripts/ci/check-npm-deprecations.mjs" \
   'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/npm-audit.log"' \
   "node scripts/ci/npm-audit-gate.mjs" \
-  "Write dependency audit diagnostic summary" \
-  'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Quality Dependency Audit"' \
-  "ci-diagnostics-quality-dependency-audit"
+  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/install-actionlint-shellcheck.log"' \
+  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/actionlint.log"' \
+  "scripts/ci/run-actionlint.sh" \
+  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/action-runtime-guard.log"' \
+  "npm run check:github-action-runtimes" \
+  "Resolve policy & audit results" \
+  "Write policy & audit diagnostic summary" \
+  'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Quality Policy & Audit"' \
+  "ci-diagnostics-quality-policy-and-audit"
 
-assert_contains_in_order "$QUALITY_WORKFLOW" \
+assert_contains_in_order "$STATIC_ANALYSIS_RUNNER" \
   "quality Semgrep report survives the signed isolated subject" \
-  "scripts/ci/run-in-isolated-workspace.sh semgrep" \
+  'run-in-isolated-workspace.sh" semgrep' \
   'SEMGREP_REPORT_DIR="reports/semgrep"' \
   'scripts/ci/upload-artifact-from-subject.sh semgrep-report' \
   '"$SEMGREP_REPORT_DIR" || upload_status="$?"' \
   'exit "$upload_status"'
 
-assert_contains_in_order "$QUALITY_WORKFLOW" \
+assert_contains_in_order "$STATIC_ANALYSIS_RUNNER" \
   "quality jscpd report survives the signed isolated subject" \
-  "scripts/ci/run-in-isolated-workspace.sh jscpd" \
+  'run-in-isolated-workspace.sh" jscpd' \
   "QUALITY_JSCPD_OUTPUT_DIR=reports/jscpd" \
   'scripts/ci/upload-artifact-from-subject.sh jscpd-report reports/jscpd' \
   '|| upload_status="$?"' \
@@ -4280,44 +4299,28 @@ assert_not_contains "$QUALITY_WORKFLOW" \
   "quality workflow has no unbounded temporary creation" \
   "mktemp"
 
-assert_contains_in_order "$QUALITY_WORKFLOW" \
-  "quality workflow lint diagnostics" \
-  "workflow-action-runtime-guard:" \
-  'ACTIONLINT_DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/quality-workflow-lint' \
-  'scripts/ci/run-with-log.sh "$ACTIONLINT_DIAGNOSTIC_DIR/install-actionlint-shellcheck.log"' \
-  'scripts/ci/run-with-log.sh "$ACTIONLINT_DIAGNOSTIC_DIR/actionlint.log"' \
-  "scripts/ci/run-actionlint.sh" \
-  "Write workflow lint diagnostic summary" \
-  'scripts/ci/write-diagnostic-summary.sh "$ACTIONLINT_DIAGNOSTIC_DIR" "Quality Workflow Lint"' \
-  "ci-diagnostics-quality-workflow-lint"
+assert_not_contains "$STATIC_ANALYSIS_RUNNER" \
+  "quality static-analysis runner has no direct recursive staging cleanup" \
+  "rm -rf"
 
-assert_contains_in_order "$QUALITY_WORKFLOW" \
-  "quality action runtime diagnostics" \
-  "workflow-action-runtime-guard:" \
-  'RUNTIME_DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/quality-workflow-action-runtime-guard' \
-  'scripts/ci/run-with-log.sh "$RUNTIME_DIAGNOSTIC_DIR/action-runtime-guard.log"' \
-  "npm run check:github-action-runtimes" \
-  "Write workflow action runtime guard diagnostic summary" \
-  'scripts/ci/write-diagnostic-summary.sh "$RUNTIME_DIAGNOSTIC_DIR" "Quality Workflow Action Runtime Guard"' \
-  "ci-diagnostics-quality-workflow-action-runtime-guard"
+assert_not_contains "$STATIC_ANALYSIS_RUNNER" \
+  "quality static-analysis runner has no unbounded temporary creation" \
+  "mktemp"
 
 assert_named_job_step_contains "$QUALITY_WORKFLOW" \
-  "workflow-action-runtime-guard" \
-  "Verify Node.js toolchain" \
-  "workflow runtime toolchain runs independently after actionlint failure" \
-  "if: always() && steps.checkout.outcome == 'success'"
-
-assert_named_job_step_contains "$QUALITY_WORKFLOW" \
-  "workflow-action-runtime-guard" \
+  "policy-and-audit" \
   "Check action runtimes" \
-  "workflow runtime guard runs after an independently successful toolchain" \
-  "if: always() && steps.node_toolchain.outcome == 'success'"
+  "workflow runtime guard runs independently after actionlint failure" \
+  "if: always() && needs.determine-scope.outputs.run_workflow_quality == 'true' && steps.node_toolchain.outcome == 'success'"
 
-assert_named_job_step_contains "$QUALITY_WORKFLOW" \
-  "workflow-action-runtime-guard" \
-  "Upload workflow action runtime guard diagnostics" \
-  "workflow runtime diagnostics are keyed to runtime failures" \
-  "steps.action_runtime.outcome == 'failure'"
+for retired_quality_job in \
+  "lockfile-peer-resolution:" \
+  "dependency-audit:" \
+  "workflow-action-runtime-guard:"; do
+  assert_not_contains "$QUALITY_WORKFLOW" \
+    "retired unpacked quality job $retired_quality_job stays packed into policy-and-audit" \
+    "$retired_quality_job"
+done
 
 assert_contains_in_order "$QUALITY_WORKFLOW" \
   "quality ci-classifier diagnostics" \
@@ -4354,48 +4357,44 @@ assert_named_job_contains "$QUALITY_WORKFLOW" "determine-scope" \
   "quality scope exposes dependency flag" \
   'run_dependency_audit: ${{ steps.classify.outputs.run_dependency_audit }}'
 
-for quality_step_name in "Run lint in clean workspace" "Run jscpd"; do
-  assert_named_job_step_contains "$QUALITY_WORKFLOW" "static-analysis" "$quality_step_name" \
-    "quality $quality_step_name is source-scoped" \
-    "if: needs.determine-scope.outputs.run_source_quality == 'true'"
-  assert_named_job_step_not_contains "$QUALITY_WORKFLOW" "static-analysis" "$quality_step_name" \
-    "quality $quality_step_name no longer uses coarse repo scope" \
+assert_contains_in_order "$STATIC_ANALYSIS_RUNNER" \
+  "quality static-analysis runner gates lint, lizard, jscpd, semgrep, large-files, and lifecycle callsites by scope" \
+  'if [ "$RUN_SOURCE_QUALITY" = "true" ]; then' \
+  "run_lint &" \
+  'if [ "$RUN_SOURCE_QUALITY" = "true" ] || [ "$RUN_REPO_QUALITY" = "true" ] || [ "$RUN_WORKFLOW_QUALITY" = "true" ]; then' \
+  "run_semgrep &" \
+  'if [ "$RUN_SOURCE_QUALITY" = "true" ] && [ "$PYTHON_TOOLCHAIN_OUTCOME" = "success" ]; then' \
+  "run_lizard &" \
+  'if [ "$RUN_SOURCE_QUALITY" = "true" ]; then' \
+  "run_jscpd &" \
+  'if [ "$RUN_REPO_QUALITY" = "true" ] || [ "$RUN_LIFECYCLE_CALLSITES" = "true" ]; then' \
+  "run_repo_fast_checks &"
+
+for quality_dep_step in "Check lockfile peer resolution" "Check npm deprecation inventory" "Run npm audit"; do
+  assert_named_job_step_contains "$QUALITY_WORKFLOW" "policy-and-audit" "$quality_dep_step" \
+    "quality $quality_dep_step is dependency-scoped" \
+    "if: needs.determine-scope.outputs.run_dependency_audit == 'true'"
+  assert_named_job_step_not_contains "$QUALITY_WORKFLOW" "policy-and-audit" "$quality_dep_step" \
+    "quality $quality_dep_step no longer uses coarse repo scope" \
     "needs.determine-scope.outputs.run_repo_quality == 'true'"
 done
-assert_named_job_step_contains "$QUALITY_WORKFLOW" "static-analysis" "Run lizard" \
-  "quality Run lizard is source-scoped" \
-  "needs.determine-scope.outputs.run_source_quality == 'true'"
 
-for quality_scope_job in lockfile-peer-resolution dependency-audit; do
-  assert_named_job_contains "$QUALITY_WORKFLOW" "$quality_scope_job" \
-    "quality $quality_scope_job is dependency-scoped" \
-    "if: always() && needs.determine-scope.outputs.run_dependency_audit == 'true'"
-  assert_named_job_not_contains "$QUALITY_WORKFLOW" "$quality_scope_job" \
-    "quality $quality_scope_job no longer uses coarse repo scope" \
-    "needs.determine-scope.outputs.run_repo_quality == 'true'"
-done
-
-assert_named_job_step_contains "$QUALITY_WORKFLOW" "static-analysis" "Check large-file classification" \
-  "large-file classification retains repo-wide scope" \
-  "if: needs.determine-scope.outputs.run_repo_quality == 'true'"
-assert_named_job_step_not_contains "$QUALITY_WORKFLOW" "static-analysis" "Check large-file classification" \
-  "large-file classification is not narrowed to source scope" \
-  "needs.determine-scope.outputs.run_source_quality == 'true'"
-assert_named_job_step_not_contains "$QUALITY_WORKFLOW" "static-analysis" "Check large-file classification" \
-  "large-file classification is not narrowed to dependency scope" \
+assert_named_job_contains "$QUALITY_WORKFLOW" "policy-and-audit" \
+  "policy-and-audit runs when dependency audit or workflow quality is scoped" \
   "needs.determine-scope.outputs.run_dependency_audit == 'true'"
-
-assert_named_job_step_contains_in_order "$QUALITY_WORKFLOW" "static-analysis" "Run Semgrep baseline gate" \
-  "Semgrep runs for any owning quality scope" \
-  "needs.determine-scope.outputs.run_source_quality == 'true' ||" \
-  "needs.determine-scope.outputs.run_repo_quality == 'true' ||" \
+assert_named_job_contains "$QUALITY_WORKFLOW" "policy-and-audit" \
+  "policy-and-audit runs when workflow quality is scoped" \
   "needs.determine-scope.outputs.run_workflow_quality == 'true'"
 
 for aggregate_scope in \
   'RUN_SOURCE_QUALITY: ${{ needs.determine-scope.outputs.run_source_quality }}' \
   'RUN_DEPENDENCY_AUDIT: ${{ needs.determine-scope.outputs.run_dependency_audit }}' \
   'STATIC_ANALYSIS: ${{ needs.static-analysis.result }}' \
+  'POLICY_AND_AUDIT: ${{ needs.policy-and-audit.result }}' \
   'LINT: ${{ needs.static-analysis.outputs.lint }}' \
+  'LOCKFILE_PEER_RESOLUTION: ${{ needs.policy-and-audit.outputs.lockfile_peer_resolution || needs.policy-and-audit.result }}' \
+  'DEPENDENCY_AUDIT: ${{ needs.policy-and-audit.outputs.dependency_audit || needs.policy-and-audit.result }}' \
+  'WORKFLOW_ACTION_RUNTIME_GUARD: ${{ needs.policy-and-audit.outputs.workflow_action_runtime_guard || needs.policy-and-audit.result }}' \
   'GITLEAKS: ${{ needs.static-analysis.outputs.gitleaks }}' \
   'SEMGREP_SAST: ${{ needs.static-analysis.outputs.semgrep_sast }}' \
   'LIZARD: ${{ needs.static-analysis.outputs.lizard }}' \
@@ -4489,29 +4488,24 @@ for aggregate_lifecycle in \
     "$aggregate_lifecycle"
 done
 assert_named_job_contains "$QUALITY_WORKFLOW" "quality-required-checks" \
-  "quality aggregate waits for packed static-analysis and remaining quality jobs" \
-  "needs: [determine-scope, static-analysis, lockfile-peer-resolution, dependency-audit, workflow-action-runtime-guard, ci-classifier-tests]"
+  "quality aggregate waits for packed static-analysis, policy-and-audit, and ci-classifier-tests" \
+  "needs: [determine-scope, static-analysis, policy-and-audit, ci-classifier-tests]"
 assert_named_job_contains "$QUALITY_WORKFLOW" "determine-scope" \
   "quality scope exposes lifecycle callsite flag" \
   'run_lifecycle_callsites: ${{ steps.classify.outputs.run_lifecycle_callsites }}'
-assert_named_job_step_contains_in_order "$QUALITY_WORKFLOW" "static-analysis" \
-  "Check lifecycle callsite registry" \
+assert_contains_in_order "$STATIC_ANALYSIS_RUNNER" \
   "lifecycle callsite gate runs for its own scanner scope with no dependency install" \
-  "if: needs.determine-scope.outputs.run_lifecycle_callsites == 'true'" \
-  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/lifecycle-callsites.log"' \
+  'if [ "$RUN_LIFECYCLE_CALLSITES" = "true" ]; then' \
+  'run-with-log.sh" "$DIAGNOSTIC_DIR/lifecycle-callsites.log"' \
   'npm run check:resource-ownership-contract'
-assert_named_job_step_not_contains "$QUALITY_WORKFLOW" "static-analysis" \
-  "Check lifecycle callsite registry" \
-  "lifecycle callsite gate needs no dependency install" \
+assert_not_contains "$STATIC_ANALYSIS_RUNNER" \
+  "static-analysis runner delegates lint install rather than running npm ci directly" \
   "npm ci"
 
 quality_failure_diagnostic_steps=(
   "determine-scope|Upload quality scope diagnostics|Write quality scope diagnostic summary"
   "static-analysis|Upload static analysis diagnostics|Write static analysis diagnostic summary"
-  "lockfile-peer-resolution|Upload lockfile peer diagnostics|Write lockfile peer diagnostic summary"
-  "dependency-audit|Upload dependency audit diagnostics|Write dependency audit diagnostic summary"
-  "workflow-action-runtime-guard|Upload workflow lint diagnostics|Write workflow lint diagnostic summary"
-  "workflow-action-runtime-guard|Upload workflow action runtime guard diagnostics|Write workflow action runtime guard diagnostic summary"
+  "policy-and-audit|Upload policy & audit diagnostics|Write policy & audit diagnostic summary"
   "ci-classifier-tests|Upload CI classifier diagnostics|Write CI classifier diagnostic summary"
   "quality-required-checks|Upload quality required checks diagnostics|Write quality required checks diagnostic summary"
 )
@@ -4539,9 +4533,9 @@ for quality_diagnostic in "${quality_failure_diagnostic_steps[@]}"; do
 done
 
 assert_occurrence_count "$QUALITY_WORKFLOW" \
-  "quality has exactly eight verbose diagnostic artifact names" \
+  "quality has exactly five verbose diagnostic artifact names" \
   "name: ci-diagnostics-quality-" \
-  8
+  5
 
 for quality_evidence in \
   "ci-performance-report|Upload CI performance report"; do
@@ -4558,7 +4552,66 @@ done
 assert_jobs_use_node24_runners \
   "$QUALITY_WORKFLOW" \
   "quality jobs select Node 24-capable runners" \
-  8
+  6
+
+# Cache efficiency regressions (Lever #4):
+# - setup-server-deps keys workspace-node-modules-v4 on .nvmrc + package-lock.json
+#   only (no prefix restore-keys) and verifies manifest sync + post-install stamp
+#   fail-closed via check-workspace-dep-sync.mjs.
+# - architecture.yml runs on ubuntu-22.04, cleans stale node_modules before cache
+#   restore, consumes workspace-node-modules-v4 read-only, and caches
+#   docs-site-node-modules-v1 using deep copies (never hardlinks).
+# - full-llm-egress-proxy-tests restores workspace-node-modules-v4 and
+#   llm-egress-proxy-node-modules-v1 via the cache wrapper with stamp checks.
+SETUP_SERVER_DEPS_ACTION="$REPO_ROOT/.github/actions/setup-server-deps/action.yml"
+assert_contains_in_order "$SETUP_SERVER_DEPS_ACTION" \
+  "setup-server-deps keys workspace and Prisma caches on lockfile/schema without script-only package.json churn" \
+  "workspace-node-modules-v4-node-\${{ hashFiles('.nvmrc') }}-\${{ hashFiles('package-lock.json') }}" \
+  "server-prisma-v4-\${{ hashFiles('server/prisma/schema.prisma', 'package-lock.json') }}"
+assert_not_contains "$SETUP_SERVER_DEPS_ACTION" \
+  "setup-server-deps omits wasted prefix restore-keys on exact node_modules/prisma caches" \
+  "restore-keys:"
+assert_contains_in_order "$REPO_ROOT/scripts/ci/setup-server-dependencies.sh" \
+  "setup-server-dependencies verifies manifest sync stamp and invalidates both caches fail-closed" \
+  'check-workspace-dep-sync.mjs" --require-stamp' \
+  'SERVER_NODE_MODULES_CACHE_HIT=false' \
+  'SERVER_PRISMA_CACHE_HIT=false' \
+  'check-workspace-dep-sync.mjs" --write-stamp'
+assert_contains_in_order "$ARCHITECTURE_WORKFLOW" \
+  "architecture aligns runner image, clears stale node_modules, and restores caches via repository wrapper" \
+  "runs-on: ubuntu-22.04" \
+  "Clear stale node_modules before cache restore" \
+  "git clean -fdx -- node_modules server/node_modules gateway/node_modules docs/site/node_modules" \
+  "Restore workspace node_modules cache" \
+  "uses: ./.github/actions/cache" \
+  "workspace-node-modules-v4-node-\${{ hashFiles('.nvmrc') }}-\${{ hashFiles('package-lock.json') }}" \
+  "Restore docs-site node_modules cache" \
+  "uses: ./.github/actions/cache" \
+  "path: docs/site/node_modules" \
+  "docs-site-node-modules-v1-node-\${{ hashFiles('.nvmrc') }}-\${{ hashFiles('docs/site/package-lock.json') }}"
+assert_not_contains "$ARCHITECTURE_SUBJECT" \
+  "architecture subject never hardlinks cached node_modules into isolated workspace" \
+  "cp -al"
+assert_contains_in_order "$ARCHITECTURE_SUBJECT" \
+  "architecture subject verifies manifest stamps on cache hit and writes stamp before staging docs cache" \
+  'check-workspace-dep-sync.mjs" --require-stamp' \
+  'check-workspace-dep-sync.mjs" --write-stamp'
+assert_contains_in_order "$TEST_WORKFLOW" \
+  "full-llm-egress-proxy-tests caches both workspace and proxy node_modules via repository wrapper with stamp checks" \
+  "full-llm-egress-proxy-tests:" \
+  "Restore workspace node_modules cache" \
+  "uses: ./.github/actions/cache" \
+  "workspace-node-modules-v4-node-\${{ hashFiles('.nvmrc') }}-\${{ hashFiles('package-lock.json') }}" \
+  "Restore LLM egress proxy node_modules cache" \
+  "uses: ./.github/actions/cache" \
+  "llm-egress-proxy-node-modules-v1-node-\${{ hashFiles('.nvmrc') }}-\${{ hashFiles('llm-egress-proxy/package-lock.json') }}" \
+  "node scripts/ci/check-workspace-dep-sync.mjs --require-stamp ." \
+  "node scripts/ci/check-workspace-dep-sync.mjs --write-stamp ." \
+  "node scripts/ci/check-workspace-dep-sync.mjs --require-stamp llm-egress-proxy" \
+  "node scripts/ci/check-workspace-dep-sync.mjs --write-stamp llm-egress-proxy"
+assert_contains_in_order "$QUALITY_WORKFLOW" \
+  "quality ci-classifier-tests raises parallel suite workers to 10 explicitly" \
+  "SANCTUARY_PARALLEL_SUITES_JOBS=10 scripts/ci/run-parallel-suites.sh"
 
 assert_jobs_use_node24_runners \
   "$REPO_ROOT/.github/workflows/test.yml" \

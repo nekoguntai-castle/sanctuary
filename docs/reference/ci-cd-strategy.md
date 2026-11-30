@@ -341,12 +341,35 @@ install) and then conditionally runs:
 Configuration`, or `Full Test Summary` fails, and allows skipped path-conditional
 children.
 
-`Code Quality` packs its fast static-analysis and lint checks (`gitleaks`,
+`Code Quality` packs its static-analysis and lint checks (`gitleaks`,
 `lint`, `semgrep-sast`, `lizard`, `jscpd`, `large-file-classification`, and
 `lifecycle-callsites`) into one `static-analysis` job (`Static analysis & lint`)
-alongside the independent dependency/workflow/classifier jobs. `Code Quality
-Required Checks` fails if `static-analysis`, any in-scope sub-check, or any
-required sibling job fails.
+whose independent tracks run concurrently via
+`scripts/ci/run-quality-static-analysis.sh`, packs lockfile peer resolution,
+npm audit/deprecations, and workflow policy guards (`actionlint` + action
+runtime check) into one `policy-and-audit` job (`Policy & dependency audit`),
+and runs its `ci-classifier-tests` Node and Bash suites concurrently
+(`SANCTUARY_PARALLEL_SUITES_JOBS=10` via `scripts/ci/run-parallel-suites.sh`,
+keeping the shared runner default at 6 for Docker-heavy install unit lanes).
+`Code Quality Required Checks` fails if `static-analysis`, `policy-and-audit`
+(when in scope), any in-scope sub-check, or `ci-classifier-tests` fails.
+
+Workspace `node_modules` caching (`workspace-node-modules-v4` in
+`.github/actions/setup-server-deps`, `.github/workflows/architecture.yml`, and
+`full-llm-egress-proxy-tests`) keys on `.nvmrc` and `package-lock.json` alone
+(exact keys, no prefix `restore-keys`) so script-only `package.json` edits stay
+warm. Every cache-producing install writes a canonical post-install stamp
+(`node_modules/.sanctuary-manifest-sync.json` capturing `allowScripts`,
+`overrides`, and `devEngines`) via `scripts/ci/check-workspace-dep-sync.mjs
+--write-stamp`, and every cache hit runs `--require-stamp` to verify both
+lockfile-tracked fields (`name`, dependency maps, `bundledDependencies`,
+`engines`, `workspaces`) and the stamp fail-closed before skipping `npm ci`
+(also invalidating `server-prisma-v4` on drift). `Architecture` runs on
+`ubuntu-22.04`, clears stale gitignored `node_modules` trees before cache
+restore on its `clean: false` checkout, consumes `workspace-node-modules-v4`
+read-only via deep copies (`cp -a`), and caches `docs/site/node_modules`
+(`docs-site-node-modules-v1`); `full-llm-egress-proxy-tests` caches
+`llm-egress-proxy/node_modules` (`llm-egress-proxy-node-modules-v1`).
 
 The CI lizard job scans `.js`, `.ts` and `.tsx` (lizard's `typescript` language does not include `.tsx`, so `-l tsx` is passed explicitly) and gates a measured CI-scope baseline of 86 warnings. That prevents new complexity regressions while the broader remediation loop continues ratcheting down the full lizard backlog. Lower `LIZARD_WARNING_BASELINE` whenever the CI-scope warning count is reduced; `tests/ci/quality-lizard-bootstrap.test.sh` keeps the workflow value and the `scripts/quality.sh` default identical.
 
@@ -457,7 +480,7 @@ install evidence, and never publishes from CI:
   `scripts/ci/classify-docker-build-images.sh`. Frontend-only inputs build only
   the frontend image, backend-only inputs build only the backend image, and
   shared image inputs build both. Every build uses `push: false`.
-- `Release Candidate Validation` resolves one immutable candidate SHA and runs unit, hardware-compatibility, and fresh-install preflight checks. Its stable `Validation Summary` explicitly leaves release approval pending. It also runs as smoke on pull requests that touch the release surface (`scripts/ci/**`, `scripts/ownership/**`, `tests/install/**`, workflows, Dockerfiles, compose files, `start.sh`, `install.sh`, `scripts/setup.sh`, `scripts/reconcile-postgres-password.sh`, `scripts/create-upgrade-backup.sh`, `uninstall.sh`, `scripts/secrets/**`, `scripts/lib/**`), validating the exact PR head commit so release-lane regressions surface before merge instead of one per RC (issue 1020). The same release-surface PR smoke widens `install-test.yml`'s `install-stack-smoke` and baseline-upgrade lanes (single `latest-stable` source ref, no extended fixtures): `tests/install/utils/classify-install-scope.sh`'s `enable_pr_release_surface_smoke` carve-out enables them for any PR touching that path set, without duplicating the fresh-install/install-script E2E that `Release Candidate Validation`'s own PR run already covers same-commit.
+- `Release Candidate Validation` resolves one immutable candidate SHA and runs unit, hardware-compatibility, and fresh-install preflight checks. Its stable `Validation Summary` explicitly leaves release approval pending. It also runs as smoke on pull requests that touch the release surface (the exact install/release CI scripts and composite actions used by `install-test.yml`/`release-candidate.yml`, `scripts/ownership/**`, `tests/install/**`, `release-candidate.yml`, Dockerfiles, compose files, `start.sh`, `install.sh`, `scripts/setup.sh`, `scripts/reconcile-postgres-password.sh`, `scripts/create-upgrade-backup.sh`, `uninstall.sh`, `scripts/secrets/**`, `scripts/lib/**`, `server/scripts/migrate.sh`), validating the exact PR head commit so release-lane regressions surface before merge instead of one per RC (issue 1020) without firing on unrelated CI helper or test-workflow edits. The same narrowed release-surface PR smoke widens `install-test.yml`'s `install-stack-smoke` and baseline-upgrade lanes (single `latest-stable` source ref, no extended fixtures): `tests/install/utils/classify-install-scope.sh`'s `enable_pr_release_surface_smoke` carve-out enables them for any PR touching that path set, without duplicating the fresh-install/install-script E2E that `Release Candidate Validation`'s own PR run already covers same-commit.
 - `Release Candidate Validation` also runs nightly (03:07 UTC, clear of `Install Tests`' 10:17 UTC unit-only heartbeat and `Test Suite`'s 07:00 UTC schedule) against `main`'s current head, so ownership/release-lane drift on `main` is found within a day instead of at release time (issue 1020 item 4). The idle-fleet gate is the same bounded `e2e` runner-lock wait every lane already uses (`scripts/ci/with-runner-lock.sh`, `SANCTUARY_RUNNER_LOCK_TIMEOUT_SECONDS` below each job's `timeout-minutes`): a nightly run that lands on a busy fleet waits its turn and fails fast with a named diagnostic rather than needing a dedicated capacity check. Its concurrency group is ref-scoped (`sanctuary-release-candidate-refs/heads/main`), distinct from every tag group and every PR group, so it can never cancel or be cancelled by a tag validation.
 - The RC fresh-install lane also observes high/critical CVEs in exactly the four
   candidate-built application images. It verifies candidate and image-lock OCI

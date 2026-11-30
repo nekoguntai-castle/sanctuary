@@ -833,21 +833,52 @@ jobs:
       - name: Verify Node.js toolchain
         uses: ./.github/actions/setup-node-toolchain
 
+      - name: Restore workspace node_modules cache
+        id: cache-workspace-node-modules
+        uses: ./.github/actions/cache
+        with:
+          path: |
+            node_modules
+            server/node_modules
+            gateway/node_modules
+          key: ${{ runner.os }}-${{ runner.arch }}-workspace-node-modules-v4-node-${{ hashFiles('.nvmrc') }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Restore LLM egress proxy node_modules cache
+        id: cache-llm-egress-proxy-node-modules
+        uses: ./.github/actions/cache
+        with:
+          path: llm-egress-proxy/node_modules
+          key: ${{ runner.os }}-${{ runner.arch }}-llm-egress-proxy-node-modules-v1-node-${{ hashFiles('.nvmrc') }}-${{ hashFiles('llm-egress-proxy/package-lock.json') }}
+
       - name: Install root test dependencies
-        run: >
-          scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/root-install-dependencies.log"
-          scripts/ci/with-runner-lock.sh node-toolchain
-          scripts/ci/retry-command.sh "LLM egress proxy root npm ci"
-          scripts/ci/time-command.sh "LLM egress proxy root npm ci"
-          npm ci --strict-allow-scripts --audit=false --fund=false --cache .tmp/npm-cache
+        env:
+          WORKSPACE_NODE_MODULES_CACHE_HIT: ${{ steps.cache-workspace-node-modules.outputs.cache-hit }}
+        run: |
+          if [ "${WORKSPACE_NODE_MODULES_CACHE_HIT:-}" = "true" ] && [ -d node_modules ] && node scripts/ci/check-workspace-dep-sync.mjs --require-stamp .; then
+            echo "LLM egress proxy: workspace node_modules cache hit; skipping root npm ci"
+          else
+            scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/root-install-dependencies.log" \
+              scripts/ci/with-runner-lock.sh node-toolchain \
+              scripts/ci/retry-command.sh "LLM egress proxy root npm ci" \
+              scripts/ci/time-command.sh "LLM egress proxy root npm ci" \
+              npm ci --strict-allow-scripts --audit=false --fund=false --cache .tmp/npm-cache
+            node scripts/ci/check-workspace-dep-sync.mjs --write-stamp .
+          fi
 
       - name: Install LLM egress proxy dependencies
-        run: >
-          scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/llm-egress-proxy-install-dependencies.log"
-          scripts/ci/with-runner-lock.sh node-toolchain
-          scripts/ci/retry-command.sh "LLM egress proxy npm ci"
-          scripts/ci/time-command.sh "LLM egress proxy npm ci"
-          npm --prefix llm-egress-proxy ci --strict-allow-scripts --audit=false --fund=false --cache .tmp/npm-cache-llm-egress-proxy
+        env:
+          PROXY_NODE_MODULES_CACHE_HIT: ${{ steps.cache-llm-egress-proxy-node-modules.outputs.cache-hit }}
+        run: |
+          if [ "${PROXY_NODE_MODULES_CACHE_HIT:-}" = "true" ] && [ -d llm-egress-proxy/node_modules ] && node scripts/ci/check-workspace-dep-sync.mjs --require-stamp llm-egress-proxy; then
+            echo "LLM egress proxy: llm-egress-proxy node_modules cache hit; skipping npm ci"
+          else
+            scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/llm-egress-proxy-install-dependencies.log" \
+              scripts/ci/with-runner-lock.sh node-toolchain \
+              scripts/ci/retry-command.sh "LLM egress proxy npm ci" \
+              scripts/ci/time-command.sh "LLM egress proxy npm ci" \
+              npm --prefix llm-egress-proxy ci --strict-allow-scripts --audit=false --fund=false --cache .tmp/npm-cache-llm-egress-proxy
+            node scripts/ci/check-workspace-dep-sync.mjs --write-stamp llm-egress-proxy
+          fi
 
       - name: Build LLM egress proxy
         run: >

@@ -268,8 +268,8 @@ is_critical_mutation_file() {
 # This is an exclusion list, so it fails closed: a full-scan trigger that is
 # not named here still runs the mutation gate. Add a path only when the gate
 # cannot load it. Deliberately NOT listed: the root lockfile and every root
-# workspace manifest, gateway's included (the gate's install validates them and
-# setup-server-deps hashes them into its cache key), the shared
+# workspace manifest, gateway's included (the gate's install validates them via
+# check-workspace-dep-sync.mjs on cache hits and a clean install on misses), the shared
 # tsconfig/vitest/stryker files under config/tooling/, test.yml and the
 # composite actions, and .github/ci-performance-budget.json (time-command.sh
 # reads the shard budgets from it).
@@ -632,6 +632,7 @@ is_test_lane_infrastructure_file() {
     scripts/ci/check-integration-db.mjs|\
     scripts/ci/check-provider-leaks.sh|\
     scripts/ci/check-redis-service.mjs|\
+    scripts/ci/check-workspace-dep-sync.mjs|\
     scripts/ci/classify-files-lib.sh|\
     scripts/ci/classify-integration-failure.sh|\
     scripts/ci/classify-test-changes.sh|\

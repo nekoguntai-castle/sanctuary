@@ -48,9 +48,59 @@ collect_failure_diagnostics() {
   exit "$status"
 }
 
+copy_cached_tree() {
+  local src=$1 dst=$2
+  mkdir -p "$(dirname "$dst")"
+  # Use independent deep copies (never hardlinks) so isolated build steps cannot
+  # mutate cached inodes under $ORIGINAL_WORKSPACE.
+  cp -a "$src" "$dst"
+}
+
+restore_core_node_modules() {
+  if [[ ${SANCTUARY_ARCHITECTURE_CORE_CACHE_HIT:-} != true ]]; then
+    return 1
+  fi
+  if [[ ! -d $ORIGINAL_WORKSPACE/node_modules ]]; then
+    return 1
+  fi
+  if ! node "$SCRIPT_DIR/check-workspace-dep-sync.mjs" --require-stamp \
+    --node-modules-root "$ORIGINAL_WORKSPACE" "$WORKSPACE"; then
+    echo 'architecture: workspace package.json or manifest stamp drifted from package-lock.json; invalidating cache hit' >&2
+    return 1
+  fi
+  copy_cached_tree "$ORIGINAL_WORKSPACE/node_modules" "$WORKSPACE/node_modules"
+  local member
+  for member in server gateway; do
+    if [[ -d $ORIGINAL_WORKSPACE/$member/node_modules ]]; then
+      copy_cached_tree "$ORIGINAL_WORKSPACE/$member/node_modules" "$WORKSPACE/$member/node_modules"
+    fi
+  done
+  return 0
+}
+
+restore_docs_node_modules() {
+  local cache_dir="$ORIGINAL_WORKSPACE/docs/site/node_modules"
+  if [[ ${SANCTUARY_ARCHITECTURE_DOCS_CACHE_HIT:-} != true || ! -d $cache_dir ]]; then
+    return 1
+  fi
+  if ! node "$SCRIPT_DIR/check-workspace-dep-sync.mjs" --require-stamp \
+    --node-modules-root "$ORIGINAL_WORKSPACE/docs/site" "$WORKSPACE/docs/site"; then
+    echo 'architecture: docs/site/package.json or manifest stamp drifted from docs/site/package-lock.json; invalidating cache hit' >&2
+    return 1
+  fi
+  copy_cached_tree "$cache_dir" "$WORKSPACE/docs/site/node_modules"
+  return 0
+}
+
 run_core_checks() {
-  run_locked_retry install-dependencies 'root npm ci' npm ci --strict-allow-scripts \
-    --audit=false --fund=false --cache "$WORKSPACE/.npm-cache/root"
+  if restore_core_node_modules; then
+    run_logged install-dependencies echo "architecture: workspace node_modules cache hit; skipping root npm ci"
+    run_logged build-shared npm --workspace shared run build
+    run_logged prisma-generate npm --workspace server run prisma:generate
+  else
+    run_locked_retry install-dependencies 'root npm ci' npm ci --strict-allow-scripts \
+      --audit=false --fund=false --cache "$WORKSPACE/.npm-cache/root"
+  fi
   run_logged lint-diagrams npm run arch:lint
   run_logged runtime-boundaries npm run check:architecture-boundaries
   run_logged wallet-sync-lifecycle-contract bash -euo pipefail -c \
@@ -76,8 +126,16 @@ run_core_checks() {
 }
 
 run_docs_checks() {
-  run_locked_retry install-docs-dependencies 'docs-site npm ci' npm --prefix docs/site ci --strict-allow-scripts \
-    --audit=false --fund=false --cache "$WORKSPACE/.npm-cache/docs-site"
+  if restore_docs_node_modules; then
+    run_logged install-docs-dependencies echo "architecture: docs-site node_modules cache hit; skipping docs-site npm ci"
+  else
+    run_locked_retry install-docs-dependencies 'docs-site npm ci' npm --prefix docs/site ci --strict-allow-scripts \
+      --audit=false --fund=false --cache "$WORKSPACE/.npm-cache/docs-site"
+    node "$SCRIPT_DIR/check-workspace-dep-sync.mjs" --write-stamp "$WORKSPACE/docs/site"
+    if [[ ${SANCTUARY_ARCHITECTURE_DOCS_CACHE_HIT:-} != true && ! -e $ORIGINAL_WORKSPACE/docs/site/node_modules ]]; then
+      copy_cached_tree "$WORKSPACE/docs/site/node_modules" "$ORIGINAL_WORKSPACE/docs/site/node_modules"
+    fi
+  fi
   SANCTUARY_RETRY_ATTEMPTS=5 run_locked_retry docs-typecheck 'docs typecheck' \
     "$SCRIPT_DIR/time-command.sh" 'docs typecheck' npm --prefix docs/site run typecheck
   run_locked_retry docs-build 'docs build' npm --prefix docs/site run build

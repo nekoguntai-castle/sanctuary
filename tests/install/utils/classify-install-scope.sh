@@ -404,11 +404,12 @@ enable_pr_upgrade_baseline_for_harness_changes() {
 }
 
 # Issue #1020 item 1: install-stack-smoke and the upgrade baseline lane get PR
-# coverage for changes to the release surface (the same path set already
-# gating release-candidate.yml's pull_request trigger: scripts/ci/**,
-# scripts/ownership/**, tests/install/**, .github/workflows/**,
-# .github/actions/**, any Dockerfile, docker-compose*.yml, docker/compose/**,
-# start.sh, install.sh, scripts/setup.sh). Runs *after*
+# coverage for changes to the install release surface (aligned with
+# install-test.yml's narrowed pull_request.paths: the exact install/compose/
+# cleanup/ownership CI scripts and composite actions, scripts/ownership/**,
+# tests/install/**, install-test.yml, any Dockerfile, docker-compose*.yml,
+# docker/compose/**, start.sh, install.sh, scripts/setup.sh, and the upgrade/
+# migration helpers). Runs *after*
 # defer_pull_request_docker_e2e so the deferral stays "not automatic" and this
 # stays "except for PRs that touch the release surface" -- the same shape as
 # enable_pr_upgrade_baseline_for_harness_changes, which this supersedes for
@@ -473,14 +474,15 @@ while IFS= read -r file; do
       ;;
   esac
 
-  # The release surface enumerated in issue #1020 item 1: the same path set
-  # already gating release-candidate.yml's pull_request trigger. Tracked
-  # separately from the enable/scope switch below because it drives PR-only
-  # smoke coverage (enable_pr_release_surface_smoke), not the push/tag scope.
+  # The install release surface enumerated in issue #1020 item 1, narrowed to
+  # the exact install/compose/cleanup/ownership scripts, actions, and workflow
+  # covered by install-test.yml's pull_request.paths so unrelated CI edits and
+  # RC-only wallet-sync replay scripts do not trigger redundant Install Tests
+  # Docker E2E.
   case "$file" in
     *.md|*.mdx)
       ;;
-    scripts/ci/*|scripts/ownership/*|tests/install/*|.github/workflows/*|.github/actions/*|*/Dockerfile|Dockerfile|docker-compose*.yml|docker/compose/*|start.sh|install.sh|scripts/setup.sh|scripts/reconcile-postgres-password.sh|uninstall.sh|scripts/secrets/*|scripts/lib/*|scripts/create-upgrade-backup.sh|server/scripts/migrate.sh)
+    scripts/ci/aggregate-runner-locks.sh|scripts/ci/bootstrap-node.sh|scripts/ci/ensure-node.sh|scripts/ci/forgejo-report-api.sh|scripts/ci/cleanup-ci-callsite.sh|scripts/ci/cleanup-docker-resources.sh|scripts/ci/compute-test-summary-status.sh|scripts/ci/create-isolated-workspace.sh|scripts/ci/create-registered-staging.sh|scripts/ci/docker-endpoint-lib.sh|scripts/ci/forward-live-annotations.mjs|scripts/ci/install-test-ports.sh|scripts/ci/observe-runtime-image-cves.sh|scripts/ci/provider-context.sh|scripts/ci/provider-context.mjs|scripts/ci/record-command-timing.mjs|scripts/ci/redactor.sh|scripts/ci/report-timing-notices.sh|scripts/ci/retry-command.sh|scripts/ci/run-compose-e2e-subject.sh|scripts/ci/run-extended-upgrade-fixtures.sh|scripts/ci/run-in-isolated-workspace.sh|scripts/ci/run-install-e2e-isolated-subject.sh|scripts/ci/run-install-unit-suite.sh|scripts/ci/run-install-unit-tests.sh|scripts/ci/run-parallel-suites.sh|scripts/ci/run-standalone-test-command.sh|scripts/ci/run-upgrade-baseline-isolated-subject.sh|scripts/ci/run-with-log.sh|scripts/ci/subject-budget.mjs|scripts/ci/summarize-cleanup-engine-trace.mjs|scripts/ci/time-command.sh|scripts/ci/wait-for-docker.sh|scripts/ci/wait-for-migration.sh|scripts/ci/with-runner-lock.sh|scripts/ci/write-diagnostic-summary.sh|scripts/ci/write-preflight-diagnostics.sh|scripts/ownership/*|tests/install/*|.github/workflows/install-test.yml|.github/actions/setup-node-toolchain/*|.github/actions/upload-artifact/*|.github/actions/verify-cleanup-receipt/*|.github/actions/upload-cleanup-evidence/*|.github/actions/vendor/*|*/Dockerfile|Dockerfile|docker-compose*.yml|docker/compose/*|start.sh|install.sh|scripts/setup.sh|scripts/reconcile-postgres-password.sh|uninstall.sh|scripts/secrets/*|scripts/lib/*|scripts/create-upgrade-backup.sh|server/scripts/migrate.sh|config/container-image-lock.json)
       release_surface_touched=true
       ;;
   esac

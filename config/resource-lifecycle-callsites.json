@@ -1801,6 +1801,13 @@
       "safetyContract": "The test owns a private bounded fixture and removes only resources created for that test invocation."
     },
     {
+      "path": "tests/ci/check-workspace-dep-sync.test.mjs",
+      "resourceClass": "temporary_artifact",
+      "operation": "cleanup",
+      "disposition": "exempt",
+      "safetyContract": "The test owns a private bounded fixture and removes only resources created for that test invocation."
+    },
+    {
       "path": "tests/ci/classify-architecture-scope.test.sh",
       "resourceClass": "temporary_artifact",
       "operation": "cleanup",
@@ -2187,6 +2194,13 @@
     },
     {
       "path": "tests/ci/run-quality-lint.test.sh",
+      "resourceClass": "temporary_artifact",
+      "operation": "cleanup",
+      "disposition": "exempt",
+      "safetyContract": "The test owns a private bounded fixture and removes only resources created for that test invocation."
+    },
+    {
+      "path": "tests/ci/run-quality-static-analysis.test.sh",
       "resourceClass": "temporary_artifact",
       "operation": "cleanup",
       "disposition": "exempt",

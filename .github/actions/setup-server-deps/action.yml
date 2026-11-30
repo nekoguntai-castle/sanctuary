@@ -9,18 +9,16 @@ description: >-
 runs:
   using: composite
   steps:
-    # Cache key hashes BOTH package.json and package-lock.json. This way a
-    # manual package.json edit without `npm install` (which would also update
-    # the lockfile) still invalidates the cache, so `npm ci` re-runs and its
-    # built-in package.json/package-lock.json desync validation can fire.
-    # Without package.json in the key, a desync would slip through cache hit
-    # and surface as a confusing "Cannot find module" at runtime instead of
-    # the explicit npm ci error.
-    # Phase B: under workspaces, npm hoists transitives to root node_modules.
-    # Cache BOTH server/node_modules and root node_modules; cache key includes
-    # root package.json + root package-lock.json so workspace dep changes
-    # invalidate properly. Prefix bumped to -v3 to invalidate stale entries
-    # captured before the workspace migration (which had a different layout).
+    # Cache key hashes `.nvmrc` + `package-lock.json` ONLY so script-only
+    # edits in root/server/gateway/shared `package.json` do not bust the cache.
+    # Exact key only (no prefix restore-keys): on a lockfile miss, extracting a
+    # stale tree wastes I/O because `npm ci` immediately wipes `node_modules`.
+    # On cache hit, `scripts/ci/setup-server-dependencies.sh` runs
+    # `scripts/ci/check-workspace-dep-sync.mjs --require-stamp` (<0.2s) to
+    # verify lockfile-tracked fields plus the post-install manifest stamp
+    # (`allowScripts`, `overrides`, `devEngines`); any drift forces both
+    # `SERVER_NODE_MODULES_CACHE_HIT=false` and `SERVER_PRISMA_CACHE_HIT=false`
+    # so `npm ci` and `prisma generate` run fail-closed.
     - name: Restore workspace node_modules cache
       id: cache-server-node-modules
       uses: ./.github/actions/cache
@@ -29,18 +27,14 @@ runs:
           node_modules
           server/node_modules
           gateway/node_modules
-        key: ${{ runner.os }}-${{ runner.arch }}-workspace-node-modules-v3-node-${{ hashFiles('.nvmrc') }}-${{ hashFiles('package.json', 'package-lock.json', 'server/package.json', 'gateway/package.json', 'shared/package.json') }}
-        restore-keys: |
-          ${{ runner.os }}-${{ runner.arch }}-workspace-node-modules-v3-node-${{ hashFiles('.nvmrc') }}-
+        key: ${{ runner.os }}-${{ runner.arch }}-workspace-node-modules-v4-node-${{ hashFiles('.nvmrc') }}-${{ hashFiles('package-lock.json') }}
 
     - name: Restore server Prisma client cache
       id: cache-server-prisma
       uses: ./.github/actions/cache
       with:
         path: server/src/generated/prisma
-        key: ${{ runner.os }}-${{ runner.arch }}-server-prisma-v3-${{ hashFiles('server/prisma/schema.prisma', 'package-lock.json', 'server/package.json') }}
-        restore-keys: |
-          ${{ runner.os }}-${{ runner.arch }}-server-prisma-v3-
+        key: ${{ runner.os }}-${{ runner.arch }}-server-prisma-v4-${{ hashFiles('server/prisma/schema.prisma', 'package-lock.json') }}
 
     - name: Setup server dependencies
       shell: bash

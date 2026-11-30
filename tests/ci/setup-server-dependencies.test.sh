@@ -89,6 +89,7 @@ main() {
   # Phase B: install at root for workspace hoisting; build shared after.
   # Phase H: ensure-shared-module-resolution.mjs invocation removed.
   assert_contains "$log_file" "npm:$root_dir:ci --strict-allow-scripts --ignore-scripts"
+  assert_contains "$log_file" "node:$root_dir:$root_dir/scripts/ci/check-workspace-dep-sync.mjs --write-stamp $root_dir"
   assert_contains "$log_file" "npm:$root_dir:--workspace shared run build"
   assert_contains "$log_file" "npx:$server_dir:prisma generate"
   if grep -Fq "ensure-shared-module-resolution" "$log_file"; then
@@ -118,7 +119,38 @@ main() {
   if grep -Fq "npx:$server_dir:prisma generate" "$hit_log"; then
     fail 'expected prisma generate to be skipped when SERVER_PRISMA_CACHE_HIT=true'
   fi
+  assert_contains "$hit_log" "node:$root_dir:$root_dir/scripts/ci/check-workspace-dep-sync.mjs --require-stamp $root_dir"
   assert_contains "$hit_log" "npm:$root_dir:--workspace shared run build"
+
+  # Cache-hit desync scenario: check-workspace-dep-sync fails -> BOTH
+  # node_modules and Prisma cache hits are downgraded fail-closed so npm ci,
+  # stamp write, and prisma generate all run.
+  local desync_log="$TEST_TEMP_DIR/commands-desync.log"
+  : >"$desync_log"
+  printf '0' >"$npx_count_file"
+  write_mock_commands "$bin_dir" "$desync_log" "$npx_count_file"
+  cat >"$bin_dir/node" <<MOCK
+#!/usr/bin/env bash
+printf 'node:%s:%s\\n' "\$PWD" "\$*" >> "$desync_log"
+case " \$* " in
+  *"--require-stamp"*) exit 1 ;;
+  *) exit 0 ;;
+esac
+MOCK
+  chmod +x "$bin_dir/node"
+
+  PATH="$bin_dir:$PATH" \
+    SANCTUARY_SERVER_DIR="$server_dir" \
+    SANCTUARY_SERVER_SETUP_NO_LOCK=1 \
+    SANCTUARY_RETRY_DELAY_SECONDS=0 \
+    SERVER_NODE_MODULES_CACHE_HIT=true \
+    SERVER_PRISMA_CACHE_HIT=true \
+    bash "$SCRIPT"
+
+  assert_contains "$desync_log" "npm:$root_dir:ci --strict-allow-scripts --ignore-scripts"
+  assert_contains "$desync_log" "node:$root_dir:$root_dir/scripts/ci/check-workspace-dep-sync.mjs --write-stamp $root_dir"
+  assert_contains "$desync_log" "npm:$root_dir:--workspace shared run build"
+  assert_contains "$desync_log" "npx:$server_dir:prisma generate"
 
   # Partial-hit scenario: only Prisma cache hit; npm ci still runs.
   local partial_log="$TEST_TEMP_DIR/commands-partial.log"

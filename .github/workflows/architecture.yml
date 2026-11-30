@@ -39,6 +39,7 @@ on:
       - 'package-lock.json'
       - 'server/package.json'
       - 'scripts/ci/create-isolated-workspace.sh'
+      - 'scripts/ci/check-workspace-dep-sync.mjs'
       - 'scripts/ci/classify-architecture-scope.sh'
       - 'scripts/ci/run-architecture-validation-subject.sh'
       - 'scripts/ci/retry-command.sh'
@@ -91,6 +92,7 @@ on:
       - 'package-lock.json'
       - 'server/package.json'
       - 'scripts/ci/create-isolated-workspace.sh'
+      - 'scripts/ci/check-workspace-dep-sync.mjs'
       - 'scripts/ci/classify-architecture-scope.sh'
       - 'scripts/ci/run-architecture-validation-subject.sh'
       - 'scripts/ci/retry-command.sh'
@@ -120,7 +122,7 @@ env:
 jobs:
   build:
     name: Architecture and docs validation
-    runs-on: ubuntu-20.04
+    runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -148,11 +150,42 @@ jobs:
               scripts/ci/classify-architecture-scope.sh >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Clear stale node_modules before cache restore
+        if: steps.scope.outputs.core == 'true' || steps.scope.outputs.docs == 'true'
+        run: |
+          # Because checkout uses clean: false, remove stale gitignored
+          # node_modules trees from prior runs before cache restore so a cache
+          # miss never archives stale files under a new lockfile key. On a core
+          # miss, the isolated subject never writes back to these paths, making
+          # architecture.yml a read-only consumer of workspace-node-modules-v4.
+          git clean -fdx -- node_modules server/node_modules gateway/node_modules docs/site/node_modules
+
+      - name: Restore workspace node_modules cache
+        id: cache-workspace-node-modules
+        if: steps.scope.outputs.core == 'true'
+        uses: ./.github/actions/cache
+        with:
+          path: |
+            node_modules
+            server/node_modules
+            gateway/node_modules
+          key: ${{ runner.os }}-${{ runner.arch }}-workspace-node-modules-v4-node-${{ hashFiles('.nvmrc') }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Restore docs-site node_modules cache
+        id: cache-docs-node-modules
+        if: steps.scope.outputs.docs == 'true'
+        uses: ./.github/actions/cache
+        with:
+          path: docs/site/node_modules
+          key: ${{ runner.os }}-${{ runner.arch }}-docs-site-node-modules-v1-node-${{ hashFiles('.nvmrc') }}-${{ hashFiles('docs/site/package-lock.json') }}
+
       - name: Run architecture validation in one signed isolated workspace
         env:
           SANCTUARY_ARCHITECTURE_CORE_SCOPE: ${{ steps.scope.outputs.core }}
           SANCTUARY_ARCHITECTURE_DOCS_SCOPE: ${{ steps.scope.outputs.docs }}
           SANCTUARY_ARCHITECTURE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          SANCTUARY_ARCHITECTURE_CORE_CACHE_HIT: ${{ steps.cache-workspace-node-modules.outputs.cache-hit }}
+          SANCTUARY_ARCHITECTURE_DOCS_CACHE_HIT: ${{ steps.cache-docs-node-modules.outputs.cache-hit }}
         run: |
           scripts/ci/run-in-isolated-workspace.sh --docker-visible architecture \
             scripts/ci/run-architecture-validation-subject.sh

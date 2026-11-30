@@ -734,20 +734,22 @@ main() {
   assert_unit_only_scope "$output_file"
 
   # --- #1020 item 1: release-surface PR smoke coverage, remaining paths -----
-  # Representative members of the release surface not already exercised above
-  # (scripts/ci/* generically, .github/actions/*, scripts/setup.sh, a nested
-  # Dockerfile, docker/compose/* on a PR), plus a negative control confirming
-  # an unrelated PR file does not pick up the carve-out.
+  # Representative members of the narrowed release surface not already exercised
+  # above (exact install/release CI scripts, actions, workflows, Dockerfiles,
+  # docker/compose/* on a PR), plus negative controls confirming unrelated CI
+  # scripts/workflows/actions do not pick up the carve-out.
   for release_surface_path in \
+    "scripts/ci/aggregate-runner-locks.sh" \
+    "scripts/ci/forgejo-report-api.sh" \
     "scripts/ci/observe-runtime-image-cves.sh" \
-    "scripts/ci/future-install-driver.sh" \
+    "scripts/ci/run-compose-e2e-subject.sh" \
     "scripts/ci/run-install-e2e-isolated-subject.sh" \
     "scripts/ci/run-upgrade-baseline-isolated-subject.sh" \
     "scripts/ownership/future-owner-driver.mjs" \
     "tests/install/e2e/future-install-flow.test.sh" \
-    ".github/workflows/future-install-lane.yml" \
     ".github/actions/upload-artifact/action.yml" \
-    ".github/actions/future-install-action/action.yml" \
+    ".github/actions/verify-cleanup-receipt/action.yml" \
+    ".github/actions/upload-cleanup-evidence/action.yml" \
     "Dockerfile" \
     "server/Dockerfile" \
     "gateway/Dockerfile" \
@@ -780,18 +782,28 @@ main() {
     esac
   done
 
-  # A PR touching a file outside the release surface must not pick up the
-  # carve-out, even though it is otherwise unit/docs-relevant.
-  base_sha="$head_sha"
-  commit_file "$repo_dir" "scripts/perf/unrelated-benchmark.mjs" "export {};" "unrelated perf script"
-  head_sha="$(git -C "$repo_dir" rev-parse HEAD)"
-  run_classifier_for_event "$repo_dir" "$base_sha" "$head_sha" "$output_file" pull_request
-  assert_exact_output "$output_file" "run_reuse_stack" "false"
-  assert_exact_output "$output_file" "run_upgrade_baseline" "false"
-  case ",$(sed -n 's/^scope=//p' "$output_file")," in
-    *,release-surface-pr-smoke,*) fail "unexpected release-surface-pr-smoke in scope for a non-release-surface PR" ;;
-    *) ;;
-  esac
+  # PRs touching unrelated files (including non-install CI scripts, other
+  # workflows, and non-install composite actions) must not pick up the
+  # release-surface smoke carve-out.
+  for unrelated_path in \
+    "scripts/perf/unrelated-benchmark.mjs" \
+    "scripts/ci/browser-e2e-groups.sh" \
+    "scripts/ci/frontend-coverage-shards.sh" \
+    "scripts/ci/wallet-sync-replay-image.sh" \
+    ".github/workflows/release-candidate.yml" \
+    ".github/workflows/test.yml" \
+    ".github/actions/setup-go-toolchain/action.yml"; do
+    base_sha="$head_sha"
+    commit_file "$repo_dir" "$unrelated_path" "# unrelated fixture" "unrelated: $unrelated_path"
+    head_sha="$(git -C "$repo_dir" rev-parse HEAD)"
+    run_classifier_for_event "$repo_dir" "$base_sha" "$head_sha" "$output_file" pull_request
+    assert_exact_output "$output_file" "run_reuse_stack" "false"
+    assert_exact_output "$output_file" "run_upgrade_baseline" "false"
+    case ",$(sed -n 's/^scope=//p' "$output_file")," in
+      *,release-surface-pr-smoke,*) fail "unexpected release-surface-pr-smoke in scope for $unrelated_path" ;;
+      *) ;;
+    esac
+  done
 
   # Keep the actual parsed outer workflow filters aligned with the paths that
   # the classifier accepts. This prevents the classifier's promised bounded

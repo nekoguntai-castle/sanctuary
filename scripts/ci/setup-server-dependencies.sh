@@ -19,11 +19,20 @@ run_setup() {
   # hoisting. Install at root so both root and per-package node_modules are
   # populated before any per-package script runs (prisma config loader
   # requires dotenv, vitest needs tsx, etc.).
+  if [ "${SERVER_NODE_MODULES_CACHE_HIT:-}" = "true" ]; then
+    if ! node "$ROOT_DIR/scripts/ci/check-workspace-dep-sync.mjs" --require-stamp "$ROOT_DIR"; then
+      echo "setup-server-dependencies: workspace package.json or manifest stamp drifted from package-lock.json; invalidating cache hit" >&2
+      SERVER_NODE_MODULES_CACHE_HIT=false
+      SERVER_PRISMA_CACHE_HIT=false
+    fi
+  fi
+
   if [ "${SERVER_NODE_MODULES_CACHE_HIT:-}" != "true" ]; then
     cd "$ROOT_DIR"
     "$ROOT_DIR/scripts/ci/retry-command.sh" "root npm ci (workspaces)" \
       "$ROOT_DIR/scripts/ci/time-command.sh" "root npm ci (workspaces)" \
       npm ci --strict-allow-scripts --ignore-scripts
+    node "$ROOT_DIR/scripts/ci/check-workspace-dep-sync.mjs" --write-stamp "$ROOT_DIR"
   else
     echo "setup-server-dependencies: server node_modules cache hit; skipping npm ci"
   fi

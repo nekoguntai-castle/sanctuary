@@ -279,8 +279,9 @@ assert_lock_timeout_fits_inside_every_job() {
   done < <(lock_using_job_timeouts "$default_timeout")
 
   # Guards against a parser regression that silently matches nothing. The
-  # enumeration is 32 jobs today; the floor only needs to notice a collapse.
-  local expected_floor=25
+  # enumeration is 24 jobs after packing quality.yml policy-and-audit; the
+  # floor only needs to notice a collapse.
+  local expected_floor=24
   [ "$seen" -ge "$expected_floor" ] ||
     fail "only ${seen} lock-using jobs were enumerated, expected at least ${expected_floor}; the workflow parser has probably drifted"
   [ "$checked" -gt 0 ] || fail 'no workflow declares a lock budget; the rule is unenforced'

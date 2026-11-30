@@ -180,7 +180,7 @@ is_source_quality_file() {
     package.json|*/package.json|package-lock.json|*/package-lock.json)
       return 0
       ;;
-    scripts/ci/run-quality-lint.sh|scripts/quality.sh)
+    scripts/ci/run-quality-lint.sh|scripts/ci/run-quality-static-analysis.sh|scripts/quality.sh)
       return 0
       ;;
     .github/actions/setup-node-toolchain/action.yml|.github/actions/setup-python-toolchain/action.yml)
