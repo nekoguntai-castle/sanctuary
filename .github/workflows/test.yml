@@ -50,6 +50,7 @@ jobs:
       critical_mutation_changed: ${{ steps.classify.outputs.critical_mutation_changed }}
       critical_mutation_files: ${{ steps.classify.outputs.critical_mutation_files }}
       critical_mutation_required: ${{ steps.classify.outputs.critical_mutation_required }}
+      critical_mutation_shards: ${{ steps.classify.outputs.critical_mutation_shards }}
       gateway_changed: ${{ steps.classify.outputs.gateway_changed }}
       gateway_files: ${{ steps.classify.outputs.gateway_files }}
       llm_egress_proxy_changed: ${{ steps.classify.outputs.llm_egress_proxy_changed }}
@@ -943,7 +944,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: ${{ fromJSON(needs.detect-changes.outputs.critical_mutation_shards || '[1,2,3,4]') }}
     env:
       DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/critical-mutation-shard-${{ matrix.shard }}
       MUTATION_SHARD: ${{ matrix.shard }}
@@ -1427,7 +1428,7 @@ jobs:
         uses: ./.github/actions/setup-node-toolchain
 
       - name: Download critical mutation shard 1 report
-        if: needs.full-critical-mutation-shards.result == 'success'
+        if: needs.full-critical-mutation-shards.result == 'success' && contains(needs.detect-changes.outputs.critical_mutation_shards || '[1,2,3,4]', '1')
         continue-on-error: true
         uses: ./.github/actions/download-artifact
         with:
@@ -1435,7 +1436,7 @@ jobs:
           path: server/reports/mutation/
 
       - name: Download critical mutation shard 2 report
-        if: needs.full-critical-mutation-shards.result == 'success'
+        if: needs.full-critical-mutation-shards.result == 'success' && contains(needs.detect-changes.outputs.critical_mutation_shards || '[1,2,3,4]', '2')
         continue-on-error: true
         uses: ./.github/actions/download-artifact
         with:
@@ -1443,7 +1444,7 @@ jobs:
           path: server/reports/mutation/
 
       - name: Download critical mutation shard 3 report
-        if: needs.full-critical-mutation-shards.result == 'success'
+        if: needs.full-critical-mutation-shards.result == 'success' && contains(needs.detect-changes.outputs.critical_mutation_shards || '[1,2,3,4]', '3')
         continue-on-error: true
         uses: ./.github/actions/download-artifact
         with:
@@ -1451,7 +1452,7 @@ jobs:
           path: server/reports/mutation/
 
       - name: Download critical mutation shard 4 report
-        if: needs.full-critical-mutation-shards.result == 'success'
+        if: needs.full-critical-mutation-shards.result == 'success' && contains(needs.detect-changes.outputs.critical_mutation_shards || '[1,2,3,4]', '4')
         continue-on-error: true
         uses: ./.github/actions/download-artifact
         with:
@@ -1459,12 +1460,17 @@ jobs:
           path: server/reports/mutation/
 
       # Any failure above (checkout, toolchain, a missing report) surfaces here:
-      # the merge reads all four reports, so the gate fails closed.
+      # the merge reads every expected shard report (all four on non-PR events
+      # or global triggers, or the fail-closed PR subset), so the gate fails
+      # closed if any expected report is absent.
       - name: Merge critical mutation shard reports and run gate
         id: critical_mutation_gate
         if: always() && needs.full-critical-mutation-shards.result == 'success'
         continue-on-error: true
         working-directory: server
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EXPECTED_MUTATION_SHARDS: ${{ needs.detect-changes.outputs.critical_mutation_shards || '[1,2,3,4]' }}
         run: |
           npm run mutation:merge-shards
           node scripts/mutation/check-critical-mutation-gate.mjs
@@ -1725,11 +1731,13 @@ jobs:
           echo "" >> $GITHUB_STEP_SUMMARY
           if [ "${{ steps.lanes.outputs.critical_mutation }}" = "success" ]; then
             echo "### Critical Mutation Gate: Passed" >> $GITHUB_STEP_SUMMARY
+            echo "Shards evaluated: \`${{ needs.detect-changes.outputs.critical_mutation_shards || '[1,2,3,4]' }}\`" >> $GITHUB_STEP_SUMMARY
           elif [ "${{ steps.lanes.outputs.critical_mutation }}" = "skipped" ]; then
             echo "### Critical Mutation Gate: Skipped" >> $GITHUB_STEP_SUMMARY
             echo "No critical mutation paths changed for this merge candidate." >> $GITHUB_STEP_SUMMARY
           else
             echo "### Critical Mutation Gate: Failed" >> $GITHUB_STEP_SUMMARY
+            echo "Shards expected: \`${{ needs.detect-changes.outputs.critical_mutation_shards || '[1,2,3,4]' }}\`" >> $GITHUB_STEP_SUMMARY
           fi
 
       - name: Check full lane result

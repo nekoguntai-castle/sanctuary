@@ -5,9 +5,15 @@ import { coverageReporters } from './coverageReporters';
 import { nodePolyfillsWithoutDeprecatedEsbuild } from './vite.nodePolyfills';
 
 const repoRoot = path.resolve(__dirname, '../..');
+// Isolate Vite's cache directory inside each Stryker sandbox so concurrent
+// Stryker processes never race on shared node_modules/.vite writes.
+const strykerSandboxCacheDir = __dirname.includes('.stryker-tmp')
+  ? path.join(repoRoot, '.vite-cache')
+  : undefined;
 
 export default defineConfig({
   root: repoRoot,
+  ...(strykerSandboxCacheDir ? { cacheDir: strykerSandboxCacheDir } : {}),
   plugins: [
     react(),
     nodePolyfillsWithoutDeprecatedEsbuild({

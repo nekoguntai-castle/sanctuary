@@ -2,6 +2,11 @@ import { defineConfig } from 'vitest/config';
 import path from 'path';
 
 const __dirname = path.dirname(new URL(import.meta.url).pathname);
+// Isolate Vite's cache directory inside each Stryker sandbox so concurrent
+// Stryker processes never race on shared node_modules/.vite writes.
+const strykerSandboxCacheDir = __dirname.includes('.stryker-tmp')
+  ? path.resolve(__dirname, '.vite-cache')
+  : undefined;
 const sharedDistPath =
   process.env.SANCTUARY_SHARED_DIST ?? path.resolve(__dirname, '../shared/dist');
 // Keep this policy self-contained: Stryker copies the server package into an
@@ -11,6 +16,7 @@ const coverageReporters: Array<'text' | 'html' | 'json-summary' | 'lcov'> = proc
   : ['text', 'html', 'json-summary', 'lcov'];
 
 export default defineConfig({
+  ...(strykerSandboxCacheDir ? { cacheDir: strykerSandboxCacheDir } : {}),
   test: {
     globals: true,
     environment: 'node',

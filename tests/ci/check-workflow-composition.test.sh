@@ -2030,14 +2030,16 @@ for mutation_job in verify-vectors-mutation-binding verify-vectors-mutation-fee;
 done
 assert_named_job_contains_in_order "$VV" \
   "verify-vectors-mutation-binding" \
-  "verify-vectors-mutation-binding runs the five binding and taproot proofs and uploads their reports" \
+  "verify-vectors-mutation-binding runs the five binding and taproot proofs across two concurrent bounded tracks and uploads their reports" \
   "Install server dependencies" \
   "Prove PSBT account-binding invariants by mutation" \
-  "npm run test:mutation:wallet-policy" \
-  "npm run test:mutation:psbt-account-binding:browser" \
-  "npm --prefix server run test:mutation:psbt-account-binding" \
-  "npm --prefix server run test:mutation:taproot-construction" \
-  "npm --prefix server run test:mutation:taproot-artifact-finalization" \
+  "npm run test:mutation:psbt-account-binding:browser -- --concurrency 4" \
+  "npm --prefix server run test:mutation:psbt-account-binding -- --concurrency 4" \
+  "npm --prefix server run test:mutation:taproot-construction -- --concurrency 4" \
+  "npm --prefix server run test:mutation:taproot-artifact-finalization -- --concurrency 4" \
+  "npm run test:mutation:wallet-policy -- --concurrency 4" \
+  'wait "$browser_pid"' \
+  'wait "$server_pid"' \
   "Upload PSBT account-binding mutation reports" \
   "if: always()" \
   "reports/mutation/psbt-account-binding-browser.json" \
@@ -2054,11 +2056,13 @@ assert_named_job_step_contains "$VV" \
 assert_named_job_contains "$VV" "verify-vectors-mutation-binding" "binding mutation job outlasts its install and proof bounds" "timeout-minutes: 35"
 assert_named_job_contains_in_order "$VV" \
   "verify-vectors-mutation-fee" \
-  "verify-vectors-mutation-fee runs the fee and receive-evidence proofs and uploads their reports" \
+  "verify-vectors-mutation-fee runs the fee and receive-evidence proofs concurrently with bounded workers and uploads their reports" \
   "Install server dependencies" \
   "Prove exact transaction fee invariants by mutation" \
-  "npm --prefix server run test:mutation:fee-policy" \
-  "npm --prefix server run test:mutation:receive-evidence" \
+  "npm --prefix server run test:mutation:fee-policy -- --concurrency 6" \
+  "timeout --kill-after=30s 300s npm --prefix server run test:mutation:receive-evidence -- --concurrency 2" \
+  'wait "$fee_pid"' \
+  'wait "$receive_pid"' \
   "Upload fee-policy mutation reports" \
   "if: always()" \
   "server/reports/mutation/fee-policy.json" \
@@ -2587,7 +2591,7 @@ assert_contains_in_order "$TEST_WORKFLOW" \
   "full critical mutation shards diagnostics" \
   "full-critical-mutation-shards:" \
   'matrix:' \
-  'shard: [1, 2, 3, 4]' \
+  "shard: \${{ fromJSON(needs.detect-changes.outputs.critical_mutation_shards || '[1,2,3,4]') }}" \
   'MUTATION_SHARD: ${{ matrix.shard }}' \
   'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/critical-mutation-gate.log"' \
   "scripts/ci/with-runner-lock.sh node-toolchain" \
@@ -2604,17 +2608,23 @@ assert_not_contains "$TEST_WORKFLOW" "critical mutation shards never restore an 
 assert_not_contains "$TEST_WORKFLOW" "critical mutation shards have no incremental cache restore step" "Restore Stryker incremental cache"
 
 # The critical mutation merge and gate run inside Full Test Summary, which
-# needs the shards directly; a failed or missing shard fails the gate.
+# needs the shards directly; a failed or missing expected shard fails the gate.
 assert_named_job_contains_in_order "$TEST_WORKFLOW" \
   "full-test-summary" \
   "full critical mutation gate runs in the summary job" \
   "full-critical-mutation-shards" \
   "Download critical mutation shard 1 report" \
+  "contains(needs.detect-changes.outputs.critical_mutation_shards || '[1,2,3,4]', '1')" \
   "Download critical mutation shard 2 report" \
+  "contains(needs.detect-changes.outputs.critical_mutation_shards || '[1,2,3,4]', '2')" \
   "Download critical mutation shard 3 report" \
+  "contains(needs.detect-changes.outputs.critical_mutation_shards || '[1,2,3,4]', '3')" \
   "Download critical mutation shard 4 report" \
+  "contains(needs.detect-changes.outputs.critical_mutation_shards || '[1,2,3,4]', '4')" \
   "id: critical_mutation_gate" \
   "if: always() && needs.full-critical-mutation-shards.result == 'success'" \
+  'EVENT_NAME: ${{ github.event_name }}' \
+  "EXPECTED_MUTATION_SHARDS: \${{ needs.detect-changes.outputs.critical_mutation_shards || '[1,2,3,4]' }}" \
   "npm run mutation:merge-shards" \
   "node scripts/mutation/check-critical-mutation-gate.mjs" \
   "name: Resolve lane results" \
@@ -3059,6 +3069,7 @@ assert_contains_in_order "$TEST_WORKFLOW" \
 assert_contains_in_order "$TEST_WORKFLOW" \
   "mutation shards run on the classifier's mutation decision" \
   "critical_mutation_required: \${{ steps.classify.outputs.critical_mutation_required }}" \
+  "critical_mutation_shards: \${{ steps.classify.outputs.critical_mutation_shards }}" \
   "full-critical-mutation-shards:" \
   "needs.detect-changes.outputs.critical_mutation_required != 'false' ||" \
   "needs.detect-changes.outputs.critical_mutation_changed == 'true'" \
@@ -3105,19 +3116,14 @@ assert_named_job_contains "$VV" "verify-vectors-mutation-fee" "fee mutation job 
 
 assert_named_job_step_contains "$VV" \
   "verify-vectors-mutation-fee" \
-  "Prove receive transaction evidence by mutation" \
-  "receive-evidence proof has its own bounded deadline" \
-  "timeout-minutes: 5"
+  "Prove exact transaction fee invariants by mutation" \
+  "receive-evidence proof runs concurrently with its own 5-minute bounded deadline" \
+  "timeout --kill-after=30s 300s npm --prefix server run test:mutation:receive-evidence -- --concurrency 2"
 assert_named_job_step_contains "$VV" \
   "verify-vectors-mutation-fee" \
-  "Prove receive transaction evidence by mutation" \
-  "receive-evidence command executes in its own step" \
-  "npm --prefix server run test:mutation:receive-evidence"
-assert_named_job_step_not_contains "$VV" \
-  "verify-vectors-mutation-fee" \
   "Prove exact transaction fee invariants by mutation" \
-  "fee-policy deadline cannot consume receive-evidence execution time" \
-  "test:mutation:receive-evidence"
+  "fee-policy and receive-evidence write isolated diagnostic logs" \
+  '$DIAGNOSTIC_DIR/receive-evidence-mutation.log'
 
 assert_contains_in_order "$VV" \
   "verify-vectors wait-for-docker diagnostics" \

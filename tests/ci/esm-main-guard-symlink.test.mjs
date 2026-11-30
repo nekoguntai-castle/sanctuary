@@ -96,6 +96,7 @@ const SITES = [
   ['ci/check-wallet-safety-mutation-map.mjs', []],
   ['ci/run-two-pass-mutation-proof.mjs', []],
   ['ci/check-critical-mutation-config.mjs', []],
+  ['ci/classify-critical-mutation-shards.mjs', []],
   ['ci/classify-hardware-emulator-shadow.mjs', []],
   ['ci/check-wallet-safety-classifier.mjs', []],
 ];

@@ -19,6 +19,9 @@ backend_integration_changed=false
 critical_mutation_changed=false
 # Fails closed: only a fully classified diff can lower this to false.
 critical_mutation_required=true
+# Fails closed: always a non-empty valid JSON array; only a scoped pull_request
+# diff can narrow this below all shards.
+critical_mutation_shards='[1,2,3,4]'
 gateway_changed=false
 llm_egress_proxy_changed=false
 e2e_changed=false
@@ -58,6 +61,7 @@ emit_outputs() {
     "critical_mutation_changed=$critical_mutation_changed" \
     "critical_mutation_files=$critical_mutation_files" \
     "critical_mutation_required=$critical_mutation_required" \
+    "critical_mutation_shards=$critical_mutation_shards" \
     "gateway_changed=$gateway_changed" \
     "gateway_files=$gateway_files" \
     "llm_egress_proxy_changed=$llm_egress_proxy_changed" \
@@ -287,5 +291,24 @@ while IFS= read -r file; do
     append_file test_files "$file"
   fi
 done <<< "$changed_files"
+
+if [ "$critical_mutation_required" = "true" ] || [ "$critical_mutation_changed" = "true" ]; then
+  repo_root="$(git rev-parse --show-toplevel)"
+  resolved_shards=''
+  if resolved_shards="$(
+    node "$SCRIPT_DIR/classify-critical-mutation-shards.mjs" \
+      --repo-root "$repo_root" \
+      --event-name "$event_name" \
+      --full-scan "$full_scan" \
+      --test-suite-changed "$test_suite_changed" \
+      --shared-changed "$shared_changed" \
+      --critical-files "$critical_mutation_files" \
+      <<< "$changed_files"
+  )" && [[ "$resolved_shards" =~ ^\[[0-9]+(,[0-9]+)*\]$ ]]; then
+    critical_mutation_shards="$resolved_shards"
+  else
+    critical_mutation_shards='[1,2,3,4]'
+  fi
+fi
 
 emit_outputs

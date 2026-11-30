@@ -134,7 +134,7 @@ fi
 [[ "$feed_error" == *'upstream version feed failed: npm HTTP 503'* ]]
 echo 'PASS: upstream HTTP errors fail visibly'
 
-if fetch_timeout="$(FRESHNESS_FETCH_TIMEOUT_MS=100 \
+if fetch_timeout="$(FRESHNESS_FETCH_TIMEOUT_MS=250 \
   PLAYWRIGHT_LATEST_URL="http://127.0.0.1:$PORT/npm-hang" \
   CHROME_STABLE_URL="http://127.0.0.1:$PORT/chrome" \
   FORGEJO_API_URL="http://127.0.0.1:$PORT/api" \
@@ -143,11 +143,11 @@ if fetch_timeout="$(FRESHNESS_FETCH_TIMEOUT_MS=100 \
   echo 'freshness checker did not time out a stalled feed' >&2
   exit 1
 fi
-[[ "$fetch_timeout" == *'npm version feed timed out after 100 ms'* ]]
+[[ "$fetch_timeout" == *'npm version feed timed out after 250 ms'* ]]
 echo 'PASS: stalled upstream feeds time out'
 
 printf 'hang' > "$TEMP_DIR/issue-mode"
-if api_timeout="$(FRESHNESS_FETCH_TIMEOUT_MS=100 \
+if api_timeout="$(FRESHNESS_FETCH_TIMEOUT_MS=500 \
   PLAYWRIGHT_LATEST_URL="http://127.0.0.1:$PORT/npm" \
   CHROME_STABLE_URL="http://127.0.0.1:$PORT/chrome" \
   FORGEJO_API_URL="http://127.0.0.1:$PORT/api" \
@@ -156,7 +156,7 @@ if api_timeout="$(FRESHNESS_FETCH_TIMEOUT_MS=100 \
   echo 'freshness checker did not time out a stalled issue API' >&2
   exit 1
 fi
-[[ "$api_timeout" == *'Forgejo API GET timed out after 100 ms'* ]]
+[[ "$api_timeout" == *'Forgejo API GET timed out after 500 ms'* ]]
 echo 'PASS: stalled issue API calls time out'
 
 

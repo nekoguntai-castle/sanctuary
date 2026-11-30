@@ -64,7 +64,7 @@ function buildCriticalTestCommand() {
   ].join(' ');
 }
 
-const COMMON_IGNORE_PATTERNS = ['coverage', 'reports', '.stryker-tmp'];
+const COMMON_IGNORE_PATTERNS = ['coverage', 'reports', '.stryker-tmp', '.stryker-tmp-*', '.vite-cache'];
 
 const RUNNER_CONFIG =
   STRYKER_TEST_RUNNER === 'vitest'

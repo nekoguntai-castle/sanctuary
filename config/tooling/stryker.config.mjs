@@ -35,11 +35,19 @@ export default {
   // Timeout for individual tests
   timeoutMS: 10000,
 
-  // Exclude slow or problematic tests
+  // Exclude slow or problematic tests and sibling Stryker sandboxes/reports
   ignorePatterns: [
     'node_modules',
     'dist',
     'coverage',
+    'reports',
+    'server/reports',
+    '.stryker-tmp',
+    '.stryker-tmp-*',
+    'server/.stryker-tmp',
+    'server/.stryker-tmp-*',
+    '.vite-cache',
+    'server/.vite-cache',
     '.git',
   ],
 };

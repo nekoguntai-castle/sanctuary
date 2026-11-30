@@ -15,6 +15,7 @@ export default {
     break: 85,
   },
   incremental: false,
+  tempDirName: '.stryker-tmp-wallet-policy',
   timeoutMS: 30000,
   concurrency: 4,
   ignorePatterns: [...baseConfig.ignorePatterns, '.tmp'],

@@ -451,14 +451,56 @@ jobs:
         timeout-minutes: 15
         run: |
           ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/psbt-account-binding-mutation.log" \
-            ${{ github.workspace }}/scripts/ci/with-runner-lock.sh node-toolchain bash -c '
-              set -euo pipefail
-              ${{ github.workspace }}/scripts/ci/time-command.sh "wallet-policy mutation proof" npm run test:mutation:wallet-policy
-              ${{ github.workspace }}/scripts/ci/time-command.sh "psbt-account-binding:browser mutation proof" npm run test:mutation:psbt-account-binding:browser
-              ${{ github.workspace }}/scripts/ci/time-command.sh "psbt-account-binding mutation proof" npm --prefix server run test:mutation:psbt-account-binding
-              ${{ github.workspace }}/scripts/ci/time-command.sh "taproot-construction mutation proof" npm --prefix server run test:mutation:taproot-construction
-              ${{ github.workspace }}/scripts/ci/time-command.sh "taproot-artifact-finalization mutation proof" npm --prefix server run test:mutation:taproot-artifact-finalization
-            '
+            ${{ github.workspace }}/scripts/ci/with-runner-lock.sh node-toolchain bash -euo pipefail <<'BINDING_MUTATION_PROOFS'
+          # Run two balanced concurrent tracks inside the 8-CPU container quota
+          # (4 + 4 Stryker workers). Each profile isolates its own tempDirName
+          # (.stryker-tmp-*), report path, and diagnostic log so sibling
+          # Stryker processes never share sandbox state.
+          run_browser_track() {
+            "${GITHUB_WORKSPACE}/scripts/ci/run-with-log.sh" "$DIAGNOSTIC_DIR/psbt-account-binding-browser-mutation.log" \
+              "${GITHUB_WORKSPACE}/scripts/ci/time-command.sh" "psbt-account-binding:browser mutation proof" \
+              npm run test:mutation:psbt-account-binding:browser -- --concurrency 4
+          }
+
+          run_server_and_policy_track() {
+            "${GITHUB_WORKSPACE}/scripts/ci/run-with-log.sh" "$DIAGNOSTIC_DIR/psbt-account-binding-server-mutation.log" \
+              "${GITHUB_WORKSPACE}/scripts/ci/time-command.sh" "psbt-account-binding mutation proof" \
+              npm --prefix server run test:mutation:psbt-account-binding -- --concurrency 4
+            "${GITHUB_WORKSPACE}/scripts/ci/run-with-log.sh" "$DIAGNOSTIC_DIR/taproot-construction-mutation.log" \
+              "${GITHUB_WORKSPACE}/scripts/ci/time-command.sh" "taproot-construction mutation proof" \
+              npm --prefix server run test:mutation:taproot-construction -- --concurrency 4
+            "${GITHUB_WORKSPACE}/scripts/ci/run-with-log.sh" "$DIAGNOSTIC_DIR/taproot-artifact-finalization-mutation.log" \
+              "${GITHUB_WORKSPACE}/scripts/ci/time-command.sh" "taproot-artifact-finalization mutation proof" \
+              npm --prefix server run test:mutation:taproot-artifact-finalization -- --concurrency 4
+            # Run wallet-policy last so Track A (root) and Track B (server) do
+            # not cold-start Stryker in the repository root simultaneously.
+            "${GITHUB_WORKSPACE}/scripts/ci/run-with-log.sh" "$DIAGNOSTIC_DIR/wallet-policy-mutation.log" \
+              "${GITHUB_WORKSPACE}/scripts/ci/time-command.sh" "wallet-policy mutation proof" \
+              npm run test:mutation:wallet-policy -- --concurrency 4
+          }
+
+          run_browser_track &
+          browser_pid=$!
+          run_server_and_policy_track &
+          server_pid=$!
+
+          status=0
+          browser_status=0
+          wait "$browser_pid" || browser_status=$?
+          if [ "$browser_status" -ne 0 ]; then
+            echo "::error::psbt-account-binding:browser mutation track failed with exit ${browser_status}; see ${DIAGNOSTIC_DIR}/psbt-account-binding-browser-mutation.log"
+            status=1
+          fi
+
+          server_status=0
+          wait "$server_pid" || server_status=$?
+          if [ "$server_status" -ne 0 ]; then
+            echo "::error::wallet-policy/server binding mutation track failed with exit ${server_status}"
+            status=1
+          fi
+
+          exit "$status"
+          BINDING_MUTATION_PROOFS
 
       - name: Upload PSBT account-binding mutation reports
         if: always()
@@ -528,24 +570,42 @@ jobs:
         uses: ./.github/actions/setup-server-deps
 
       - name: Prove exact transaction fee invariants by mutation
-        # A prior attempt was interrupted at about 15 minutes; the identical
-        # proof inputs are estimated to take about 25 minutes. No OOM was
-        # observed, so allow that runtime while keeping the proof finite.
+        # Run fee-policy (concurrency 6) and receive-evidence (concurrency 2)
+        # concurrently inside the 8-CPU container quota. Each profile isolates
+        # its own tempDirName (.stryker-tmp-*), report path, and diagnostic log,
+        # and receive-evidence keeps its own 5-minute (300s) finite deadline so
+        # fee-policy cannot starve or mask it.
         timeout-minutes: 30
-        run: >
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/fee-policy-mutation.log"
-          ${{ github.workspace }}/scripts/ci/with-runner-lock.sh node-toolchain
-          ${{ github.workspace }}/scripts/ci/time-command.sh "fee-policy mutation proof" npm --prefix server run test:mutation:fee-policy
+        run: |
+          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/fee-and-receive-mutation.log" \
+            ${{ github.workspace }}/scripts/ci/with-runner-lock.sh node-toolchain bash -euo pipefail <<'FEE_MUTATION_PROOFS'
+          "${GITHUB_WORKSPACE}/scripts/ci/run-with-log.sh" "$DIAGNOSTIC_DIR/fee-policy-mutation.log" \
+            "${GITHUB_WORKSPACE}/scripts/ci/time-command.sh" "fee-policy mutation proof" \
+            npm --prefix server run test:mutation:fee-policy -- --concurrency 6 &
+          fee_pid=$!
 
-      - name: Prove receive transaction evidence by mutation
-        # Run 21980's passing fee proof consumed 876 seconds of the shared
-        # 15-minute step. This proof previously took 35 seconds, so it needs
-        # its own finite deadline rather than the fee proof's remaining time.
-        timeout-minutes: 5
-        run: >
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/receive-evidence-mutation.log"
-          ${{ github.workspace }}/scripts/ci/with-runner-lock.sh node-toolchain
-          ${{ github.workspace }}/scripts/ci/time-command.sh "receive-evidence mutation proof" npm --prefix server run test:mutation:receive-evidence
+          "${GITHUB_WORKSPACE}/scripts/ci/run-with-log.sh" "$DIAGNOSTIC_DIR/receive-evidence-mutation.log" \
+            "${GITHUB_WORKSPACE}/scripts/ci/time-command.sh" "receive-evidence mutation proof" \
+            timeout --kill-after=30s 300s npm --prefix server run test:mutation:receive-evidence -- --concurrency 2 &
+          receive_pid=$!
+
+          status=0
+          fee_status=0
+          wait "$fee_pid" || fee_status=$?
+          if [ "$fee_status" -ne 0 ]; then
+            echo "::error::fee-policy mutation proof failed with exit ${fee_status}; see ${DIAGNOSTIC_DIR}/fee-policy-mutation.log"
+            status=1
+          fi
+
+          receive_status=0
+          wait "$receive_pid" || receive_status=$?
+          if [ "$receive_status" -ne 0 ]; then
+            echo "::error::receive-evidence mutation proof failed with exit ${receive_status}; see ${DIAGNOSTIC_DIR}/receive-evidence-mutation.log"
+            status=1
+          fi
+
+          exit "$status"
+          FEE_MUTATION_PROOFS
 
       - name: Upload fee-policy mutation reports
         if: always()

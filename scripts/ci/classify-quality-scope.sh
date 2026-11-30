@@ -131,7 +131,7 @@ is_ci_classifier_file() {
     scripts/perf/wallet-sync-database-readiness.mjs|scripts/perf/wallet-sync-health-probe.mjs|scripts/perf/wallet-sync-high-fanout-replay.mjs|scripts/perf/wallet-sync-replay-cleanup.mjs|scripts/perf/wallet-sync-replay-creation.mjs|scripts/perf/wallet-sync-replay-ownership.mjs)
       return 0
       ;;
-    server/scripts/check-runtime-prisma-deps.cjs|server/scripts/project-runtime-dependencies.cjs|server/scripts/mutation/shards.mjs|server/stryker.critical.config.mjs|scripts/integration-test-defaults.sh|tests/install/run-all-tests.sh|tests/install/utils/assertion-tracking.sh|tests/install/utils/collect-upgrade-artifacts.sh|tests/install/utils/helpers.sh|tests/install/utils/upgrade-selection.sh|tests/install/utils/upgrade-source-refs.sh)
+    server/scripts/check-runtime-prisma-deps.cjs|server/scripts/project-runtime-dependencies.cjs|server/scripts/mutation/shards.mjs|server/scripts/mutation/check-critical-mutation-gate.mjs|server/scripts/mutation/merge-shard-reports.mjs|server/stryker.critical.config.mjs|scripts/integration-test-defaults.sh|tests/install/run-all-tests.sh|tests/install/utils/assertion-tracking.sh|tests/install/utils/collect-upgrade-artifacts.sh|tests/install/utils/helpers.sh|tests/install/utils/upgrade-selection.sh|tests/install/utils/upgrade-source-refs.sh)
       return 0
       ;;
     scripts/reset-user-2fa.sh|scripts/support-package-runner.mjs|scripts/generate-signer-inventory.mjs|scripts/check-server-cycle-baseline.mjs|scripts/check-wallet-sync-lifecycle-contract.mjs|scripts/check-wallet-sync-mutation-boundaries.mjs|scripts/architecture/generate-graphs.mjs|scripts/architecture/extract-call-graphs.mjs)

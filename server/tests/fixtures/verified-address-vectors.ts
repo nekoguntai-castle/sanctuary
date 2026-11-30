@@ -71,7 +71,7 @@ export const VERIFIER_PROVENANCE = {
   "schemaVersion": 2,
   "matrixId": "sanctuary-seed-to-address-v2",
   "exactCaseCount": 480,
-  "sourceSha256": "6f34609c86fc67b4a19a981560cfedc98af4e7b32d6dfdf36fdd07787fd10ced",
+  "sourceSha256": "a4990453fcc34b37bb76bad3fa4dd37eb8b8f5661525710f246f85670ae84e4d",
   "coreImage": "bitcoin/bitcoin:31.1@sha256:da25cedc66b1daefff9f412ee196c901a899c3fa68a33b20849c3e08b5c40d63",
   "runtimes": {
     "node": "24.22.3",

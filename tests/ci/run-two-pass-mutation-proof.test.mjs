@@ -6,8 +6,10 @@ import { fileURLToPath } from 'node:url';
 
 import { validateMutationEvidence } from '../../scripts/ci/check-wallet-safety-mutation-map.mjs';
 import {
+  buildPassConfigSources,
   extractCanaryMutatePatterns,
   mergeTwoPassReports,
+  parseArgs,
 } from '../../scripts/ci/run-two-pass-mutation-proof.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -340,4 +342,137 @@ test('mergeTwoPassReports fails closed on missing killedBy for Killed canary or 
     () => mergeTwoPassReports({}, samplePass2Report(), profile),
     /Pass 1 report is malformed/,
   );
+});
+
+test('parseArgs accepts optional --concurrency and --temp-dir-name overrides and rejects invalid inputs', () => {
+  assert.deepEqual(
+    parseArgs([
+      '--profile',
+      'serverFeePolicy',
+      '--config',
+      'stryker.fee-policy.config.mjs',
+      '--concurrency',
+      '4',
+      '--temp-dir-name',
+      '.stryker-tmp-custom',
+    ]),
+    {
+      profileId: 'serverFeePolicy',
+      configPath: 'stryker.fee-policy.config.mjs',
+      concurrency: 4,
+      tempDirName: '.stryker-tmp-custom',
+    },
+  );
+
+  assert.deepEqual(
+    parseArgs([
+      '--profile',
+      'serverFeePolicy',
+      '--config',
+      'stryker.fee-policy.config.mjs',
+      '--tempDirName',
+      '.stryker-tmp-alias',
+    ]),
+    {
+      profileId: 'serverFeePolicy',
+      configPath: 'stryker.fee-policy.config.mjs',
+      concurrency: undefined,
+      tempDirName: '.stryker-tmp-alias',
+    },
+  );
+
+  assert.throws(
+    () => parseArgs(['--profile', 'p', '--config', 'c', '--concurrency', '0']),
+    /positive integer/,
+  );
+  assert.throws(
+    () => parseArgs(['--profile', 'p', '--config', 'c', '--concurrency', 'abc']),
+    /positive integer/,
+  );
+  assert.throws(
+    () => parseArgs(['--profile', 'p', '--config', 'c', '--temp-dir-name', '../escape']),
+    /safe relative directory name/,
+  );
+  assert.throws(
+    () => parseArgs(['--profile', 'p', '--config', 'c', '--temp-dir-name', '/abs']),
+    /safe relative directory name/,
+  );
+});
+
+test('buildPassConfigSources forwards optional concurrency and tempDirName into both passes', () => {
+  const { pass1Source, pass2Source } = buildPassConfigSources({
+    baseConfigImport: 'file:///repo/stryker.config.mjs',
+    canaryRanges: ['src/a.ts:10-12'],
+    pass1ReportPath: '/tmp/p1.json',
+    pass2ReportPath: '/tmp/p2.json',
+    concurrency: 4,
+    tempDirName: '.stryker-tmp-custom',
+  });
+
+  for (const source of [pass1Source, pass2Source]) {
+    assert.match(source, /concurrency: 4,/);
+    assert.match(source, /tempDirName: "\.stryker-tmp-custom",/);
+  }
+  assert.match(pass1Source, /disableBail: false,/);
+  assert.match(pass2Source, /disableBail: true,/);
+
+  const withoutOverrides = buildPassConfigSources({
+    baseConfigImport: 'file:///repo/stryker.config.mjs',
+    canaryRanges: ['src/a.ts:10-12'],
+    pass1ReportPath: '/tmp/p1.json',
+    pass2ReportPath: '/tmp/p2.json',
+  });
+  assert.doesNotMatch(withoutOverrides.pass1Source, /concurrency:/);
+  assert.doesNotMatch(withoutOverrides.pass1Source, /tempDirName:/);
+});
+
+test('all seven wallet-safety Stryker configs isolate unique tempDirName and ignore sibling sandboxes', async () => {
+  const rootConfigs = [
+    'config/tooling/stryker.wallet-policy.config.mjs',
+    'config/tooling/stryker.psbt-account-binding.config.mjs',
+  ];
+  const serverConfigs = [
+    'server/stryker.psbt-account-binding.config.mjs',
+    'server/stryker.taproot-construction.config.mjs',
+    'server/stryker.taproot-artifact-finalization.config.mjs',
+    'server/stryker.fee-policy.config.mjs',
+    'server/stryker.receive-evidence.config.mjs',
+  ];
+
+  const tempDirs = new Set();
+  for (const relPath of [...rootConfigs, ...serverConfigs]) {
+    const mod = await import(new URL(`../../${relPath}`, import.meta.url));
+    const cfg = mod.default;
+    assert.equal(typeof cfg.tempDirName, 'string', `${relPath} must define tempDirName`);
+    assert.match(
+      cfg.tempDirName,
+      /^\.stryker-tmp-[a-z0-9-]+$/,
+      `${relPath} tempDirName must be isolated (.stryker-tmp-*)`,
+    );
+    assert.ok(!tempDirs.has(cfg.tempDirName), `${relPath} duplicates tempDirName ${cfg.tempDirName}`);
+    tempDirs.add(cfg.tempDirName);
+
+    const ignore = cfg.ignorePatterns ?? [];
+    assert.ok(ignore.includes('.stryker-tmp-*'), `${relPath} must ignore .stryker-tmp-*`);
+    assert.ok(ignore.includes('.vite-cache'), `${relPath} must ignore .vite-cache`);
+    if (rootConfigs.includes(relPath)) {
+      assert.ok(
+        ignore.includes('server/.stryker-tmp-*'),
+        `${relPath} must ignore server/.stryker-tmp-*`,
+      );
+      assert.ok(
+        ignore.includes('server/.vite-cache'),
+        `${relPath} must ignore server/.vite-cache`,
+      );
+    }
+  }
+  assert.equal(tempDirs.size, 7);
+
+  // Both vitest configs isolate Vite's cacheDir inside Stryker sandboxes to avoid node_modules/.vite races.
+  for (const vitestCfg of ['config/tooling/vitest.config.ts', 'server/vitest.config.ts']) {
+    const source = readFileSync(resolve(REPO_ROOT, vitestCfg), 'utf8');
+    assert.match(source, /\.stryker-tmp/, `${vitestCfg} must detect .stryker-tmp sandboxes`);
+    assert.match(source, /cacheDir:/, `${vitestCfg} must configure sandbox-local cacheDir`);
+    assert.match(source, /\.vite-cache/, `${vitestCfg} must use .vite-cache inside Stryker sandboxes`);
+  }
 });

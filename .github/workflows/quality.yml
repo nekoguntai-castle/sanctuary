@@ -824,7 +824,10 @@ jobs:
           node tests/ci/check-redis-service.test.mjs
           node tests/ci/classify-hardware-emulator-shadow.test.mjs
           node tests/ci/check-npm-install-scripts.test.mjs
+          node --check scripts/ci/lib/js-import-scanner.mjs
+          node --check scripts/ci/classify-critical-mutation-shards.mjs
           node --test tests/ci/check-critical-mutation-config.test.mjs
+          node --test tests/ci/classify-critical-mutation-shards.test.mjs
           node --test tests/ci/check-negated-test-assertions.test.mjs
           node --test tests/ci/check-workspace-dep-sync.test.mjs
           node --test tests/ci/wallet-sync-database-readiness.test.mjs

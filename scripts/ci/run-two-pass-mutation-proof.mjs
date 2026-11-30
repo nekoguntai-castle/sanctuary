@@ -192,9 +192,11 @@ export function mergeTwoPassReports(pass1Report, pass2Report, profile) {
   return merged;
 }
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   let profileId;
   let configPath;
+  let concurrency;
+  let tempDirName;
 
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -208,16 +210,99 @@ function parseArgs(argv) {
       configPath = argv[index + 1];
       if (!configPath || configPath.startsWith('--')) fail('--config requires a config path');
       index += 1;
+    } else if (arg === '--concurrency') {
+      if (concurrency !== undefined) fail('duplicate --concurrency flag');
+      const raw = argv[index + 1];
+      if (!raw || !/^[1-9]\d*$/.test(raw)) {
+        fail(`--concurrency requires a positive integer (got: ${raw ?? ''})`);
+      }
+      concurrency = Number(raw);
+      index += 1;
+    } else if (arg === '--temp-dir-name' || arg === '--tempDirName') {
+      if (tempDirName !== undefined) fail('duplicate --temp-dir-name flag');
+      tempDirName = argv[index + 1];
+      if (
+        !tempDirName
+        || tempDirName.startsWith('--')
+        || tempDirName.startsWith('/')
+        || tempDirName.includes('..')
+        || tempDirName.includes('\\')
+      ) {
+        fail(`--temp-dir-name requires a safe relative directory name (got: ${tempDirName ?? ''})`);
+      }
+      index += 1;
     } else {
       fail(`unknown argument: ${arg}`);
     }
   }
 
   if (!profileId || !configPath) {
-    fail('usage: run-two-pass-mutation-proof.mjs --profile <profileId> --config <strykerConfigPath>');
+    fail(
+      'usage: run-two-pass-mutation-proof.mjs --profile <profileId> --config <strykerConfigPath> [--concurrency <n>] [--temp-dir-name <dir>]',
+    );
   }
 
-  return { profileId, configPath };
+  return { profileId, configPath, concurrency, tempDirName };
+}
+
+export function buildPassConfigSources({
+  baseConfigImport,
+  canaryRanges,
+  pass1ReportPath,
+  pass2ReportPath,
+  concurrency,
+  tempDirName,
+}) {
+  const configPrelude = [
+    `import base from ${JSON.stringify(baseConfigImport)};`,
+    "if (!base || typeof base !== 'object' || Array.isArray(base)) {",
+    "  throw new Error('two-pass mutation proof: base Stryker config must export a plain object');",
+    '}',
+    "const baseReporters = Array.isArray(base.reporters) ? base.reporters : ['clear-text', 'progress'];",
+    "const reporters = baseReporters.includes('json') ? baseReporters : [...baseReporters, 'json'];",
+    'const baseIgnore = Array.isArray(base.ignorePatterns) ? base.ignorePatterns : [];',
+    "const ignorePatterns = baseIgnore.includes('.tmp') ? baseIgnore : [...baseIgnore, '.tmp'];",
+  ];
+
+  const overrideLines = [];
+  if (concurrency !== undefined) {
+    overrideLines.push(`  concurrency: ${concurrency},`);
+  }
+  if (tempDirName !== undefined) {
+    overrideLines.push(`  tempDirName: ${JSON.stringify(tempDirName)},`);
+  }
+
+  const pass1Source = [
+    ...configPrelude,
+    'export default {',
+    '  ...base,',
+    '  reporters,',
+    '  ignorePatterns,',
+    ...overrideLines,
+    '  disableBail: false,',
+    '  incremental: false,',
+    `  jsonReporter: { fileName: ${JSON.stringify(pass1ReportPath)} },`,
+    '};',
+    '',
+  ].join('\n');
+
+  const pass2Source = [
+    ...configPrelude,
+    'export default {',
+    '  ...base,',
+    '  reporters,',
+    '  ignorePatterns,',
+    ...overrideLines,
+    '  disableBail: true,',
+    '  incremental: false,',
+    `  mutate: ${JSON.stringify(canaryRanges)},`,
+    '  thresholds: { ...(base.thresholds ?? {}), break: 0 },',
+    `  jsonReporter: { fileName: ${JSON.stringify(pass2ReportPath)} },`,
+    '};',
+    '',
+  ].join('\n');
+
+  return { pass1Source, pass2Source };
 }
 
 function resolveStrykerCli(cwd, repoRoot) {
@@ -264,7 +349,7 @@ function cleanupTempFiles(tempDir, files) {
 }
 
 export function runTwoPassMutationProof(argv = process.argv.slice(2)) {
-  const { profileId, configPath } = parseArgs(argv);
+  const { profileId, configPath, concurrency, tempDirName } = parseArgs(argv);
   const cwd = process.cwd();
   const absConfig = resolve(cwd, configPath);
   if (!existsSync(absConfig)) {
@@ -289,53 +374,18 @@ export function runTwoPassMutationProof(argv = process.argv.slice(2)) {
   const pass1ReportPath = join(tempDir, 'pass1-report.json');
   const pass2ReportPath = join(tempDir, 'pass2-report.json');
   const baseConfigImport = pathToFileURL(absConfig).href;
-  const configPrelude = [
-    `import base from ${JSON.stringify(baseConfigImport)};`,
-    "if (!base || typeof base !== 'object' || Array.isArray(base)) {",
-    "  throw new Error('two-pass mutation proof: base Stryker config must export a plain object');",
-    '}',
-    "const baseReporters = Array.isArray(base.reporters) ? base.reporters : ['clear-text', 'progress'];",
-    "const reporters = baseReporters.includes('json') ? baseReporters : [...baseReporters, 'json'];",
-    'const baseIgnore = Array.isArray(base.ignorePatterns) ? base.ignorePatterns : [];',
-    "const ignorePatterns = baseIgnore.includes('.tmp') ? baseIgnore : [...baseIgnore, '.tmp'];",
-  ];
+  const { pass1Source, pass2Source } = buildPassConfigSources({
+    baseConfigImport,
+    canaryRanges,
+    pass1ReportPath,
+    pass2ReportPath,
+    concurrency,
+    tempDirName,
+  });
 
   try {
-    writeFileSync(
-      pass1ConfigPath,
-      [
-        ...configPrelude,
-        'export default {',
-        '  ...base,',
-        '  reporters,',
-        '  ignorePatterns,',
-        '  disableBail: false,',
-        '  incremental: false,',
-        `  jsonReporter: { fileName: ${JSON.stringify(pass1ReportPath)} },`,
-        '};',
-        '',
-      ].join('\n'),
-      'utf8',
-    );
-
-    writeFileSync(
-      pass2ConfigPath,
-      [
-        ...configPrelude,
-        'export default {',
-        '  ...base,',
-        '  reporters,',
-        '  ignorePatterns,',
-        '  disableBail: true,',
-        '  incremental: false,',
-        `  mutate: ${JSON.stringify(canaryRanges)},`,
-        '  thresholds: { ...(base.thresholds ?? {}), break: 0 },',
-        `  jsonReporter: { fileName: ${JSON.stringify(pass2ReportPath)} },`,
-        '};',
-        '',
-      ].join('\n'),
-      'utf8',
-    );
+    writeFileSync(pass1ConfigPath, pass1Source, 'utf8');
+    writeFileSync(pass2ConfigPath, pass2Source, 'utf8');
 
     runStryker(strykerCli, pass1ConfigPath, cwd);
     runStryker(strykerCli, pass2ConfigPath, cwd);

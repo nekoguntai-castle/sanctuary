@@ -32,6 +32,7 @@ export default {
   // is deterministic. Costs roughly a third more wall clock on these profiles.
   disableBail: true,
   incremental: false,
+  tempDirName: '.stryker-tmp-taproot-artifact-finalization',
   timeoutMS: 30000,
   concurrency: 6,
 };

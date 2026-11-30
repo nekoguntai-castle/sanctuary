@@ -688,6 +688,7 @@ EOF_DOC
 
   # The lane loop stops at the first full-scan trigger (the lint config sorts
   # first), so the mutation decision must still see the critical file after it.
+  # Because full_scan=true, shard scoping fails closed to all four shards.
   base_sha="$head_sha"
   mkdir -p "$repo_dir/server/src/middleware"
   printf 'export default [1];\n' > "$repo_dir/config/tooling/eslint.config.js"
@@ -699,10 +700,93 @@ EOF_DOC
   run_classifier "$repo_dir" "$base_sha" "$head_sha" "$output_file" "pull_request"
   assert_exact_output "$output_file" "full_scan" "true"
   assert_exact_output "$output_file" "critical_mutation_required" "true"
+  assert_exact_output "$output_file" "critical_mutation_shards" "[1,2,3,4]"
+
+  # In a minimal repo without server/scripts/mutation/shards.mjs, shard scoping
+  # must fail closed to [1,2,3,4] rather than reading another checkout's files.
+  base_sha="$head_sha"
+  printf 'export const auth = 3;\n' > "$repo_dir/server/src/middleware/auth.ts"
+  git -C "$repo_dir" add server/src/middleware/auth.ts
+  git -C "$repo_dir" commit -qm "auth middleware without shards config"
+  head_sha="$(git -C "$repo_dir" rev-parse HEAD)"
+
+  run_classifier "$repo_dir" "$base_sha" "$head_sha" "$output_file" "pull_request"
+  assert_exact_output "$output_file" "full_scan" "false"
+  assert_exact_output "$output_file" "critical_mutation_required" "true"
+  assert_exact_output "$output_file" "critical_mutation_shards" "[1,2,3,4]"
+
+  # Seed a minimal valid shards.mjs + four shard source files inside the temp
+  # repo so classify-test-changes.sh (--repo-root) proves PR narrowing and
+  # non-PR / global-trigger fail-closed against the target repo itself.
+  local scoped_repo="$temp_dir/scoped-repo"
+  create_repo "$scoped_repo"
+  mkdir -p \
+    "$scoped_repo/server/scripts/mutation" \
+    "$scoped_repo/server/src/middleware" \
+    "$scoped_repo/server/src/services/bitcoin" \
+    "$scoped_repo/server/src/services/bitcoin/signingIntent" \
+    "$scoped_repo/server/tests"
+  cat <<'EOF_SHARDS' > "$scoped_repo/server/scripts/mutation/shards.mjs"
+const SHARDS = {
+  1: { label: 's1', mutate: ['src/services/bitcoin/psbtValidation.ts'] },
+  2: { label: 's2', mutate: ['src/services/bitcoin/addressDerivation.ts'] },
+  3: { label: 's3', mutate: ['src/middleware/auth.ts'] },
+  4: { label: 's4', mutate: ['src/services/bitcoin/signingIntent/broadcastReconciliation.ts'] },
+};
+export const CRITICAL_TEST_FILES = [];
+export const SHARD_IDS = Object.keys(SHARDS).map(Number);
+export function resolveShard(id) { return { id: Number(id), ...SHARDS[Number(id)] }; }
+EOF_SHARDS
+  printf 'export const psbt = 0;\n' > "$scoped_repo/server/src/services/bitcoin/psbtValidation.ts"
+  printf 'export const addr = 0;\n' > "$scoped_repo/server/src/services/bitcoin/addressDerivation.ts"
+  printf 'export const auth = 0;\n' > "$scoped_repo/server/src/middleware/auth.ts"
+  printf 'export const rec = 0;\n' > "$scoped_repo/server/src/services/bitcoin/signingIntent/broadcastReconciliation.ts"
+  git -C "$scoped_repo" add server/
+  git -C "$scoped_repo" commit -qm "seed four critical shards"
+  local scoped_base scoped_head
+  scoped_base="$(git -C "$scoped_repo" rev-parse HEAD)"
+  git -C "$scoped_repo" update-ref refs/remotes/origin/main "$scoped_base"
+
+  printf 'export const auth = 1;\n' > "$scoped_repo/server/src/middleware/auth.ts"
+  git -C "$scoped_repo" add server/src/middleware/auth.ts
+  git -C "$scoped_repo" commit -qm "auth middleware only"
+  scoped_head="$(git -C "$scoped_repo" rev-parse HEAD)"
+
+  run_classifier "$scoped_repo" "$scoped_base" "$scoped_head" "$output_file" "pull_request"
+  assert_exact_output "$output_file" "full_scan" "false"
+  assert_exact_output "$output_file" "critical_mutation_required" "true"
+  assert_exact_output "$output_file" "critical_mutation_shards" "[3]"
+
+  for exhaustive_event in push merge_group; do
+    run_classifier "$scoped_repo" "$scoped_base" "$scoped_head" "$output_file" "$exhaustive_event"
+    assert_exact_output "$output_file" "critical_mutation_required" "true"
+    assert_exact_output "$output_file" "critical_mutation_shards" "[1,2,3,4]"
+  done
+
+  scoped_base="$scoped_head"
+  printf 'export const psbt = 1;\n' > "$scoped_repo/server/src/services/bitcoin/psbtValidation.ts"
+  printf 'export const auth = 2;\n' > "$scoped_repo/server/src/middleware/auth.ts"
+  git -C "$scoped_repo" add server/src/services/bitcoin/psbtValidation.ts server/src/middleware/auth.ts
+  git -C "$scoped_repo" commit -qm "shard 1 and shard 3 critical sources"
+  scoped_head="$(git -C "$scoped_repo" rev-parse HEAD)"
+
+  run_classifier "$scoped_repo" "$scoped_base" "$scoped_head" "$output_file" "pull_request"
+  assert_exact_output "$output_file" "critical_mutation_required" "true"
+  assert_exact_output "$output_file" "critical_mutation_shards" "[1,3]"
+
+  scoped_base="$scoped_head"
+  printf 'export const setup = 2;\n' > "$scoped_repo/server/tests/setup.ts"
+  git -C "$scoped_repo" add server/tests/setup.ts
+  git -C "$scoped_repo" commit -qm "global mutation test setup"
+  scoped_head="$(git -C "$scoped_repo" rev-parse HEAD)"
+
+  run_classifier "$scoped_repo" "$scoped_base" "$scoped_head" "$output_file" "pull_request"
+  assert_exact_output "$output_file" "critical_mutation_required" "true"
+  assert_exact_output "$output_file" "critical_mutation_shards" "[1,2,3,4]"
 
   # Full-scan triggers the gate reads keep running it.
   local mutation_input
-  for mutation_input in server/package.json .github/ci-performance-budget.json config/tooling/tsconfig.json; do
+  for mutation_input in server/package.json .github/ci-performance-budget.json config/tooling/tsconfig.json scripts/ci/classify-critical-mutation-shards.mjs; do
     base_sha="$head_sha"
     mkdir -p "$repo_dir/$(dirname "$mutation_input")"
     printf '{"marker":"%s"}\n' "$mutation_input" > "$repo_dir/$mutation_input"
@@ -713,6 +797,7 @@ EOF_DOC
     run_classifier "$repo_dir" "$base_sha" "$head_sha" "$output_file" "pull_request"
     assert_exact_output "$output_file" "full_scan" "true"
     assert_exact_output "$output_file" "critical_mutation_required" "true"
+    assert_exact_output "$output_file" "critical_mutation_shards" "[1,2,3,4]"
   done
 
   # Events without a diff stay exhaustive.
@@ -721,6 +806,7 @@ EOF_DOC
     run_classifier "$repo_dir" "$base_sha" "$head_sha" "$output_file" "$exhaustive_event"
     assert_exact_output "$output_file" "full_scan" "true"
     assert_exact_output "$output_file" "critical_mutation_required" "true"
+    assert_exact_output "$output_file" "critical_mutation_shards" "[1,2,3,4]"
   done
 
   base_sha="$head_sha"
@@ -734,6 +820,7 @@ EOF_DOC
   assert_exact_output "$output_file" "frontend_changed" "true"
   assert_contains_output "$output_file" "frontend_files" "tests/components/example.test.tsx"
   assert_exact_output "$output_file" "critical_mutation_required" "false"
+  assert_exact_output "$output_file" "critical_mutation_shards" "[1,2,3,4]"
   assert_contains_output "$output_file" "test_files" "tests/components/example.test.tsx"
 
   base_sha="$head_sha"

@@ -66,7 +66,9 @@ function isScore(value) {
 // negation re-adds the file.
 function resolveMutateFiles(serverRoot, patterns) {
   const candidates = new Set(
-    positivePatterns(patterns).flatMap(pattern => globSync(pattern, { cwd: serverRoot })),
+    positivePatterns(patterns).flatMap(pattern =>
+      globSync(pattern, { cwd: serverRoot }).map(file => file.replace(/\\/g, '/')),
+    ),
   );
   return [...candidates].filter(file => patterns.reduce(
     (mutated, pattern) => (pattern.startsWith('!')
@@ -192,9 +194,22 @@ export function checkCriticalMutationConfig(
   );
 
   for (const id of SHARD_IDS) {
+    if (!Number.isSafeInteger(id) || id < 1 || id > 9) {
+      fail(`shard ID ${id} must be a single-digit integer 1..9 (test.yml download steps use substring matching)`);
+    }
     if (shardReportFileName(id) !== `reports/mutation/critical-mutation-report.shard-${id}.json`) {
       fail(`shard ${id} report path is not canonical`);
     }
+  }
+
+  const canonicalShardsJson = JSON.stringify([...SHARD_IDS].map(Number).sort((a, b) => a - b));
+  const classifierSource = readFileSync(resolve(REPO_ROOT, 'scripts/ci/classify-test-changes.sh'), 'utf8');
+  if (!classifierSource.includes(`critical_mutation_shards='${canonicalShardsJson}'`)) {
+    fail(`scripts/ci/classify-test-changes.sh fail-closed shard default must match ${canonicalShardsJson}`);
+  }
+  const testWorkflowSource = readFileSync(resolve(REPO_ROOT, '.github/workflows/test.yml'), 'utf8');
+  if (!testWorkflowSource.includes(`needs.detect-changes.outputs.critical_mutation_shards || '${canonicalShardsJson}'`)) {
+    fail(`.github/workflows/test.yml fail-closed shard fallback must match ${canonicalShardsJson}`);
   }
 
   const baseline = readBaseline(root)?.serverCritical;
