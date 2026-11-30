@@ -136,7 +136,6 @@ export function registerElectrumPoolInternalReconnectMetricsTests(context: Elect
         vi.fn(),
         () => null
       );
-      await new Promise(resolve => setImmediate(resolve));
 
       expect(connections.has(regular.id)).toBe(false);
     });
@@ -338,7 +337,8 @@ export function registerElectrumPoolInternalReconnectMetricsTests(context: Elect
         .find(([event]: [string]) => event === 'close')?.[1];
 
       closeListener();
-      await new Promise(resolve => setImmediate(resolve));
+      await Promise.resolve();
+      await Promise.resolve();
 
       expect(recovery).toHaveBeenCalledWith(conn);
     });

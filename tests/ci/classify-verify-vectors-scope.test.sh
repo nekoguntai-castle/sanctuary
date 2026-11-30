@@ -11,11 +11,15 @@ fail() {
 
 assert_exact_output() {
   local output_file="$1"
-  local expected="$2"
-  local actual
+  local expected_verify="$2"
+  local expected_mutation="${3:-$expected_verify}"
+  local actual_verify actual_mutation
 
-  actual="$(sed -n 's/^run_verify_vectors=//p' "$output_file")"
-  [ "$actual" = "$expected" ] || fail "expected run_verify_vectors=${expected}, got run_verify_vectors=${actual}"
+  actual_verify="$(sed -n 's/^run_verify_vectors=//p' "$output_file")"
+  [ "$actual_verify" = "$expected_verify" ] || fail "expected run_verify_vectors=${expected_verify}, got run_verify_vectors=${actual_verify}"
+
+  actual_mutation="$(sed -n 's/^run_wallet_safety_mutation=//p' "$output_file")"
+  [ "$actual_mutation" = "$expected_mutation" ] || fail "expected run_wallet_safety_mutation=${expected_mutation}, got run_wallet_safety_mutation=${actual_mutation}"
 }
 
 create_repo() {
@@ -218,8 +222,130 @@ main() {
   commit_file "$repo_dir" scripts/verify-psbt/index.mjs 'export {};' "verify-psbt change"
   head_sha="$(git -C "$repo_dir" rev-parse HEAD)"
   run_classifier "$repo_dir" "$base_sha" "$head_sha" "$output_file" "push"
-  assert_exact_output "$output_file" true
+  assert_exact_output "$output_file" true true
+  run_classifier "$repo_dir" "$base_sha" "$head_sha" "$output_file" "pull_request"
+  assert_exact_output "$output_file" true true
   base_sha="$head_sha"
+
+  # Non-wallet-safety UI/ancillary PRs: run vectors + emulators, skip mutation proofs.
+  # On push (e.g. forgejo-mq/*), the exact same diff must still run mutation proofs.
+  for safe_path in \
+    src/components/Button.tsx \
+    src/styles/app.css \
+    src/assets/logo.svg \
+    src/hooks/useTheme.ts \
+    src/contexts/ThemeContext.tsx \
+    src/pages/Settings.tsx \
+    src/utils/formatDate.ts \
+    tests/components/Button.test.tsx \
+    tests/hooks/useTheme.test.ts \
+    tests/contexts/ThemeContext.test.tsx \
+    tests/pages/Settings.test.tsx \
+    tests/utils/formatDate.test.ts \
+    tests/e2e/login.spec.ts \
+    tests/install/example.test.sh \
+    gateway/src/index.ts \
+    llm-egress-proxy/src/index.ts \
+    server/src/services/price/coingecko.ts \
+    server/src/services/telegram/bot.ts \
+    server/src/services/push/apns.ts \
+    server/src/services/webhooks/sender.ts \
+    server/src/services/email/mailer.ts \
+    server/src/api/admin/users.ts \
+    server/src/api/labels.ts \
+    server/src/api/prices.ts \
+    server/src/api/notifications.ts \
+    server/src/api/webhooks.ts \
+    server/tests/unit/services/price/coingecko.test.ts \
+    server/tests/unit/services/telegram/bot.test.ts \
+    server/tests/unit/services/push/apns.test.ts \
+    server/tests/unit/services/webhooks/sender.test.ts \
+    server/tests/unit/services/email/mailer.test.ts; do
+    commit_file "$repo_dir" "$safe_path" "// non-wallet-safety change $safe_path" "safe change: $safe_path"
+    head_sha="$(git -C "$repo_dir" rev-parse HEAD)"
+    run_classifier "$repo_dir" "$base_sha" "$head_sha" "$output_file" "pull_request"
+    assert_exact_output "$output_file" true false
+    run_classifier "$repo_dir" "$base_sha" "$head_sha" "$output_file" "push"
+    assert_exact_output "$output_file" true true
+    run_classifier "$repo_dir" "$base_sha" "$head_sha" "$output_file" "merge_group"
+    assert_exact_output "$output_file" true true
+    base_sha="$head_sha"
+  done
+
+  # Mixed docs + non-wallet-safety UI on PR: vectors run, mutation proofs skipped.
+  mkdir -p "$repo_dir/docs" "$repo_dir/src/components"
+  printf '# UI doc\n' > "$repo_dir/docs/ui-note.md"
+  printf 'export const Badge = () => null;\n' > "$repo_dir/src/components/Badge.tsx"
+  git -C "$repo_dir" add docs/ui-note.md src/components/Badge.tsx
+  git -C "$repo_dir" commit -qm "docs plus non-wallet-safety component"
+  head_sha="$(git -C "$repo_dir" rev-parse HEAD)"
+  run_classifier "$repo_dir" "$base_sha" "$head_sha" "$output_file" "pull_request"
+  assert_exact_output "$output_file" true false
+  run_classifier "$repo_dir" "$base_sha" "$head_sha" "$output_file" "push"
+  assert_exact_output "$output_file" true true
+  base_sha="$head_sha"
+
+  # Wallet-safety critical paths INSIDE allowlisted UI/test prefixes MUST fail closed
+  # and run mutation proofs even on pull_request.
+  for critical_in_allowlisted_prefix in \
+    src/components/send/SendForm.tsx \
+    src/components/WalletDetail/Overview.tsx \
+    src/components/CreateWallet/Step1.tsx \
+    src/components/ImportWallet/ImportStep.tsx \
+    src/components/ConnectDevice/ConnectModal.tsx \
+    src/components/DeviceDetail/accounts/AccountsList.tsx \
+    src/components/AgentManagement/Agents.tsx \
+    src/components/qr/QrScanner.tsx \
+    src/hooks/send/useSendTransaction.ts \
+    src/hooks/qr/useQrScanner.ts \
+    src/hooks/useDeviceConnection.ts \
+    src/hooks/useHardwareWallet.ts \
+    src/contexts/send/SendContext.tsx \
+    src/utils/psbtFormat.ts \
+    src/utils/validateAddress.ts \
+    src/utils/logger.ts \
+    src/utils/bufferUtils.ts \
+    tests/e2e/wallet-remediation.spec.ts; do
+    commit_file "$repo_dir" "$critical_in_allowlisted_prefix" "// critical change" "critical change: $critical_in_allowlisted_prefix"
+    head_sha="$(git -C "$repo_dir" rev-parse HEAD)"
+    run_classifier "$repo_dir" "$base_sha" "$head_sha" "$output_file" "pull_request"
+    assert_exact_output "$output_file" true true
+    base_sha="$head_sha"
+  done
+
+  # Mixed non-wallet-safety UI + wallet-safety critical path on PR: fail closed.
+  mkdir -p "$repo_dir/src/components/send"
+  printf 'export const Chip = () => null;\n' > "$repo_dir/src/components/Chip.tsx"
+  printf 'export const FeeStep = () => null;\n' > "$repo_dir/src/components/send/FeeStep.tsx"
+  git -C "$repo_dir" add src/components/Chip.tsx src/components/send/FeeStep.tsx
+  git -C "$repo_dir" commit -qm "mixed safe UI and send critical component"
+  head_sha="$(git -C "$repo_dir" rev-parse HEAD)"
+  run_classifier "$repo_dir" "$base_sha" "$head_sha" "$output_file" "pull_request"
+  assert_exact_output "$output_file" true true
+  base_sha="$head_sha"
+
+  # Non-allowlisted / unknown paths on PR MUST fail closed to running mutation proofs.
+  for fail_closed_path in \
+    package.json \
+    gateway/package.json \
+    llm-egress-proxy/package.json \
+    server/src/services/notifications/telemetry.ts \
+    server/src/services/notifications/outcomes.ts \
+    shared/constants/walletPolicy.ts \
+    server/src/services/bitcoin/feePolicy.ts \
+    server/src/repositories/walletRepository.ts \
+    src/services/api.ts \
+    scripts/some-helper.sh \
+    .github/workflows/test.yml \
+    config/some-config.json \
+    docker/frontend/Dockerfile \
+    unknown-root-file.txt; do
+    commit_file "$repo_dir" "$fail_closed_path" "// fail-closed change" "fail-closed: $fail_closed_path"
+    head_sha="$(git -C "$repo_dir" rev-parse HEAD)"
+    run_classifier "$repo_dir" "$base_sha" "$head_sha" "$output_file" "pull_request"
+    assert_exact_output "$output_file" true true
+    base_sha="$head_sha"
+  done
 
   echo "classify-verify-vectors-scope regression checks passed"
 }

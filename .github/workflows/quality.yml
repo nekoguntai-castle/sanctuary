@@ -19,9 +19,13 @@ name: Code Quality
 # for per-change feedback.
 
 on:
+  # No push trigger for main (CI speed-up plan section 6, option 2): with
+  # squash merges and block_on_outdated_branch, the tree that lands on main is
+  # the tree its green PR run already proved. Merge-queue test branches
+  # (`forgejo-mq/*`) run as push events before landing on main, and the Monday
+  # schedule below runs the full quality gate on main (event_name is "schedule").
   push:
     branches:
-      - main
       - 'forgejo-mq/*'
   pull_request:
     branches:

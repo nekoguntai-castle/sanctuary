@@ -45,9 +45,12 @@ Required for PRs (both the `main` and `main-protection` rules):
 
 Push runs on `main` (see "Tier 2 - Main Confidence Backstop"):
 
-- `Code Quality Required Checks`
-- `Verify Bitcoin Vectors / summary`
 - `Architecture`, when its paths match
+
+`Code Quality` and `Verify Bitcoin Vectors` run on pull requests, merge-queue
+test branches (`forgejo-mq/*`), and their weekly schedules on `main`; like
+`Test Suite`, they do not re-run on push to `main` because squash merges under
+`block_on_outdated_branch` land the exact tree already proven on the PR/MQ run.
 
 `PR Required Checks` and `Full Test Summary` live in the same `Test Suite`
 workflow. Forgejo pull requests run both the changed-file quick lane and the
@@ -59,27 +62,36 @@ merge queue, are the active merge model.
 
 `Verify Bitcoin Vectors / summary` can be required because the workflow has no
 path filter, so it starts on every PR, and its `summary` job runs `if: always()`:
-it passes when every proof lane succeeded, or when the scope classifier proved the
-change documentation-only and every lane skipped. Emulator flakes therefore block
-a merge until the whole workflow is re-run under the retrigger discipline in
-`CLAUDE.md`; Forgejo has no single-job re-run.
+it passes when every proof lane succeeded, when `determine-verify-scope` proved a
+non-wallet-safety PR so `verify-vectors` and all three hardware emulator jobs
+succeeded while the two wallet-safety mutation jobs skipped, or when the scope
+classifier proved the change documentation-only and every lane skipped. Emulator
+flakes therefore block a merge until the whole workflow is re-run under the
+retrigger discipline in `CLAUDE.md`; Forgejo has no single-job re-run.
 
-Its proof lanes run as parallel jobs. `verify-vectors` runs the vector, derivation
-and live Bitcoin Core PSBT proofs (with the 13 server Bitcoin address and PSBT
-unit specs batched into one Vitest invocation, cached workspace dependencies via
-`setup-server-deps`, and `stop_grace_period: 1s` on the ephemeral verifier
-containers), and the Trezor, Ledger and Jade emulator jobs start after it. The
-seven wallet-safety Stryker proofs run beside them in two jobs,
-`verify-vectors-mutation-binding` and `verify-vectors-mutation-fee`: the proofs
-are CPU-bound, so each job needs its own CPU quota to overlap the other lanes,
-and fee-policy alone takes about as long as the other five together. For the
-multi-file `serverFeePolicy`, `serverPsbtAccountBinding`, and
-`browserPsbtAccountBinding` profiles, `scripts/ci/run-two-pass-mutation-proof.mjs`
-runs Pass 1 with `disableBail: false` over the full profile and Pass 2 with
-`disableBail: true` over the canary line ranges only, then merges deterministic
-`killedBy` attribution into the canonical report. `summary` then downloads all
-seven reports and runs `check-wallet-safety-mutation-map.mjs` once across them
-(`tasks/ci-speedup-analysis-2026-10-05.md`).
+Its proof lanes run as parallel jobs immediately after `determine-verify-scope`.
+`verify-vectors` runs the vector, derivation and live Bitcoin Core PSBT proofs
+(with the 13 server Bitcoin address and PSBT unit specs batched into one Vitest
+invocation, cached workspace dependencies via `setup-server-deps`, and
+`stop_grace_period: 1s` on the ephemeral verifier containers), and the Trezor,
+Ledger and Jade emulator jobs run in parallel beside it rather than waiting for
+`verify-vectors` to finish. The seven wallet-safety Stryker proofs run beside
+them in two jobs, `verify-vectors-mutation-binding` and
+`verify-vectors-mutation-fee`, gated by the fail-closed
+`run_wallet_safety_mutation` output of
+`scripts/ci/classify-verify-vectors-scope.sh` (non-wallet-safety PRs skip the
+two mutation jobs while merge-queue `forgejo-mq/*` pushes, scheduled/manual
+runs, wallet-safety critical paths, hardware proof sources, and any unrecognized
+path fail closed to running all seven mutation proofs): the proofs are CPU-bound,
+so each job needs its own CPU quota to overlap the other lanes, and fee-policy
+alone takes about as long as the other five together. For the multi-file
+`serverFeePolicy`, `serverPsbtAccountBinding`, and `browserPsbtAccountBinding`
+profiles, `scripts/ci/run-two-pass-mutation-proof.mjs` runs Pass 1 with
+`disableBail: false` over the full profile and Pass 2 with `disableBail: true`
+over the canary line ranges only, then merges deterministic `killedBy`
+attribution into the canonical report. When mutation proofs run, `summary`
+downloads all seven reports and runs `check-wallet-safety-mutation-map.mjs` once
+across them (`tasks/ci-speedup-analysis-2026-10-05.md`).
 
 Do not globally require `Validate Docker Images` or `Install Test Summary`. Those
 workflows are path-gated or release-gated, and requiring them would block
@@ -91,7 +103,7 @@ unrelated PRs where the workflow never starts.
 - Confirm `Code Quality Required Checks` runs on the pull request and reflects lint, gitleaks, lizard, and jscpd.
 - Confirm `Full Test Summary` runs and succeeds on the pull request before merge.
 - Confirm docs-only or workflow-only PRs do not wait on absent Docker, install, or vector checks.
-- After merge, confirm the push-to-`main` runs that remain (`Architecture`, path-gated; `Code Quality`; `Verify Bitcoin Vectors`) pass. `Test Suite`, `Validate Docker Images` and `Install Tests` no longer run on push to `main`; see "Tier 2 - Main Confidence Backstop".
+- After merge, confirm the push-to-`main` run that remains (`Architecture`, path-gated) passes. `Test Suite`, `Code Quality`, `Verify Bitcoin Vectors`, `Validate Docker Images` and `Install Tests` no longer run on push to `main`; see "Tier 2 - Main Confidence Backstop".
 
 ## First PR Validation Result
 
@@ -221,7 +233,7 @@ The lizard cleanup loop now uses the same PR-first workflow as other development
 2. Refactor the next highest-value complexity target with focused tests and local lizard verification.
 3. Update `docs/plans/codebase-health-assessment.md`, grade history, and `tasks/todo.md` with the new warning count and verification evidence.
 4. Open a PR and wait for `PR Required Checks`, `Full Test Summary`, and `Code Quality Required Checks`.
-5. Merge only after required checks pass, then wait for the post-merge `Architecture`, `Code Quality` and `Verify Bitcoin Vectors` runs on `main`.
+5. Merge only after required checks pass, then wait for any post-merge `Architecture` run on `main` when its paths match.
 6. Rebase or recreate the next batch branch from the updated `main`.
 
 Validated loop sample: PR #42, `chore/lizard-batch-43-final-warnings`, passed `PR Required Checks`, `Code Quality Required Checks`, Quick Frontend, Quick Backend, Quick Backend Integration Smoke, Quick E2E, Quick Test Hygiene, lizard, jscpd, gitleaks, lint, vector verification, and Docker builds before merge. `Full Test Summary` appeared as skipped/success on the PR. After merge, the push-to-`main` backstop passed `Full Test Summary`, full backend, full frontend, full gateway, full E2E, full build, install tests, release, and dev image builds; the lizard loop ended at 0 warnings.
@@ -358,17 +370,18 @@ time and competed with the next PR in the serial merge queue.
 | Workflow | Push to `main` | What proves `main` |
 | --- | --- | --- |
 | `Architecture` | runs (path-gated) | its push run; generated graphs can go stale only on `main` |
-| `Code Quality` | runs (diff-classified) | its push run, plus the Monday full run |
-| `Test Suite` | no | the PR run, plus the nightly exhaustive run (07:00 UTC) |
-| `Verify Bitcoin Vectors` | runs | its push run: funds-safety evidence for every landed commit, which `check-wallet-safety-classifier.mjs` requires; plus the Sunday run |
+| `Code Quality` | no (`forgejo-mq/*` still runs) | the PR/merge-queue run, plus the Monday full run |
+| `Test Suite` | no (`forgejo-mq/*` still runs) | the PR/merge-queue run, plus the nightly exhaustive run (07:00 UTC) |
+| `Verify Bitcoin Vectors` | no (`forgejo-mq/*` still runs) | the PR/merge-queue run (full mutation proofs on `forgejo-mq/*`), plus the Sunday full run |
 | `Validate Docker Images` | no | the PR run (it never publishes) |
 | `Install Tests` | no (prerelease tags still run it) | the PR run, the nightly unit run, and the release-candidate nightly Fresh Install E2E |
 
 Inside a scheduled job `github.event_name` is `schedule`, so the classifiers
 select the exhaustive scan. Only the runs API reports scheduled runs as
 `event: push` (with `trigger_event: schedule`). `tests/ci/check-workflow-composition.test.sh`
-fails if `Test Suite`, `Validate Docker Images` or `Install Tests` regains a
-trigger that fires on a push to `main`.
+fails if `Test Suite`, `Code Quality`, `Verify Bitcoin Vectors`,
+`Validate Docker Images` or `Install Tests` regains a trigger that fires on a
+push to `main`.
 
 `Test Suite` full lane runs on pull requests, schedule, and manual dispatch.
 Pull requests classify changed paths and run only the relevant full lanes.
@@ -470,7 +483,7 @@ Use this only when production or release infrastructure is blocked and waiting f
 1. Temporarily bypass Forgejo branch protection as an administrator.
 2. Make the smallest safe fix.
 3. Run the focused local command that covers the failure mode.
-4. Push the hotfix, wait for the push-to-`main` runs (`Verify Bitcoin Vectors`, `Code Quality`, and `Architecture` when its paths match), and dispatch `test.yml`, `docker-build.yml` and `install-test.yml` on `main` (`workflow_dispatch`) and wait for them too. A direct push never had a PR run, and those three no longer run on push to `main`.
+4. Push the hotfix, wait for `Architecture` when its paths match, and dispatch `test.yml`, `quality.yml`, `verify-vectors.yml`, `docker-build.yml` and `install-test.yml` on `main` (`workflow_dispatch`) and wait for them too. A direct push never had a PR/merge-queue run, and those five no longer run on push to `main`.
 5. Open a follow-up PR that documents the bypass, adds missing regression coverage if needed, and updates `tasks/lessons.md` if the issue was caused by a preventable process mistake.
 6. Re-enable the normal branch protection state immediately.
 

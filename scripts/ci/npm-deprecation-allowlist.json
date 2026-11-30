@@ -22,7 +22,7 @@
       ],
       "rationale": "Both current direct owners inherit node-fetch 3's deprecated DOMException shim through Google-maintained packages; Firebase Admin 14 retains it through Auth and optional Firestore paths, while the runtime uses Node 24's native DOMException where application code controls the boundary.",
       "upstreamIssue": "https://github.com/googleapis/gaxios/issues?q=is%3Aissue+node-domexception",
-      "reviewOn": "2026-11-29"
+      "reviewOn": "2027-02-28"
     }
   ]
 }

@@ -14,24 +14,30 @@ on:
         default: false
         type: boolean
 
-  # Funds-safety evidence must be present for every proposed or landed change.
-  # Do not add path filters here: a filter can silently omit a newly introduced
-  # address, wallet-policy, or hardware integration boundary. In particular,
-  # shared/constants/walletPolicy.ts is verifier input and must always trigger
-  # this workflow on PRs, merge queues, and landed main-branch commits.
-  # Positive path filters remain forbidden at this trigger level. A
-  # documentation-only early exit is instead computed per-run by the
+  # Funds-safety evidence must be present for every proposed change and weekly
+  # scheduled main proof. Do not add path filters here: a filter can silently
+  # omit a newly introduced address, wallet-policy, or hardware integration
+  # boundary. In particular, shared/constants/walletPolicy.ts is verifier input
+  # and must always trigger this workflow on PRs, merge queues, and scheduled
+  # main-branch runs. Positive path filters remain forbidden at this trigger
+  # level. Per-run scope (documentation-only early exit and fail-closed
+  # wallet-safety mutation scoping on non-wallet-safety PRs) is computed by the
   # determine-verify-scope job below (scripts/ci/classify-verify-vectors-scope.sh),
-  # which fails closed to "run the proofs" on anything it cannot prove is
-  # documentation-only.
+  # which fails closed to running all proofs on anything it cannot prove safe
+  # to narrow.
   pull_request:
     branches: [main]
 
   merge_group:
     types: [checks_requested]
 
+  # No push trigger for main (CI speed-up plan section 6, option 2): with
+  # squash merges and block_on_outdated_branch, the tree that lands on main is
+  # the tree its green PR/MQ run already proved. Merge-queue test branches
+  # (`forgejo-mq/*`) run as push events before landing on main, and the weekly
+  # schedule above runs every full proof lane on main (event_name is "schedule").
   push:
-    branches: [main, 'forgejo-mq/*']
+    branches: ['forgejo-mq/*']
 
 env:
   GIT_CONFIG_COUNT: '1'
@@ -69,6 +75,7 @@ jobs:
       DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/verify-vectors-determine-scope
     outputs:
       run_verify_vectors: ${{ steps.classify.outputs.run_verify_vectors }}
+      run_wallet_safety_mutation: ${{ steps.classify.outputs.run_wallet_safety_mutation }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -417,7 +424,7 @@ jobs:
   verify-vectors-mutation-binding:
     name: Wallet-safety mutation proofs (binding)
     needs: [determine-verify-scope]
-    if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false'
+    if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false' && needs.determine-verify-scope.outputs.run_wallet_safety_mutation != 'false'
     runs-on: docker-socket
     container:
       image: nexus.tabineko.dev/nekoguntai-castle/sanctuary-ci-go@sha256:89b8e327e5a135548f6bcc143fec2d63031c01b09a177135976fa7ea79cc4f35
@@ -497,7 +504,7 @@ jobs:
   verify-vectors-mutation-fee:
     name: Wallet-safety mutation proofs (fee)
     needs: [determine-verify-scope]
-    if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false'
+    if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false' && needs.determine-verify-scope.outputs.run_wallet_safety_mutation != 'false'
     runs-on: docker-socket
     container:
       image: nexus.tabineko.dev/nekoguntai-castle/sanctuary-ci-go@sha256:89b8e327e5a135548f6bcc143fec2d63031c01b09a177135976fa7ea79cc4f35
@@ -584,14 +591,12 @@ jobs:
     # every runner host every two minutes and triggers recovery, so the proof
     # runs on any socket-capable host.
     runs-on: docker-socket
-    # Do not unpack/start the 3.3 GiB emulator image while this workflow's
-    # Bitcoin Core vector lane is concurrently churning the rootless daemon.
-    needs: [verify-vectors]
+    needs: [determine-verify-scope]
+    if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false'
     container:
       image: nexus.tabineko.dev/nekoguntai-castle/sanctuary-ci-go@sha256:89b8e327e5a135548f6bcc143fec2d63031c01b09a177135976fa7ea79cc4f35
-    # The isolated lane begins as soon as the vector lane completes (about
-    # five minutes since the mutation proofs moved to their own jobs).
-    # Its cold-cache fallback remains below the runner deadline.
+    # Runs in parallel with verify-vectors right after determine-verify-scope;
+    # its cold-cache fallback remains below the runner deadline.
     timeout-minutes: 48
     env:
       DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/verify-trezor-emulator
@@ -711,7 +716,8 @@ jobs:
 
   verify-ledger-emulator:
     runs-on: docker-socket
-    needs: [verify-vectors]
+    needs: [determine-verify-scope]
+    if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false'
     container:
       image: nexus.tabineko.dev/nekoguntai-castle/sanctuary-ci-go@sha256:89b8e327e5a135548f6bcc143fec2d63031c01b09a177135976fa7ea79cc4f35
     timeout-minutes: 20
@@ -830,7 +836,8 @@ jobs:
 
   verify-jade-emulator:
     runs-on: docker-socket
-    needs: [verify-vectors]
+    needs: [determine-verify-scope]
+    if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false'
     container:
       image: nexus.tabineko.dev/nekoguntai-castle/sanctuary-ci-go@sha256:89b8e327e5a135548f6bcc143fec2d63031c01b09a177135976fa7ea79cc4f35
     timeout-minutes: 70
@@ -1144,13 +1151,13 @@ jobs:
     steps:
       - name: Checkout repository
         id: checkout
-        if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false' && needs.verify-vectors-mutation-binding.result == 'success' && needs.verify-vectors-mutation-fee.result == 'success'
+        if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false' && needs.determine-verify-scope.outputs.run_wallet_safety_mutation != 'false' && needs.verify-vectors-mutation-binding.result == 'success' && needs.verify-vectors-mutation-fee.result == 'success'
         continue-on-error: true
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
 
       - name: Verify Node.js toolchain
         id: node_toolchain
-        if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false' && needs.verify-vectors-mutation-binding.result == 'success' && needs.verify-vectors-mutation-fee.result == 'success'
+        if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false' && needs.determine-verify-scope.outputs.run_wallet_safety_mutation != 'false' && needs.verify-vectors-mutation-binding.result == 'success' && needs.verify-vectors-mutation-fee.result == 'success'
         continue-on-error: true
         uses: ./.github/actions/setup-node-toolchain
 
@@ -1159,7 +1166,7 @@ jobs:
       # the repository root; both fee reports share server/reports/mutation/.
       - name: Download PSBT account-binding mutation reports
         id: download_binding_reports
-        if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false' && needs.verify-vectors-mutation-binding.result == 'success' && needs.verify-vectors-mutation-fee.result == 'success'
+        if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false' && needs.determine-verify-scope.outputs.run_wallet_safety_mutation != 'false' && needs.verify-vectors-mutation-binding.result == 'success' && needs.verify-vectors-mutation-fee.result == 'success'
         continue-on-error: true
         uses: ./.github/actions/download-artifact
         with:
@@ -1168,7 +1175,7 @@ jobs:
 
       - name: Download fee-policy mutation reports
         id: download_fee_reports
-        if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false' && needs.verify-vectors-mutation-binding.result == 'success' && needs.verify-vectors-mutation-fee.result == 'success'
+        if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false' && needs.determine-verify-scope.outputs.run_wallet_safety_mutation != 'false' && needs.verify-vectors-mutation-binding.result == 'success' && needs.verify-vectors-mutation-fee.result == 'success'
         continue-on-error: true
         uses: ./.github/actions/download-artifact
         with:
@@ -1177,7 +1184,7 @@ jobs:
 
       - name: Check the wallet-safety mutation map
         id: mutation_map
-        if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false' && needs.verify-vectors-mutation-binding.result == 'success' && needs.verify-vectors-mutation-fee.result == 'success'
+        if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false' && needs.determine-verify-scope.outputs.run_wallet_safety_mutation != 'false' && needs.verify-vectors-mutation-binding.result == 'success' && needs.verify-vectors-mutation-fee.result == 'success'
         continue-on-error: true
         timeout-minutes: 2
         run: node scripts/ci/check-wallet-safety-mutation-map.mjs
@@ -1186,6 +1193,7 @@ jobs:
         if: always()
         env:
           RUN_VERIFY_VECTORS: ${{ needs.determine-verify-scope.outputs.run_verify_vectors }}
+          RUN_WALLET_SAFETY_MUTATION: ${{ needs.determine-verify-scope.outputs.run_wallet_safety_mutation }}
           DETERMINE_VERIFY_SCOPE: ${{ needs.determine-verify-scope.result }}
           VERIFY_VECTORS: ${{ needs.verify-vectors.result }}
           VERIFY_VECTORS_MUTATION_BINDING: ${{ needs.verify-vectors-mutation-binding.result }}
@@ -1200,6 +1208,7 @@ jobs:
           VERIFY_JADE_EMULATOR: ${{ needs.verify-jade-emulator.result }}
         run: |
           echo "RUN_VERIFY_VECTORS=$RUN_VERIFY_VECTORS"
+          echo "RUN_WALLET_SAFETY_MUTATION=$RUN_WALLET_SAFETY_MUTATION"
           echo "DETERMINE_VERIFY_SCOPE=$DETERMINE_VERIFY_SCOPE"
           echo "VERIFY_VECTORS=$VERIFY_VECTORS"
           echo "VERIFY_VECTORS_MUTATION_BINDING=$VERIFY_VECTORS_MUTATION_BINDING"
@@ -1233,7 +1242,25 @@ jobs:
             exit 0
           fi
 
+          if [ "$RUN_VERIFY_VECTORS" != "false" ] && \
+             [ "$RUN_WALLET_SAFETY_MUTATION" == "false" ] && \
+             [ "$VERIFY_VECTORS" == "success" ] && \
+             [ "$VERIFY_TREZOR_EMULATOR" == "success" ] && \
+             [ "$VERIFY_LEDGER_EMULATOR" == "success" ] && \
+             [ "$VERIFY_JADE_EMULATOR" == "success" ] && \
+             [ "$VERIFY_VECTORS_MUTATION_BINDING" == "skipped" ] && \
+             [ "$VERIFY_VECTORS_MUTATION_FEE" == "skipped" ] && \
+             [ "$CHECKOUT_OUTCOME" == "skipped" ] && \
+             [ "$NODE_TOOLCHAIN_OUTCOME" == "skipped" ] && \
+             [ "$DOWNLOAD_BINDING_REPORTS_OUTCOME" == "skipped" ] && \
+             [ "$DOWNLOAD_FEE_REPORTS_OUTCOME" == "skipped" ] && \
+             [ "$MUTATION_MAP_OUTCOME" == "skipped" ]; then
+            echo "✅ All vector and hardware emulator proofs passed (non-wallet-safety PR; wallet-safety mutation proofs intentionally skipped)"
+            exit 0
+          fi
+
           if [ "$RUN_VERIFY_VECTORS" == "false" ] && \
+             [ "$RUN_WALLET_SAFETY_MUTATION" == "false" ] && \
              [ "$VERIFY_VECTORS" == "skipped" ] && \
              [ "$VERIFY_VECTORS_MUTATION_BINDING" == "skipped" ] && \
              [ "$VERIFY_VECTORS_MUTATION_FEE" == "skipped" ] && \

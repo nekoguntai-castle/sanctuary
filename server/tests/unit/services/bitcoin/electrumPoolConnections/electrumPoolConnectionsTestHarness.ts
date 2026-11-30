@@ -138,9 +138,13 @@ export function setupElectrumPoolConnectionTestHooks(context: ElectrumPoolTestCo
   });
 
   afterEach(async () => {
-    if (context.pool) {
-      await context.pool.shutdown();
-      context.pool = undefined;
+    try {
+      if (context.pool) {
+        await context.pool.shutdown();
+        context.pool = undefined;
+      }
+    } finally {
+      vi.useRealTimers();
     }
   });
 }

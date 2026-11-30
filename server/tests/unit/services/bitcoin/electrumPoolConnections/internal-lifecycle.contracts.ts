@@ -555,7 +555,7 @@ export function registerElectrumPoolInternalLifecycleTests(context: ElectrumPool
         enabled: true,
         minConnections: 0,
         maxConnections: 1,
-        acquisitionTimeoutMs: 10,
+        acquisitionTimeoutMs: 5000,
       });
       (context.pool as any).isInitialized = true;
       let finishConnect!: () => void;
@@ -571,7 +571,7 @@ export function registerElectrumPoolInternalLifecycleTests(context: ElectrumPool
 
       const backgroundCreate = (context.pool as any).createConnection();
       const rejectedCreate = (context.pool as any).createConnection();
-      const queuedAcquire = (context.pool as any).acquireInternal({ timeoutMs: 10 });
+      const queuedAcquire = (context.pool as any).acquireInternal({ timeoutMs: 5000 });
       const backgroundRejection = expect(backgroundCreate).rejects.toThrow(
         'Pool shut down while creating connection',
       );

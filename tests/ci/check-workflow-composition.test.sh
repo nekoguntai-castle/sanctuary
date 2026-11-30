@@ -2007,8 +2007,8 @@ for mutation_job in verify-vectors-mutation-binding verify-vectors-mutation-fee;
     "needs: [determine-verify-scope]"
   assert_named_job_contains "$VV" \
     "$mutation_job" \
-    "$mutation_job skips only on documentation-only changes" \
-    "if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false'"
+    "$mutation_job uses fail-closed mutation scope gating" \
+    "if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false' && needs.determine-verify-scope.outputs.run_wallet_safety_mutation != 'false'"
   assert_named_job_not_contains "$VV" \
     "$mutation_job" \
     "$mutation_job leaves the map check to summary" \
@@ -2070,16 +2070,33 @@ for mutation_job in verify-vectors-mutation-binding verify-vectors-mutation-fee;
     "$mutation_job runs beside the vector lane, not after it" \
     "needs: [verify-vectors]"
 done
-# summary requires both mutation jobs and the mutation-map step outcome.
+# summary requires both mutation jobs and the mutation-map step outcome on full
+# runs, allows mutation-only skip on non-wallet-safety PRs (requiring vectors +
+# all three hardware emulators to succeed), and allows full skip only on
+# documentation-only changes.
 assert_named_job_step_contains_in_order "$VV" \
   "summary" \
   "Check results" \
-  "verify-vectors summary requires mutation proofs to pass, or to skip only on docs-only changes" \
+  "verify-vectors summary enforces all three fail-closed scope states" \
   '[ "$VERIFY_VECTORS_MUTATION_BINDING" == "success" ]' \
   '[ "$VERIFY_VECTORS_MUTATION_FEE" == "success" ]' \
   '[ "$DOWNLOAD_BINDING_REPORTS_OUTCOME" == "success" ]' \
   '[ "$DOWNLOAD_FEE_REPORTS_OUTCOME" == "success" ]' \
   '[ "$MUTATION_MAP_OUTCOME" == "success" ]' \
+  '[ "$RUN_VERIFY_VECTORS" != "false" ]' \
+  '[ "$RUN_WALLET_SAFETY_MUTATION" == "false" ]' \
+  '[ "$VERIFY_VECTORS" == "success" ]' \
+  '[ "$VERIFY_TREZOR_EMULATOR" == "success" ]' \
+  '[ "$VERIFY_LEDGER_EMULATOR" == "success" ]' \
+  '[ "$VERIFY_JADE_EMULATOR" == "success" ]' \
+  '[ "$VERIFY_VECTORS_MUTATION_BINDING" == "skipped" ]' \
+  '[ "$VERIFY_VECTORS_MUTATION_FEE" == "skipped" ]' \
+  '[ "$DOWNLOAD_BINDING_REPORTS_OUTCOME" == "skipped" ]' \
+  '[ "$DOWNLOAD_FEE_REPORTS_OUTCOME" == "skipped" ]' \
+  '[ "$MUTATION_MAP_OUTCOME" == "skipped" ]' \
+  '[ "$RUN_VERIFY_VECTORS" == "false" ]' \
+  '[ "$RUN_WALLET_SAFETY_MUTATION" == "false" ]' \
+  '[ "$VERIFY_VECTORS" == "skipped" ]' \
   '[ "$VERIFY_VECTORS_MUTATION_BINDING" == "skipped" ]' \
   '[ "$VERIFY_VECTORS_MUTATION_FEE" == "skipped" ]' \
   '[ "$DOWNLOAD_BINDING_REPORTS_OUTCOME" == "skipped" ]' \
@@ -3304,11 +3321,10 @@ assert_not_contains "$REPO_ROOT/.github/workflows/install-test.yml" \
   "install-test omits retired root frontend Dockerfile trigger" \
   "'Dockerfile'"
 
-# Section 6, option 2: these lanes do not re-run on push to main; the tree
-# that lands is the tree a green PR run proved, and the schedules re-prove
-# main. verify-vectors keeps its push trigger: funds-safety evidence is
-# required for landed main-branch commits (check-wallet-safety-classifier.mjs).
-for push_free_workflow in test.yml docker-build.yml install-test.yml; do
+# Section 6, option 2: these lanes do not re-run on push to main; with
+# forgejo-mq + block_on_outdated_branch + squash merge, the tree that lands is
+# the tree its green PR/MQ run already proved, and the schedules re-prove main.
+for push_free_workflow in test.yml docker-build.yml install-test.yml quality.yml verify-vectors.yml; do
   assert_no_push_to_main "$REPO_ROOT/.github/workflows/$push_free_workflow" \
     "$push_free_workflow does not re-run on push to main"
 done
@@ -3345,7 +3361,7 @@ assert_contains_in_order "$REPO_ROOT/.github/workflows/verify-vectors.yml" \
   "merge_group:" \
   "types: [checks_requested]" \
   "push:" \
-  "branches: [main, 'forgejo-mq/*']"
+  "branches: ['forgejo-mq/*']"
 
 assert_not_contains "$REPO_ROOT/.github/workflows/verify-vectors.yml" \
   "verify-vectors has no path-filter blind spots" \
@@ -3407,7 +3423,15 @@ for vendor in trezor ledger jade; do
 
   assert_named_job_contains "$VV" \
     "verify-${vendor}-emulator" \
-    "$vendor_title emulator remains dependent only on the base vector proof" \
+    "$vendor_title emulator depends only on the scope classifier" \
+    "needs: [determine-verify-scope]"
+  assert_named_job_contains "$VV" \
+    "verify-${vendor}-emulator" \
+    "$vendor_title emulator skips only on documentation-only changes" \
+    "if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false'"
+  assert_named_job_not_contains "$VV" \
+    "verify-${vendor}-emulator" \
+    "$vendor_title emulator runs beside the vector lane, not after it" \
     "needs: [verify-vectors]"
   assert_named_job_not_contains "$VV" \
     "verify-${vendor}-emulator" \
@@ -3555,6 +3579,7 @@ assert_contains_in_order "$VV" \
   "summary:" \
   "needs: [determine-verify-scope, verify-vectors, verify-vectors-mutation-binding, verify-vectors-mutation-fee, verify-trezor-emulator, verify-ledger-emulator, verify-jade-emulator]" \
   '${{ needs.determine-verify-scope.outputs.run_verify_vectors }}' \
+  '${{ needs.determine-verify-scope.outputs.run_wallet_safety_mutation }}' \
   '${{ needs.determine-verify-scope.result }}' \
   '${{ needs.verify-vectors.result }}' \
   '${{ needs.verify-vectors-mutation-binding.result }}' \
@@ -3570,10 +3595,11 @@ assert_named_job_not_contains "$VV" \
   "classify-hardware-emulator-shadow"
 
 assert_contains_in_order "$VV" \
-  "verify-vectors defines a documentation-only scope classifier job" \
+  "verify-vectors defines a scope classifier job for docs-only and mutation scoping" \
   "determine-verify-scope:" \
   "Determine Verify Vectors Scope" \
   "run_verify_vectors:" \
+  "run_wallet_safety_mutation:" \
   "Classify verify-vectors scope" \
   "scripts/ci/classify-verify-vectors-scope.sh" \
   "verify-vectors:" \
@@ -3907,11 +3933,11 @@ assert_occurrence_count "$QUALITY_WORKFLOW" \
   2
 
 assert_contains_in_order "$QUALITY_WORKFLOW" \
-  "quality runs on direct main pushes" \
+  "quality runs on merge-queue push branches and pull requests" \
   "on:" \
   "push:" \
   "branches:" \
-  "- main" \
+  "- 'forgejo-mq/*'" \
   "pull_request:"
 
 assert_contains_in_order "$QUALITY_WORKFLOW" \

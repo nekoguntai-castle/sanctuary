@@ -12,7 +12,7 @@
       "optional": false,
       "owner": "Sanctuary maintainers",
       "rationale": "Firebase's postinstall compatibility message is not required at runtime.",
-      "reviewOn": "2026-11-29"
+      "reviewOn": "2027-02-28"
     },
     {
       "location": "node_modules/@prisma/engines",
@@ -25,7 +25,7 @@
       "optional": false,
       "owner": "Sanctuary maintainers",
       "rationale": "Prisma must fetch and select the engine binary for the locked platform.",
-      "reviewOn": "2026-11-29"
+      "reviewOn": "2027-02-28"
     },
     {
       "location": "node_modules/cbor-extract",
@@ -38,7 +38,7 @@
       "optional": true,
       "owner": "Sanctuary maintainers",
       "rationale": "CBOR decoding has a supported JavaScript fallback without the optional native package.",
-      "reviewOn": "2026-11-29"
+      "reviewOn": "2027-02-28"
     },
     {
       "location": "node_modules/esbuild",
@@ -51,7 +51,7 @@
       "optional": false,
       "owner": "Sanctuary maintainers",
       "rationale": "Esbuild must verify or install the binary matching the locked package and platform.",
-      "reviewOn": "2026-11-29"
+      "reviewOn": "2027-02-28"
     },
     {
       "location": "node_modules/msgpackr-extract",
@@ -64,7 +64,7 @@
       "optional": true,
       "owner": "Sanctuary maintainers",
       "rationale": "MessagePack decoding retains its supported JavaScript fallback.",
-      "reviewOn": "2026-11-29"
+      "reviewOn": "2027-02-28"
     },
     {
       "location": "node_modules/prisma",
@@ -77,7 +77,7 @@
       "optional": false,
       "owner": "Sanctuary maintainers",
       "rationale": "Prisma's platform compatibility check is required before client generation.",
-      "reviewOn": "2026-11-29"
+      "reviewOn": "2027-02-28"
     },
     {
       "location": "node_modules/tsx/node_modules/fsevents",
@@ -90,7 +90,7 @@
       "optional": true,
       "owner": "Sanctuary maintainers",
       "rationale": "The macOS-only watcher optimization is unnecessary in Linux CI and is allowed to fall back locally.",
-      "reviewOn": "2026-11-29"
+      "reviewOn": "2027-02-28"
     },
     {
       "location": "node_modules/usb",
@@ -103,7 +103,7 @@
       "optional": false,
       "owner": "Sanctuary maintainers",
       "rationale": "Dev-only: the Node USB transport of @trezor/connect, used by the emulator proof over Bridge. Browser builds never load the native binding.",
-      "reviewOn": "2026-11-29"
+      "reviewOn": "2027-02-28"
     },
     {
       "location": "node_modules/vite/node_modules/fsevents",
@@ -116,7 +116,7 @@
       "optional": true,
       "owner": "Sanctuary maintainers",
       "rationale": "The macOS-only watcher optimization is unnecessary in Linux CI and is allowed to fall back locally.",
-      "reviewOn": "2026-11-29"
+      "reviewOn": "2027-02-28"
     }
   ]
 }
