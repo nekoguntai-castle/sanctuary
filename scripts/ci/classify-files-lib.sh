@@ -293,7 +293,7 @@ is_mutation_irrelevant_full_scan_trigger_file() {
     config/tooling/vitest.jade-emulator.config.ts|config/tooling/vitest.ledger-emulator.config.ts|config/tooling/vitest.trezor-emulator.config.ts)
       return 0
       ;;
-    scripts/ci/backend-coverage-merge.sh|scripts/ci/backend-coverage-shard.sh|scripts/ci/backend-coverage-shards.sh|scripts/ci/check-integration-db.mjs|scripts/ci/check-redis-service.mjs|scripts/ci/classify-integration-failure.sh|scripts/ci/integration-db-guard.mjs|scripts/ci/prepare-integration-db.sh|scripts/ci/resolve-postgres-service.sh|scripts/ci/resolve-redis-service.sh)
+    scripts/ci/backend-coverage-merge.sh|scripts/ci/backend-coverage-shard.sh|scripts/ci/backend-coverage-shards.sh|scripts/ci/backend-integration-shards.sh|scripts/ci/check-integration-db.mjs|scripts/ci/check-redis-service.mjs|scripts/ci/classify-integration-failure.sh|scripts/ci/integration-db-guard.mjs|scripts/ci/prepare-integration-db.sh|scripts/ci/resolve-postgres-service.sh|scripts/ci/resolve-redis-service.sh)
       return 0
       ;;
     scripts/ci/install-playwright-chromium.sh|scripts/ci/retry-playwright-infrastructure-failure.sh|scripts/ci/run-browser-e2e-subject.sh|scripts/ci/run-sandboxed-playwright.mjs|scripts/ci/lib/browser-container-security.mjs|scripts/lib/browser-sandbox-contract.mjs)
@@ -623,6 +623,7 @@ is_test_lane_infrastructure_file() {
     scripts/ci/backend-coverage-merge.sh|\
     scripts/ci/backend-coverage-shard.sh|\
     scripts/ci/backend-coverage-shards.sh|\
+    scripts/ci/backend-integration-shards.sh|\
     scripts/ci/bootstrap-node.sh|\
     scripts/ci/check-actions-cache-service.sh|\
     scripts/ci/action-runtime-workflow-guards.mjs|\

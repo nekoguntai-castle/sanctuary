@@ -426,10 +426,12 @@ jobs:
             fi
 
             # Collect every non-destructive group from
-            # backend-integration-groups.sh --groups and run them in one Vitest
-            # process against the single Postgres. The destructive operations
-            # proof runs last in a separate process because it intentionally
-            # drills full database restore behavior.
+            # backend-integration-groups.sh --groups and run them across two
+            # concurrent Vitest shards against isolated databases on the single
+            # Postgres service and isolated logical DBs on the single Redis
+            # service. The destructive operations proof runs last in a separate
+            # process against the base database because it intentionally drills
+            # full database restore behavior.
             specs=()
             destructive_specs=()
             destructive_group="ops-destructive"
@@ -454,7 +456,7 @@ jobs:
               exit 1
             fi
 
-            printf "Running %s backend integration spec(s) in the main vitest:\n" "${#specs[@]}"
+            printf "Running %s backend integration spec(s) across 2 concurrent shards:\n" "${#specs[@]}"
             printf "  %s\n" "${specs[@]}"
             printf "Running %s destructive backend integration spec(s) in a final vitest:\n" "${#destructive_specs[@]}"
             printf "  %s\n" "${destructive_specs[@]}"
@@ -486,13 +488,9 @@ jobs:
               attempt_log="$DIAGNOSTIC_DIR/backend-integration-attempt-${attempt}.log"
               printf "\n::group::backend integration (attempt %s/%s)\n" "$attempt" "$attempts"
               if {
-                   "${{ github.workspace }}/scripts/ci/prepare-integration-db.sh" \
-                   && "${{ github.workspace }}/scripts/ci/with-runner-lock.sh" node-toolchain \
-                        "${{ github.workspace }}/scripts/ci/retry-vitest-infrastructure-failure.sh" \
-                        "backend integration" \
-                        "${{ github.workspace }}/scripts/ci/time-command.sh" \
-                        "backend integration" \
-                        npm run test:run:ci -- "${specs[@]}" \
+                   SANCTUARY_INTEGRATION_ATTEMPT="$attempt" \
+                     "${{ github.workspace }}/scripts/ci/with-runner-lock.sh" node-toolchain \
+                     "${{ github.workspace }}/scripts/ci/backend-integration-shards.sh" "${specs[@]}" \
                    && "${{ github.workspace }}/scripts/ci/prepare-integration-db.sh" \
                    && "${{ github.workspace }}/scripts/ci/with-runner-lock.sh" node-toolchain \
                         "${{ github.workspace }}/scripts/ci/retry-vitest-infrastructure-failure.sh" \
@@ -1260,11 +1258,14 @@ jobs:
         env:
           VITE_API_URL: http://localhost:3001
 
-      # Three workers on Desktop Chromium: route-level regressions run at
-      # 1280x720 plus explicit 1920x1080/390x844 checks, and the visual
-      # consistency / contrast / drawer suites sweep desktop (1440) and narrow
-      # mobile viewports (640/390/320) explicitly (docs/reference/ci-cd-strategy.md).
-      # Running mobile-chrome duplicated 260 viewport-pinned tests at 2.75x DPR.
+      # Six workers on Desktop Chromium (matching the 6 concurrent browser
+      # contexts used by full-browser-e2e-tests inside the 4 vCPU / 4 GiB /
+      # 512 PID / 512 MiB /dev/shm sandbox container, where 3 workers showed
+      # nr_throttled=0): route-level regressions run at 1280x720 plus explicit
+      # 1920x1080/390x844 checks, and the visual consistency / contrast / drawer
+      # suites sweep desktop (1440) and narrow mobile viewports (640/390/320)
+      # explicitly (docs/reference/ci-cd-strategy.md). Running mobile-chrome
+      # duplicated 260 viewport-pinned tests at 2.75x DPR.
       - name: Run render regression E2E tests
         run: >
           scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/render-regression-e2e.log"
@@ -1273,7 +1274,7 @@ jobs:
           scripts/ci/retry-playwright-infrastructure-failure.sh "render regression E2E"
           scripts/ci/time-command.sh "render regression E2E"
           node scripts/ci/run-sandboxed-playwright.mjs --
-          npm run test:e2e -- --project=chromium --workers=3 tests/e2e/render-regression.spec.ts
+          npm run test:e2e -- --project=chromium --workers=6 tests/e2e/render-regression.spec.ts
         env:
           CI: 'true'
           NODE_ENV: test

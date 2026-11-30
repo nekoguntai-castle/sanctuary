@@ -25,6 +25,8 @@
     "backend unit coverage shard 4/4": { "warnSeconds": 240, "hardSeconds": 86400 },
     "backend coverage merge": { "warnSeconds": 60, "hardSeconds": 86400 },
     "backend integration": { "warnSeconds": 180, "hardSeconds": 360 },
+    "backend integration shard 1/2": { "warnSeconds": 180, "hardSeconds": 360 },
+    "backend integration shard 2/2": { "warnSeconds": 180, "hardSeconds": 360 },
     "backend integration destructive": { "warnSeconds": 30, "hardSeconds": 60 },
     "wallet-policy mutation proof": { "warnSeconds": 90, "hardSeconds": 86400 },
     "psbt-account-binding:browser mutation proof": { "warnSeconds": 240, "hardSeconds": 86400 },

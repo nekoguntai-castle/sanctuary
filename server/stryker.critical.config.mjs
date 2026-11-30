@@ -130,6 +130,9 @@ export default {
   incremental: false,
   // Saturate the mutation runner CPUs; default `cpus/2` left capacity idle.
   concurrency: 6,
+  // Give the Vitest dry run headroom above Stryker's 5-minute default when all
+  // four shards and E2E lanes contend for runner CPU concurrently.
+  dryRunTimeoutMinutes: 10,
   timeoutMS: 30000,
   timeoutFactor: 2,
 };

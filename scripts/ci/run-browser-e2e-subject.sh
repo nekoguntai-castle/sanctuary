@@ -10,9 +10,15 @@ cd "$PROJECT_ROOT"
   exit 1
 }
 
-readonly mocked_group_workers="${SANCTUARY_BROWSER_E2E_WORKERS:-4}"
+readonly mocked_group_workers="${SANCTUARY_BROWSER_E2E_WORKERS:-3}"
 if [[ ! "$mocked_group_workers" =~ ^[1-9][0-9]*$ ]]; then
   echo "SANCTUARY_BROWSER_E2E_WORKERS must be a positive integer (got: $mocked_group_workers)" >&2
+  exit 1
+fi
+
+readonly mocked_group_concurrency="${SANCTUARY_BROWSER_E2E_GROUP_CONCURRENCY:-2}"
+if [[ ! "$mocked_group_concurrency" =~ ^[1-9][0-9]*$ ]]; then
+  echo "SANCTUARY_BROWSER_E2E_GROUP_CONCURRENCY must be a positive integer (got: $mocked_group_concurrency)" >&2
   exit 1
 fi
 
@@ -31,53 +37,304 @@ group_uses_live_backend() {
   return 1
 }
 
+# Order mocked groups heaviest-first (longest processing time first) so the
+# slowest group never starts last as a tail straggler under bounded concurrency.
+# Any newly added group not listed here still runs right after.
+order_mocked_groups() {
+  local preferred group
+  local -a preferred_order=(
+    wallet-settings
+    wallet-create-import
+    wallet-journeys
+    wallet-send
+    admin-operations
+    wallet-dashboard
+    wallet-error-recovery
+  )
+  local -A remaining=()
+  for group in "$@"; do
+    remaining["$group"]=1
+  done
+  for preferred in "${preferred_order[@]}"; do
+    if [ -n "${remaining[$preferred]:-}" ]; then
+      printf '%s\n' "$preferred"
+      unset 'remaining[$preferred]'
+    fi
+  done
+  for group in "$@"; do
+    if [ -n "${remaining[$group]:-}" ]; then
+      printf '%s\n' "$group"
+    fi
+  done
+}
+
 run_browser_e2e_groups() {
   [[ -n ${SANCTUARY_PLAYWRIGHT_WS_ENDPOINT:-} ]] || {
     echo 'Browser E2E group runner requires SANCTUARY_PLAYWRIGHT_WS_ENDPOINT from the shared sandbox server' >&2
     exit 1
   }
 
-  # Playwright clears test-results/ before every group, which would leave only
-  # the last group's per-spec timing. Each group writes its own timing directory
-  # here instead, and the workflow uploads it on every run.
+  # Playwright clears outputDir before every run, which would clobber sibling
+  # groups' traces/reports under concurrent execution or drop earlier timing.
+  # Each group writes to its own timing, output, HTML, and JUnit locations.
   readonly timing_root="$PROJECT_ROOT/.tmp/ci-timing/browser"
 
-  local browser_group group_workers
+  local browser_group
   local completed_groups_file="${SANCTUARY_BROWSER_E2E_COMPLETED_GROUPS_FILE:-}"
   local -a browser_specs
+  local -a live_groups=()
+  local -a raw_mocked_groups=()
+  local -a mocked_groups=()
   while IFS= read -r browser_group; do
     if [ -n "$completed_groups_file" ] && [ -f "$completed_groups_file" ] \
       && grep -Fxq "$browser_group" "$completed_groups_file"; then
       printf 'Skipping already-completed browser-flow E2E group %s\n' "$browser_group"
       continue
     fi
-    echo "::group::Browser E2E ${browser_group}"
     mapfile -t browser_specs < <("$SCRIPT_DIR/browser-e2e-groups.sh" "$browser_group")
     if [ "${#browser_specs[@]}" -eq 0 ]; then
       echo "No browser-flow E2E specs found for ${browser_group}."
-      echo '::endgroup::'
       continue
     fi
 
     if group_uses_live_backend "${browser_specs[@]}"; then
-      group_workers=1
+      live_groups+=("$browser_group")
     else
-      group_workers="$mocked_group_workers"
+      raw_mocked_groups+=("$browser_group")
+    fi
+  done < <("$SCRIPT_DIR/browser-e2e-groups.sh" --groups)
+
+  # Live-backend groups always run alone with --workers=1 so shared backend
+  # state and auth rate limits cannot interfere with or be perturbed by peers.
+  if [ "${#live_groups[@]}" -gt 0 ]; then
+    for browser_group in "${live_groups[@]}"; do
+      echo "::group::Browser E2E ${browser_group}"
+      execute_browser_e2e_group "$browser_group" 1
+      if [ -n "$completed_groups_file" ]; then
+        printf '%s\n' "$browser_group" >> "$completed_groups_file"
+      fi
+      echo '::endgroup::'
+    done
+  fi
+
+  if [ "${#raw_mocked_groups[@]}" -eq 0 ]; then
+    return 0
+  fi
+
+  mapfile -t mocked_groups < <(order_mocked_groups "${raw_mocked_groups[@]}")
+
+  if [ "$mocked_group_concurrency" -eq 1 ] || [ "${#mocked_groups[@]}" -eq 1 ]; then
+    for browser_group in "${mocked_groups[@]}"; do
+      echo "::group::Browser E2E ${browser_group}"
+      execute_browser_e2e_group "$browser_group" "$mocked_group_workers"
+      if [ -n "$completed_groups_file" ]; then
+        printf '%s\n' "$browser_group" >> "$completed_groups_file"
+      fi
+      echo '::endgroup::'
+    done
+    return 0
+  fi
+
+  # Keep concurrent group workers in this step's process group (matching
+  # backend-coverage-shards.sh and backend-integration-shards.sh) so runner
+  # cancellation signals reach active workers cleanly without ad-hoc process
+  # signaling. Group logs and status markers live under the workspace-owned
+  # timing directory and are cleaned individually with rm -f (no rm -rf).
+  local group_log_dir="$timing_root/group-logs"
+  mkdir -p "$group_log_dir"
+  local -a active_pids=()
+  local -a active_groups=()
+  local -a active_logs=()
+  local -a active_statuses=()
+  local overall_status=0
+
+  flush_pending_group_logs() {
+    local pending_file pending_group
+    if [ -d "$group_log_dir" ]; then
+      for pending_file in "$group_log_dir"/*.log; do
+        [ -f "$pending_file" ] || continue
+        if [ -s "$pending_file" ]; then
+          pending_group="$(basename "$pending_file" .log)"
+          echo "::group::Browser E2E ${pending_group} (interrupted)"
+          cat "$pending_file"
+          echo '::endgroup::'
+        fi
+        rm -f "$pending_file" || true
+      done
+      for pending_file in "$group_log_dir"/*.status "$group_log_dir"/*.status.tmp; do
+        [ -f "$pending_file" ] || continue
+        rm -f "$pending_file" || true
+      done
+    fi
+  }
+
+  cleanup_mocked_groups() {
+    local exit_code=$?
+    trap - EXIT INT TERM HUP
+    if [ "${#active_pids[@]}" -gt 0 ]; then
+      wait "${active_pids[@]}" 2>/dev/null || true
+    fi
+    flush_pending_group_logs
+    rmdir "$group_log_dir" 2>/dev/null || true
+    exit "$exit_code"
+  }
+  trap cleanup_mocked_groups EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+
+  reap_one_mocked_group() {
+    local finished_pid='' finished_status=0 idx found_idx=-1
+    if [ "${BASH_VERSINFO[0]}" -gt 5 ] \
+      || { [ "${BASH_VERSINFO[0]}" -eq 5 ] && [ "${BASH_VERSINFO[1]}" -ge 1 ]; }; then
+      set +e
+      wait -n -p finished_pid "${active_pids[@]}"
+      finished_status=$?
+      set -e
+      for idx in "${!active_pids[@]}"; do
+        if [ "${active_pids[$idx]}" = "$finished_pid" ]; then
+          found_idx="$idx"
+          break
+        fi
+      done
+      if [ "$found_idx" -lt 0 ]; then
+        for idx in "${!active_pids[@]}"; do
+          if [ -f "${active_statuses[$idx]}" ]; then
+            found_idx="$idx"
+            finished_pid="${active_pids[$idx]}"
+            local fallback_status=0
+            set +e
+            wait "$finished_pid"
+            fallback_status=$?
+            set -e
+            if [ "$fallback_status" -eq 127 ]; then
+              fallback_status="$(cat "${active_statuses[$idx]}" 2>/dev/null || echo 1)"
+            fi
+            if [ "$finished_status" -eq 0 ] && [ "$fallback_status" -ne 0 ]; then
+              finished_status="$fallback_status"
+            fi
+            break
+          fi
+        done
+      fi
+    else
+      while [ "$found_idx" -lt 0 ]; do
+        for idx in "${!active_pids[@]}"; do
+          if [ -f "${active_statuses[$idx]}" ]; then
+            found_idx="$idx"
+            finished_pid="${active_pids[$idx]}"
+            set +e
+            wait "$finished_pid"
+            finished_status=$?
+            set -e
+            if [ "$finished_status" -eq 127 ]; then
+              finished_status="$(cat "${active_statuses[$idx]}" 2>/dev/null || echo 1)"
+            fi
+            break
+          fi
+        done
+        [ "$found_idx" -ge 0 ] || sleep 0.1
+      done
     fi
 
-    printf 'Running browser-flow E2E group %s (workers=%s):\n' "$browser_group" "$group_workers"
-    printf '  %s\n' "${browser_specs[@]}"
-    VITE_API_URL="${BROWSER_E2E_API_URL:?}" \
-      PLAYWRIGHT_TIMING_OUTPUT_DIR="$timing_root/$browser_group" \
-      "$SCRIPT_DIR/retry-playwright-infrastructure-failure.sh" "browser-flow E2E ${browser_group}" \
-        "$SCRIPT_DIR/time-command.sh" "browser-flow E2E ${browser_group}" \
-        node "$SCRIPT_DIR/run-sandboxed-playwright.mjs" -- \
-        npm run test:e2e -- --project=chromium --project=mobile-chrome "--workers=${group_workers}" "${browser_specs[@]}"
-    if [ -n "$completed_groups_file" ]; then
-      printf '%s\n' "$browser_group" >> "$completed_groups_file"
+    if [ "$found_idx" -lt 0 ]; then
+      echo "run-browser-e2e-subject: could not match reaped browser E2E worker pid (${finished_pid:-unknown}); failing closed" >&2
+      wait "${active_pids[@]}" 2>/dev/null || true
+      flush_pending_group_logs
+      active_pids=()
+      active_groups=()
+      active_logs=()
+      active_statuses=()
+      overall_status=1
+      return 0
     fi
+    local finished_group="${active_groups[$found_idx]}"
+    local finished_log="${active_logs[$found_idx]}"
+    local finished_status_file="${active_statuses[$found_idx]}"
+    unset 'active_pids[found_idx]' 'active_groups[found_idx]' 'active_logs[found_idx]' 'active_statuses[found_idx]'
+    if [ "${#active_pids[@]}" -gt 0 ]; then
+      active_pids=("${active_pids[@]}")
+      active_groups=("${active_groups[@]}")
+      active_logs=("${active_logs[@]}")
+      active_statuses=("${active_statuses[@]}")
+    else
+      active_pids=()
+      active_groups=()
+      active_logs=()
+      active_statuses=()
+    fi
+
+    echo "::group::Browser E2E ${finished_group}"
+    if [ -f "$finished_log" ]; then
+      cat "$finished_log"
+      rm -f "$finished_log"
+    fi
+    rm -f "$finished_status_file" "${finished_status_file}.tmp"
     echo '::endgroup::'
-  done < <("$SCRIPT_DIR/browser-e2e-groups.sh" --groups)
+
+    if [ "$finished_status" -eq 0 ]; then
+      # Parent-only append avoids concurrent write races on the checkpoint file.
+      if [ -n "$completed_groups_file" ]; then
+        printf '%s\n' "$finished_group" >> "$completed_groups_file"
+      fi
+    elif [ "$overall_status" -eq 0 ]; then
+      overall_status="$finished_status"
+    fi
+  }
+
+  printf 'Running %s route-mocked browser-flow E2E group(s) with group_concurrency=%s (workers=%s each)\n' \
+    "${#mocked_groups[@]}" "$mocked_group_concurrency" "$mocked_group_workers"
+
+  local group_log group_status
+  for browser_group in "${mocked_groups[@]}"; do
+    while [ "${#active_pids[@]}" -ge "$mocked_group_concurrency" ]; do
+      reap_one_mocked_group
+    done
+    if [ "$overall_status" -ne 0 ]; then
+      break
+    fi
+
+    group_log="$group_log_dir/${browser_group}.log"
+    group_status="$group_log_dir/${browser_group}.status"
+    rm -f "$group_log" "$group_status" "${group_status}.tmp"
+    (
+      worker_status=0
+      execute_browser_e2e_group "$browser_group" "$mocked_group_workers" || worker_status=$?
+      printf '%s\n' "$worker_status" >"${group_status}.tmp"
+      mv -f "${group_status}.tmp" "$group_status"
+      exit "$worker_status"
+    ) >"$group_log" 2>&1 &
+    active_pids+=("$!")
+    active_groups+=("$browser_group")
+    active_logs+=("$group_log")
+    active_statuses+=("$group_status")
+  done
+
+  while [ "${#active_pids[@]}" -gt 0 ]; do
+    reap_one_mocked_group
+  done
+
+  trap - EXIT INT TERM HUP
+  rmdir "$group_log_dir" 2>/dev/null || true
+  return "$overall_status"
+}
+
+execute_browser_e2e_group() {
+  local browser_group="$1"
+  local group_workers="$2"
+  local -a browser_specs
+  mapfile -t browser_specs < <("$SCRIPT_DIR/browser-e2e-groups.sh" "$browser_group")
+  printf 'Running browser-flow E2E group %s (workers=%s):\n' "$browser_group" "$group_workers"
+  printf '  %s\n' "${browser_specs[@]}"
+  VITE_API_URL="${BROWSER_E2E_API_URL:?}" \
+    PLAYWRIGHT_TIMING_OUTPUT_DIR="$timing_root/$browser_group" \
+    PLAYWRIGHT_OUTPUT_DIR="$PROJECT_ROOT/test-results/$browser_group" \
+    PLAYWRIGHT_HTML_REPORT="$PROJECT_ROOT/playwright-report/$browser_group" \
+    PLAYWRIGHT_JUNIT_OUTPUT_FILE="$PROJECT_ROOT/test-results/$browser_group/playwright-results.xml" \
+    "$SCRIPT_DIR/retry-playwright-infrastructure-failure.sh" "browser-flow E2E ${browser_group}" \
+      "$SCRIPT_DIR/time-command.sh" "browser-flow E2E ${browser_group}" \
+      node "$SCRIPT_DIR/run-sandboxed-playwright.mjs" -- \
+      npm run test:e2e -- --project=chromium --project=mobile-chrome "--workers=${group_workers}" "${browser_specs[@]}"
 }
 
 if [ "$#" -gt 0 ]; then
@@ -291,6 +548,7 @@ for outer_attempt in $(seq 1 "$outer_infra_attempts"); do
   SANCTUARY_PLAYWRIGHT_EXTERNAL_WEBSERVER=1 \
     PLAYWRIGHT_PORT="$preview_port" \
     SANCTUARY_BROWSER_E2E_WORKERS="$mocked_group_workers" \
+    SANCTUARY_BROWSER_E2E_GROUP_CONCURRENCY="$mocked_group_concurrency" \
     SANCTUARY_BROWSER_E2E_COMPLETED_GROUPS_FILE="$completed_groups_file" \
     node "$SCRIPT_DIR/run-sandboxed-playwright.mjs" -- \
     bash "$SCRIPT_DIR/run-browser-e2e-subject.sh" --run-groups \

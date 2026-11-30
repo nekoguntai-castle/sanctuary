@@ -99,6 +99,7 @@ async function waitForAdvisoryLockKey(prisma: PrismaClient, lockKey: string): Pr
       WHERE waiting_lock.locktype = 'advisory'
         AND waiting_lock.granted = false
         AND waiting_lock.objsubid = 1
+        AND activity.datname = current_database()
         AND waiting_lock.classid = (
           (hashtextextended(${lockKey}, 0) >> 32) & 4294967295
         )::oid

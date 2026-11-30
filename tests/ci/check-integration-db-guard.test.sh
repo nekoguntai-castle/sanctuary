@@ -74,6 +74,38 @@ grep -q 'integration-db-guard: refusing' <<< "$output" \
 grep -q 'postgres not ready' <<< "$output" \
   || fail "expected the guard-permitted attempt to reach the real connection probe, got: $output"
 
+# ensure-db also refuses a production host before any connection attempt...
+export DATABASE_URL='postgresql://u:p@prod-db.internal:5432/wallet'
+result="$(run_status_and_output node "$CHECK" ensure-db --name=sanctuary_test_shard_1)"
+status="$(head -1 <<< "$result")"
+output="$(tail -n +2 <<< "$result")"
+[ "$status" != "0" ] || fail "check-integration-db ensure-db accepted a production host"
+grep -q 'refusing to target integration database host "prod-db.internal"' <<< "$output" \
+  || fail "expected the guard message for ensure-db on a production host, got: $output"
+
+# ...and rejects malformed database names, bare --name, and positional args before connecting.
+export DATABASE_URL='postgresql://u:p@127.0.0.1:1/wallet'
+result="$(run_status_and_output node "$CHECK" ensure-db --name='bad-name;DROP')"
+status="$(head -1 <<< "$result")"
+output="$(tail -n +2 <<< "$result")"
+[ "$status" = "2" ] || fail "check-integration-db ensure-db expected exit 2 for invalid db name, got $status"
+grep -q 'invalid database name' <<< "$output" \
+  || fail "expected invalid database name error from ensure-db, got: $output"
+
+result="$(run_status_and_output node "$CHECK" ensure-db --name)"
+status="$(head -1 <<< "$result")"
+output="$(tail -n +2 <<< "$result")"
+[ "$status" = "2" ] || fail "check-integration-db ensure-db expected exit 2 for bare --name, got $status"
+grep -q 'invalid database name' <<< "$output" \
+  || fail "expected invalid database name error for bare --name, got: $output"
+
+result="$(run_status_and_output node "$CHECK" ensure-db --name foo)"
+status="$(head -1 <<< "$result")"
+output="$(tail -n +2 <<< "$result")"
+[ "$status" = "2" ] || fail "check-integration-db ensure-db expected exit 2 for positional arg after --name, got $status"
+grep -q 'unexpected positional argument' <<< "$output" \
+  || fail "expected unexpected positional argument error for --name foo, got: $output"
+
 # --- prepare-integration-db.sh -------------------------------------------
 
 # The migrate wrapper refuses before touching `prisma migrate deploy` or the

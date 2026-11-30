@@ -140,14 +140,63 @@ STUB
 set -euo pipefail
 label="$1"
 shift
-printf 'LABEL=%s TIMING=%s WS=%s CMD=%s\n' \
-  "$label" "${PLAYWRIGHT_TIMING_OUTPUT_DIR:-}" "${SANCTUARY_PLAYWRIGHT_WS_ENDPOINT:-}" "$*" \
+printf 'LABEL=%s TIMING=%s OUT=%s HTML=%s JUNIT=%s WS=%s CMD=%s\n' \
+  "$label" \
+  "${PLAYWRIGHT_TIMING_OUTPUT_DIR:-}" \
+  "${PLAYWRIGHT_OUTPUT_DIR:-}" \
+  "${PLAYWRIGHT_HTML_REPORT:-}" \
+  "${PLAYWRIGHT_JUNIT_OUTPUT_FILE:-}" \
+  "${SANCTUARY_PLAYWRIGHT_WS_ENDPOINT:-}" \
+  "$*" \
   >> "${STUB_CALLS_FILE:?}"
 exec "$@"
 STUB
   cat > "$fixture_dir/bin/node" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
+group_name="$(basename "${PLAYWRIGHT_OUTPUT_DIR:-unknown}")"
+if [ -n "${STUB_OVERLAP_DIR:-}" ]; then
+  : > "${STUB_OVERLAP_DIR}/started-${group_name}"
+  if [ "$group_name" = 'auth-wallet-live' ]; then
+    # Live group must finish before any mocked group starts.
+    sleep 0.15
+    if [ -e "${STUB_OVERLAP_DIR}/started-wallet-settings" ] \
+      || [ -e "${STUB_OVERLAP_DIR}/started-wallet-create-import" ]; then
+      echo 'live group overlapped a mocked group' >&2
+      exit 91
+    fi
+  elif [ "$group_name" = 'wallet-settings' ] || [ "$group_name" = 'wallet-create-import' ]; then
+    for _ in $(seq 100); do
+      if [ -e "${STUB_OVERLAP_DIR}/started-wallet-settings" ] \
+        && [ -e "${STUB_OVERLAP_DIR}/started-wallet-create-import" ]; then
+        break
+      fi
+      sleep 0.05
+    done
+    if [ ! -e "${STUB_OVERLAP_DIR}/started-wallet-settings" ] \
+      || [ ! -e "${STUB_OVERLAP_DIR}/started-wallet-create-import" ]; then
+      echo "mocked group ${group_name} did not overlap sibling" >&2
+      exit 90
+    fi
+  fi
+fi
+if [ -n "${STUB_HANG_GROUP:-}" ] && [ "$group_name" = "$STUB_HANG_GROUP" ]; then
+  echo "partial diagnostic before SIGTERM in ${group_name}"
+  : > "${STUB_OVERLAP_DIR}/hanging-${group_name}"
+  sleep 30
+  exit 0
+fi
+if [ "$group_name" = "${STUB_FAIL_GROUP:-}" ]; then
+  echo "simulated failure in ${group_name}" >&2
+  exit 17
+fi
+if [ -n "${STUB_FAIL_GROUP:-}" ] && [ "$group_name" = 'wallet-create-import' ]; then
+  # Keep the sibling running briefly so the failing group exits first.
+  sleep 0.2
+fi
+if [ -n "${STUB_OVERLAP_DIR:-}" ]; then
+  : > "${STUB_OVERLAP_DIR}/finished-${group_name}"
+fi
 exit 0
 STUB
   chmod +x \
@@ -175,24 +224,100 @@ STUB
     fi
   done
 
-  # Default worker counts: --workers=1 for live-backend groups, --workers=4 for
-  # 100% mocked groups, preserving per-group timing dirs and both projects.
+  # Invalid SANCTUARY_BROWSER_E2E_GROUP_CONCURRENCY values fail closed.
+  for bad_workers in 0 -1 abc; do
+    if PATH="$fixture_dir/bin:$PATH" SANCTUARY_CLEANUP_COORDINATED=1 \
+      SANCTUARY_BROWSER_E2E_GROUP_CONCURRENCY="$bad_workers" \
+      SANCTUARY_PLAYWRIGHT_WS_ENDPOINT='ws://127.0.0.1:42000/token' \
+      BROWSER_E2E_API_URL='http://localhost:3999/api/v1' \
+      bash "$fixture_dir/scripts/ci/run-browser-e2e-subject.sh" --run-groups >/dev/null 2>&1; then
+      fail "--run-groups accepted invalid SANCTUARY_BROWSER_E2E_GROUP_CONCURRENCY=${bad_workers}"
+    fi
+  done
+
+  # Default worker counts and concurrency: --workers=1 alone for live-backend
+  # groups, 2 concurrent mocked groups at --workers=3 each, with isolated
+  # per-group timing, output, HTML, and JUnit paths.
+  local overlap_dir="$fixture_dir/overlap-default"
+  mkdir -p "$overlap_dir"
   calls_file="$fixture_dir/calls-default.log"
   : > "$calls_file"
   PATH="$fixture_dir/bin:$PATH" \
     STUB_CALLS_FILE="$calls_file" \
+    STUB_OVERLAP_DIR="$overlap_dir" \
     SANCTUARY_CLEANUP_COORDINATED=1 \
     SANCTUARY_PLAYWRIGHT_WS_ENDPOINT='ws://127.0.0.1:42000/token' \
     BROWSER_E2E_API_URL='http://localhost:3999/api/v1' \
     bash "$fixture_dir/scripts/ci/run-browser-e2e-subject.sh" --run-groups >/dev/null
 
   group=auth-wallet-live
-  grep -Fq "LABEL=browser-flow E2E ${group} TIMING=${fixture_real}/.tmp/ci-timing/browser/${group} WS=ws://127.0.0.1:42000/token CMD=node ${fixture_real}/scripts/ci/run-sandboxed-playwright.mjs -- npm run test:e2e -- --project=chromium --project=mobile-chrome --workers=1 " "$calls_file" ||
-    fail "live-backend group ${group} did not keep --workers=1: $(cat "$calls_file")"
+  grep -Fq "LABEL=browser-flow E2E ${group} TIMING=${fixture_real}/.tmp/ci-timing/browser/${group} OUT=${fixture_real}/test-results/${group} HTML=${fixture_real}/playwright-report/${group} JUNIT=${fixture_real}/test-results/${group}/playwright-results.xml WS=ws://127.0.0.1:42000/token CMD=node ${fixture_real}/scripts/ci/run-sandboxed-playwright.mjs -- npm run test:e2e -- --project=chromium --project=mobile-chrome --workers=1 " "$calls_file" ||
+    fail "live-backend group ${group} did not keep --workers=1 and isolated output dirs: $(cat "$calls_file")"
   for group in admin-operations wallet-create-import wallet-journeys wallet-error-recovery wallet-send wallet-dashboard wallet-settings; do
-    grep -Fq "LABEL=browser-flow E2E ${group} TIMING=${fixture_real}/.tmp/ci-timing/browser/${group} WS=ws://127.0.0.1:42000/token CMD=node ${fixture_real}/scripts/ci/run-sandboxed-playwright.mjs -- npm run test:e2e -- --project=chromium --project=mobile-chrome --workers=4 " "$calls_file" ||
-      fail "mocked group ${group} did not run with --workers=4: $(cat "$calls_file")"
+    grep -Fq "LABEL=browser-flow E2E ${group} TIMING=${fixture_real}/.tmp/ci-timing/browser/${group} OUT=${fixture_real}/test-results/${group} HTML=${fixture_real}/playwright-report/${group} JUNIT=${fixture_real}/test-results/${group}/playwright-results.xml WS=ws://127.0.0.1:42000/token CMD=node ${fixture_real}/scripts/ci/run-sandboxed-playwright.mjs -- npm run test:e2e -- --project=chromium --project=mobile-chrome --workers=3 " "$calls_file" ||
+      fail "mocked group ${group} did not run with --workers=3 and isolated output dirs: $(cat "$calls_file")"
   done
+
+  # Failure in one concurrent mocked group stops launching remaining groups,
+  # awaits its running sibling, records only completed groups, and fails.
+  local fail_overlap_dir="$fixture_dir/overlap-fail"
+  local fail_completed="$fixture_dir/completed-fail.txt"
+  mkdir -p "$fail_overlap_dir"
+  : > "$fail_completed"
+  calls_file="$fixture_dir/calls-fail.log"
+  : > "$calls_file"
+  if PATH="$fixture_dir/bin:$PATH" \
+    STUB_CALLS_FILE="$calls_file" \
+    STUB_OVERLAP_DIR="$fail_overlap_dir" \
+    STUB_FAIL_GROUP='wallet-settings' \
+    SANCTUARY_CLEANUP_COORDINATED=1 \
+    SANCTUARY_PLAYWRIGHT_WS_ENDPOINT='ws://127.0.0.1:42000/token' \
+    SANCTUARY_BROWSER_E2E_COMPLETED_GROUPS_FILE="$fail_completed" \
+    BROWSER_E2E_API_URL='http://localhost:3999/api/v1' \
+    bash "$fixture_dir/scripts/ci/run-browser-e2e-subject.sh" --run-groups >/dev/null 2>&1; then
+    fail 'expected failing concurrent mocked group to exit non-zero'
+  fi
+  [ -e "$fail_overlap_dir/finished-wallet-create-import" ] ||
+    fail 'sibling mocked group was not awaited after wallet-settings failed'
+  grep -Fxq 'auth-wallet-live' "$fail_completed" ||
+    fail 'completed_groups_file missed auth-wallet-live after concurrent failure'
+  grep -Fxq 'wallet-create-import' "$fail_completed" ||
+    fail 'completed_groups_file missed passing sibling wallet-create-import'
+  ! grep -Fxq 'wallet-settings' "$fail_completed" ||
+    fail 'completed_groups_file wrongly recorded failing group wallet-settings'
+  ! grep -Eq '^LABEL=browser-flow E2E wallet-error-recovery ' "$calls_file" ||
+    fail 'unstarted tail group should not launch after concurrent failure'
+
+  # Process-group SIGTERM (how the runner cancels a step) during concurrent
+  # mocked execution exits 143, lets active children exit cleanly, and flushes
+  # buffered partial group logs so crash diagnostics survive.
+  local sig_dir="$fixture_dir/overlap-sigterm"
+  local sig_out="$fixture_dir/sigterm.out"
+  mkdir -p "$sig_dir"
+  calls_file="$fixture_dir/calls-sigterm.log"
+  : > "$calls_file"
+  if command -v setsid >/dev/null 2>&1; then
+    PATH="$fixture_dir/bin:$PATH" \
+      STUB_CALLS_FILE="$calls_file" \
+      STUB_OVERLAP_DIR="$sig_dir" \
+      STUB_HANG_GROUP='wallet-settings' \
+      SANCTUARY_CLEANUP_COORDINATED=1 \
+      SANCTUARY_PLAYWRIGHT_WS_ENDPOINT='ws://127.0.0.1:42000/token' \
+      BROWSER_E2E_API_URL='http://localhost:3999/api/v1' \
+      setsid bash "$fixture_dir/scripts/ci/run-browser-e2e-subject.sh" --run-groups >"$sig_out" 2>&1 &
+    local sig_pid=$!
+    for _ in $(seq 100); do
+      [ -e "$sig_dir/hanging-wallet-settings" ] && break
+      sleep 0.05
+    done
+    [ -e "$sig_dir/hanging-wallet-settings" ] || fail 'sigterm fixture never reached wallet-settings'
+    kill -TERM -- "-$sig_pid"
+    local sig_status=0
+    wait "$sig_pid" || sig_status=$?
+    [ "$sig_status" -eq 143 ] || fail "expected SIGTERM exit 143, got ${sig_status}: $(cat "$sig_out")"
+    grep -Fq 'partial diagnostic before SIGTERM in wallet-settings' "$sig_out" ||
+      fail "SIGTERM cleanup did not flush buffered group log: $(cat "$sig_out")"
+  fi
 
   # A mocked group that starts referencing BROWSER_E2E_FIXTURES automatically
   # falls back to --workers=1, and SANCTUARY_BROWSER_E2E_WORKERS overrides the

@@ -69,6 +69,13 @@ test('retains HTML for local full runs but not numbered shards', () => {
   }
 });
 
+test('gives the initial dry run headroom above Stryker default under CI load', () => {
+  assert.ok(
+    Number.isFinite(criticalConfig.dryRunTimeoutMinutes) && criticalConfig.dryRunTimeoutMinutes >= 10,
+    `expected dryRunTimeoutMinutes >= 10, got ${criticalConfig.dryRunTimeoutMinutes}`,
+  );
+});
+
 test('wires the resolved shard into the reporter policy', () => {
   const script = [
     "import config from './server/stryker.critical.config.mjs';",

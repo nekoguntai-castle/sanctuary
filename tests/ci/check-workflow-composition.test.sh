@@ -2437,16 +2437,26 @@ assert_contains_in_order "$TEST_WORKFLOW" \
   "scripts/ci/resolve-redis-service.sh" \
   'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/integration-tests.log"' \
   "scripts/ci/backend-integration-groups.sh" \
-  "scripts/ci/prepare-integration-db.sh" \
+  'SANCTUARY_INTEGRATION_ATTEMPT="$attempt"' \
   "scripts/ci/with-runner-lock.sh" \
+  "scripts/ci/backend-integration-shards.sh" \
+  "scripts/ci/prepare-integration-db.sh" \
   "scripts/ci/retry-vitest-infrastructure-failure.sh" \
-  "backend integration" \
+  "backend integration destructive" \
   "scripts/ci/time-command.sh" \
-  'npm run test:run:ci -- "${specs[@]}"' \
+  'npm run test:run:ci -- "${destructive_specs[@]}"' \
   "Write backend integration diagnostic summary" \
   'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Backend Integration"' \
   "Upload backend integration diagnostics" \
   "ci-diagnostics-backend-integration"
+
+assert_contains_in_order "$REPO_ROOT/scripts/ci/backend-integration-shards.sh" \
+  "backend integration shards runner prepares isolated databases and retries Vitest infrastructure failures" \
+  'check-integration-db.mjs" ensure-db' \
+  'npm run test:run:ci -- "--shard=$3/$4" "--outputFile.junit=$6"' \
+  'prepare-integration-db.sh' \
+  'retry-vitest-infrastructure-failure.sh' \
+  'time-command.sh'
 
 assert_contains_in_order "$TEST_WORKFLOW" \
   "full backend integration requires its pinned Redis proof" \
@@ -2460,7 +2470,7 @@ assert_contains_in_order "$TEST_WORKFLOW" \
   'REDIS_PASSWORD: sanctuary-redis-ci-${{ github.run_id }}-${{ github.run_attempt }}-full-integration' \
   "scripts/ci/resolve-redis-service.sh" \
   "SANCTUARY_REQUIRE_REDIS_INTEGRATION: 'true'" \
-  'npm run test:run:ci -- "${specs[@]}"'
+  'scripts/ci/backend-integration-shards.sh" "${specs[@]}"'
 
 assert_contains_in_order "$TEST_WORKFLOW" \
   "browser uses the verified Redis resolver" \
@@ -2657,7 +2667,7 @@ assert_contains_in_order "$TEST_WORKFLOW" \
   'scripts/ci/retry-playwright-infrastructure-failure.sh "render regression E2E"' \
   'scripts/ci/time-command.sh "render regression E2E"' \
   "node scripts/ci/run-sandboxed-playwright.mjs --" \
-  "npm run test:e2e -- --project=chromium --workers=3 tests/e2e/render-regression.spec.ts" \
+  "npm run test:e2e -- --project=chromium --workers=6 tests/e2e/render-regression.spec.ts" \
   "Write render E2E diagnostic summary" \
   'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Render E2E"' \
   "Upload render E2E diagnostics" \
@@ -2868,16 +2878,28 @@ assert_contains_in_order "$BROWSER_E2E_SUBJECT" \
   'bash "$SCRIPT_DIR/run-browser-e2e-subject.sh" --run-groups'
 
 assert_contains_in_order "$REPO_ROOT/config/tooling/playwright.config.ts" \
-  "Playwright config allows skipping webServer for an externally managed preview server" \
+  "Playwright config allows per-group output isolation and skipping webServer for an externally managed preview server" \
+  "process.env.PLAYWRIGHT_OUTPUT_DIR" \
+  "PLAYWRIGHT_OUTPUT_DIR === repoRoot" \
+  "process.env.PLAYWRIGHT_HTML_REPORT" \
+  "PLAYWRIGHT_HTML_REPORT === repoRoot" \
+  "process.env.PLAYWRIGHT_JUNIT_OUTPUT_FILE" \
   "process.env.SANCTUARY_PLAYWRIGHT_EXTERNAL_WEBSERVER === '1'" \
   'npm run preview -- --port ${PLAYWRIGHT_PORT}'
+
+assert_contains_in_order "$BROWSER_E2E_SUBJECT" \
+  "browser E2E subject isolates per-group Playwright artifacts under concurrent mocked execution" \
+  'SANCTUARY_BROWSER_E2E_GROUP_CONCURRENCY:-2' \
+  'PLAYWRIGHT_OUTPUT_DIR="$PROJECT_ROOT/test-results/$browser_group"' \
+  'PLAYWRIGHT_HTML_REPORT="$PROJECT_ROOT/playwright-report/$browser_group"' \
+  'PLAYWRIGHT_JUNIT_OUTPUT_FILE="$PROJECT_ROOT/test-results/$browser_group/playwright-results.xml"'
 
 assert_contains_in_order "$TEST_WORKFLOW" \
   "full render Playwright infrastructure retry" \
   'scripts/ci/retry-playwright-infrastructure-failure.sh "render regression E2E"' \
   'scripts/ci/time-command.sh "render regression E2E"' \
   "node scripts/ci/run-sandboxed-playwright.mjs --" \
-  "npm run test:e2e -- --project=chromium --workers=3 tests/e2e/render-regression.spec.ts"
+  "npm run test:e2e -- --project=chromium --workers=6 tests/e2e/render-regression.spec.ts"
 
 assert_named_job_not_contains "$TEST_WORKFLOW" \
   "full-render-e2e-tests" \
@@ -2901,13 +2923,13 @@ for cached_setup_job in full-frontend-typechecks full-frontend-coverage-merge \
     "setup-server-dependencies.sh"
 done
 
-# The render routes are independent and run against a mocked API; one worker
-# took 12-15 minutes on idle 16-core hosts (R1 of
-# tasks/ci-speedup-analysis-2026-09-29.md).
+# The render routes are independent and run against a mocked API; six workers
+# on Desktop Chromium stay within the 4 vCPU / 4 GiB / 512 PID / 512 MiB
+# /dev/shm sandbox container where three workers showed nr_throttled=0.
 assert_named_job_contains "$TEST_WORKFLOW" \
   "full-render-e2e-tests" \
-  "render E2E runs three Playwright workers" \
-  "--workers=3"
+  "render E2E runs six Playwright workers" \
+  "--workers=6"
 
 assert_contains_in_order "$TEST_WORKFLOW" \
   "full frontend coverage single-job chain" \

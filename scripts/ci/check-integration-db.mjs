@@ -5,16 +5,19 @@
 // soon as Postgres accepts connections, which can precede the database being
 // usable for `prisma migrate deploy`. The result is a race where migrate exits
 // 0 but the schema is absent at test time (`table public.users does not
-// exist`). This helper provides two primitives used by
+// exist`). This helper provides three primitives used by
 // `scripts/ci/prepare-integration-db.sh` and the integration test step:
 //
-//   node check-integration-db.mjs wait   [--timeout=90]
-//   node check-integration-db.mjs assert [--table=users]
+//   node check-integration-db.mjs wait      [--timeout=90]
+//   node check-integration-db.mjs assert    [--table=users]
+//   node check-integration-db.mjs ensure-db --name=<db_name>
 //
-// `wait`   blocks until a real `SELECT 1` succeeds (or times out).
-// `assert` exits non-zero (with a clear ::error::) if `public.<table>` is
-//          missing — i.e. migrations did not land on the database the tests
-//          will actually connect to.
+// `wait`      blocks until a real `SELECT 1` succeeds (or times out).
+// `assert`    exits non-zero (with a clear ::error::) if `public.<table>` is
+//             missing — i.e. migrations did not land on the database the tests
+//             will actually connect to.
+// `ensure-db` creates an isolated test database (such as a shard database) on
+//             the guarded Postgres server when it does not already exist.
 //
 // The database URL is resolved exactly like the integration tests
 // (`server/tests/integration/repositories/setup/database.ts`):
@@ -24,13 +27,15 @@
 import { assertAllowedIntegrationDbTarget } from './integration-db-guard.mjs';
 
 function parseArgs(argv) {
-  const out = {};
+  const out = { _: [] };
   for (const arg of argv) {
     const match = arg.match(/^--([^=]+)=(.*)$/);
     if (match) {
       out[match[1]] = match[2];
     } else if (arg.startsWith('--')) {
       out[arg.slice(2)] = true;
+    } else {
+      out._.push(arg);
     }
   }
   return out;
@@ -131,6 +136,55 @@ async function assertTable(url, table) {
   }
 }
 
+async function ensureDatabase(url, name) {
+  if (!/^[a-z][a-z0-9_]{0,62}$/.test(name)) {
+    console.error(
+      `::error::check-integration-db: invalid database name "${name}" (expected ^[a-z][a-z0-9_]{0,62}$)`
+    );
+    process.exit(2);
+  }
+  let client;
+  try {
+    client = await connectClient(url);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(
+      `::error::check-integration-db: cannot connect at ${redact(url)}: ${message}`
+    );
+    process.exit(1);
+  }
+  try {
+    const { rows } = await client.query('SELECT 1 FROM pg_database WHERE datname = $1', [name]);
+    if (rows.length === 0) {
+      try {
+        await client.query(`CREATE DATABASE "${name}"`);
+        console.log(`check-integration-db: created database ${name} at ${redact(url)}`);
+      } catch (error) {
+        if (
+          error &&
+          typeof error === 'object' &&
+          'code' in error &&
+          (error.code === '42P04' || error.code === '23505')
+        ) {
+          console.log(`check-integration-db: database ${name} already exists at ${redact(url)}`);
+        } else {
+          throw error;
+        }
+      }
+    } else {
+      console.log(`check-integration-db: database ${name} already exists at ${redact(url)}`);
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(
+      `::error::check-integration-db: failed to ensure database ${name} at ${redact(url)}: ${message}`
+    );
+    process.exit(1);
+  } finally {
+    await client.end().catch(() => {});
+  }
+}
+
 const args = parseArgs(process.argv.slice(3));
 const command = process.argv[2];
 const url = resolveUrl();
@@ -139,7 +193,17 @@ if (command === 'wait') {
   await waitReady(url, Number(args.timeout ?? 90));
 } else if (command === 'assert') {
   await assertTable(url, String(args.table ?? 'users'));
+} else if (command === 'ensure-db') {
+  if (args._.length > 0) {
+    console.error(
+      `::error::check-integration-db: unexpected positional argument(s) for ensure-db: ${args._.join(' ')} (use --name=<db>)`
+    );
+    process.exit(2);
+  }
+  await ensureDatabase(url, typeof args.name === 'string' ? args.name : '');
 } else {
-  console.error('Usage: check-integration-db.mjs <wait|assert> [--timeout=N] [--table=NAME]');
+  console.error(
+    'Usage: check-integration-db.mjs <wait|assert|ensure-db> [--timeout=N] [--table=NAME] [--name=DB]'
+  );
   process.exit(2);
 }

@@ -639,7 +639,12 @@ test.describe("Send transaction flow", () => {
     await main.getByRole("button", { name: "Sweep" }).click();
 
     // Type selection auto-advances to outputs step
-    await expect(main.getByText("Sweep")).toBeVisible();
+    await expect(
+      main.getByRole("heading", { name: "Sweep", exact: true }),
+    ).toBeVisible();
+    await expect(
+      main.getByText("Sweep all funds to a destination"),
+    ).toBeVisible();
 
     expect(unhandledRequests).toEqual([]);
   });
@@ -935,7 +940,6 @@ test.describe("Send transaction flow", () => {
     await expect(
       main
         .getByText(/not authorized|cannot send|permission/i)
-        .or(page.locator(`[href*="wallets/${WALLET_ID}"]`))
         .or(main.getByRole("heading", { name: WALLET.name })),
     ).toBeVisible({ timeout: 5000 });
   });

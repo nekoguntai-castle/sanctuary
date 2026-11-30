@@ -369,6 +369,7 @@ async function waitForOwnershipFenceWaiters(
       SELECT COUNT(*) AS count
       FROM pg_stat_activity
       WHERE pid <> pg_backend_pid()
+        AND datname = current_database()
         AND wait_event_type = 'Lock'
         AND query LIKE '%UPDATE "wallets" SET "updatedAt" = "updatedAt"%'
     `;
