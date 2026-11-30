@@ -11,7 +11,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-SHARD_TOTAL=4
+SHARD_TOTAL=6
 log_dir="${DIAGNOSTIC_DIR:-.tmp/ci-diagnostics/frontend-coverage-merge}"
 
 # The shard processes stay in this step's process group, so a signal the

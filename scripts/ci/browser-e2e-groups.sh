@@ -3,7 +3,7 @@ set -euo pipefail
 
 readonly RENDER_SPEC='tests/e2e/render-regression.spec.ts'
 readonly GROUP_ADMIN_OPERATIONS='admin-operations'
-readonly GROUP_AUTH_ACCESSIBILITY='auth-accessibility'
+readonly GROUP_AUTH_WALLET_LIVE='auth-wallet-live'
 readonly GROUP_WALLET_CREATE_IMPORT='wallet-create-import'
 readonly GROUP_WALLET_JOURNEYS='wallet-journeys'
 readonly GROUP_WALLET_ERROR_RECOVERY='wallet-error-recovery'
@@ -14,7 +14,7 @@ readonly GROUP_WALLET_SETTINGS='wallet-settings'
 list_groups() {
   printf '%s\n' \
     "$GROUP_ADMIN_OPERATIONS" \
-    "$GROUP_AUTH_ACCESSIBILITY" \
+    "$GROUP_AUTH_WALLET_LIVE" \
     "$GROUP_WALLET_CREATE_IMPORT" \
     "$GROUP_WALLET_JOURNEYS" \
     "$GROUP_WALLET_ERROR_RECOVERY" \
@@ -33,10 +33,12 @@ list_group_specs() {
         tests/e2e/admin-drafts-smoke.spec.ts \
         tests/e2e/admin-operations.spec.ts
       ;;
-    "$GROUP_AUTH_ACCESSIBILITY")
+    # Isolate the only two live-backend specs in their own group so only this
+    # group needs --workers=1 while all seven route-mocked groups run in parallel.
+    "$GROUP_AUTH_WALLET_LIVE")
       printf '%s\n' \
-        tests/e2e/accessibility.spec.ts \
-        tests/e2e/auth.spec.ts
+        tests/e2e/auth.spec.ts \
+        tests/e2e/wallet.spec.ts
       ;;
     "$GROUP_WALLET_CREATE_IMPORT")
       printf '%s\n' \
@@ -67,10 +69,10 @@ list_group_specs() {
       ;;
     "$GROUP_WALLET_SETTINGS")
       printf '%s\n' \
+        tests/e2e/accessibility.spec.ts \
         tests/e2e/node-status-card-responsive.spec.ts \
         tests/e2e/settings-persistence.spec.ts \
-        tests/e2e/wallet-sharing-privacy.spec.ts \
-        tests/e2e/wallet.spec.ts
+        tests/e2e/wallet-sharing-privacy.spec.ts
       ;;
     *)
       echo "Unknown browser E2E group: ${1:-}" >&2

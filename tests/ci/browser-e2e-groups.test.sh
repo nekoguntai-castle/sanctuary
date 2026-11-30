@@ -175,7 +175,7 @@ STUB
     fi
   done
 
-  # Default worker counts: --workers=1 for live-backend groups, --workers=3 for
+  # Default worker counts: --workers=1 for live-backend groups, --workers=4 for
   # 100% mocked groups, preserving per-group timing dirs and both projects.
   calls_file="$fixture_dir/calls-default.log"
   : > "$calls_file"
@@ -186,13 +186,12 @@ STUB
     BROWSER_E2E_API_URL='http://localhost:3999/api/v1' \
     bash "$fixture_dir/scripts/ci/run-browser-e2e-subject.sh" --run-groups >/dev/null
 
-  for group in auth-accessibility wallet-settings; do
-    grep -Fq "LABEL=browser-flow E2E ${group} TIMING=${fixture_real}/.tmp/ci-timing/browser/${group} WS=ws://127.0.0.1:42000/token CMD=node ${fixture_real}/scripts/ci/run-sandboxed-playwright.mjs -- npm run test:e2e -- --project=chromium --project=mobile-chrome --workers=1 " "$calls_file" ||
-      fail "live-backend group ${group} did not keep --workers=1: $(cat "$calls_file")"
-  done
-  for group in admin-operations wallet-create-import wallet-journeys wallet-error-recovery wallet-send wallet-dashboard; do
-    grep -Fq "LABEL=browser-flow E2E ${group} TIMING=${fixture_real}/.tmp/ci-timing/browser/${group} WS=ws://127.0.0.1:42000/token CMD=node ${fixture_real}/scripts/ci/run-sandboxed-playwright.mjs -- npm run test:e2e -- --project=chromium --project=mobile-chrome --workers=3 " "$calls_file" ||
-      fail "mocked group ${group} did not run with --workers=3: $(cat "$calls_file")"
+  group=auth-wallet-live
+  grep -Fq "LABEL=browser-flow E2E ${group} TIMING=${fixture_real}/.tmp/ci-timing/browser/${group} WS=ws://127.0.0.1:42000/token CMD=node ${fixture_real}/scripts/ci/run-sandboxed-playwright.mjs -- npm run test:e2e -- --project=chromium --project=mobile-chrome --workers=1 " "$calls_file" ||
+    fail "live-backend group ${group} did not keep --workers=1: $(cat "$calls_file")"
+  for group in admin-operations wallet-create-import wallet-journeys wallet-error-recovery wallet-send wallet-dashboard wallet-settings; do
+    grep -Fq "LABEL=browser-flow E2E ${group} TIMING=${fixture_real}/.tmp/ci-timing/browser/${group} WS=ws://127.0.0.1:42000/token CMD=node ${fixture_real}/scripts/ci/run-sandboxed-playwright.mjs -- npm run test:e2e -- --project=chromium --project=mobile-chrome --workers=4 " "$calls_file" ||
+      fail "mocked group ${group} did not run with --workers=4: $(cat "$calls_file")"
   done
 
   # A mocked group that starts referencing BROWSER_E2E_FIXTURES automatically
@@ -217,7 +216,7 @@ STUB
 
   # Resume checkpoint skips already-completed groups and appends remaining ones.
   completed_file="$fixture_dir/completed-groups.txt"
-  printf 'admin-operations\nauth-accessibility\n' > "$completed_file"
+  printf 'admin-operations\nauth-wallet-live\n' > "$completed_file"
   calls_file="$fixture_dir/calls-resume.log"
   : > "$calls_file"
   PATH="$fixture_dir/bin:$PATH" \
@@ -228,7 +227,7 @@ STUB
     BROWSER_E2E_API_URL='http://localhost:3999/api/v1' \
     bash "$fixture_dir/scripts/ci/run-browser-e2e-subject.sh" --run-groups >/dev/null
 
-  ! grep -Eq '^LABEL=browser-flow E2E (admin-operations|auth-accessibility) ' "$calls_file" ||
+  ! grep -Eq '^LABEL=browser-flow E2E (admin-operations|auth-wallet-live) ' "$calls_file" ||
     fail "resume checkpoint re-ran already-completed groups"
   grep -Eq '^LABEL=browser-flow E2E wallet-create-import ' "$calls_file" ||
     fail "resume checkpoint did not run remaining groups"
@@ -244,7 +243,7 @@ main() {
   "$GROUP_SCRIPT" --check
   groups="$("$GROUP_SCRIPT" --groups)"
 
-  [ "$groups" = $'admin-operations\nauth-accessibility\nwallet-create-import\nwallet-journeys\nwallet-error-recovery\nwallet-send\nwallet-dashboard\nwallet-settings' ] ||
+  [ "$groups" = $'admin-operations\nauth-wallet-live\nwallet-create-import\nwallet-journeys\nwallet-error-recovery\nwallet-send\nwallet-dashboard\nwallet-settings' ] ||
     fail "unexpected browser E2E groups: $(tr '\n' ' ' <<< "$groups")"
 
   # The splits follow spec time measured in docs/plans/browser-e2e-group-split.md
@@ -252,8 +251,8 @@ main() {
   # co-scheduled host.
   assert_group_specs admin-operations \
     tests/e2e/admin-drafts-smoke.spec.ts tests/e2e/admin-operations.spec.ts
-  assert_group_specs auth-accessibility \
-    tests/e2e/accessibility.spec.ts tests/e2e/auth.spec.ts
+  assert_group_specs auth-wallet-live \
+    tests/e2e/auth.spec.ts tests/e2e/wallet.spec.ts
   assert_group_specs wallet-create-import \
     tests/e2e/create-wallet-flow.spec.ts tests/e2e/import-wallet-flow.spec.ts
   assert_group_specs wallet-journeys \
@@ -264,8 +263,8 @@ main() {
     tests/e2e/console-drawer-smoke.spec.ts tests/e2e/dashboard-price-blocks.spec.ts \
     tests/e2e/network-sync-toggle-dark.spec.ts tests/e2e/wallet-sync-tooltip.spec.ts
   assert_group_specs wallet-settings \
-    tests/e2e/node-status-card-responsive.spec.ts tests/e2e/settings-persistence.spec.ts \
-    tests/e2e/wallet-sharing-privacy.spec.ts tests/e2e/wallet.spec.ts
+    tests/e2e/accessibility.spec.ts tests/e2e/node-status-card-responsive.spec.ts \
+    tests/e2e/settings-persistence.spec.ts tests/e2e/wallet-sharing-privacy.spec.ts
 
   # time-command.sh treats a label with no budget entry as unbudgeted, so a
   # group without one would silently lose its hard limit.

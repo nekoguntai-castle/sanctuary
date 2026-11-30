@@ -10,7 +10,7 @@ cd "$PROJECT_ROOT"
   exit 1
 }
 
-readonly mocked_group_workers="${SANCTUARY_BROWSER_E2E_WORKERS:-3}"
+readonly mocked_group_workers="${SANCTUARY_BROWSER_E2E_WORKERS:-4}"
 if [[ ! "$mocked_group_workers" =~ ^[1-9][0-9]*$ ]]; then
   echo "SANCTUARY_BROWSER_E2E_WORKERS must be a positive integer (got: $mocked_group_workers)" >&2
   exit 1

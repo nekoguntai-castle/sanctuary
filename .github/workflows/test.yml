@@ -88,7 +88,7 @@ jobs:
     name: Quick Critical Mutation Configuration
     # The exhaustive full mutation gate is the single pre-merge execution.
     # This quick lane only proves that its shard/configuration contract loads,
-    # avoiding a second three-runner Stryker pass for the same pull request.
+    # avoiding a second four-runner Stryker pass for the same pull request.
     if: >-
       github.event_name == 'pull_request' &&
       needs.detect-changes.outputs.full_scan != 'true' &&
@@ -654,7 +654,7 @@ jobs:
           scripts/ci/time-command.sh "frontend coverage verifier npm ci"
           bash scripts/ci/setup-verifier-test-dependencies.sh
 
-      # The four logical shards run as concurrent processes in this one job;
+      # The six logical shards run as concurrent processes in this one job;
       # each keeps its single-worker contract, report directory, blob and
       # log (scripts/ci/frontend-coverage-shards.sh). Separate matrix jobs
       # lost the gain to runner queueing (PR #884). Nothing is removed and
@@ -667,27 +667,31 @@ jobs:
 
       - name: Verify frontend coverage blobs
         run: |
-          test -s .vitest-reports/blob-1-4.json
-          test -s .vitest-reports/blob-2-4.json
-          test -s .vitest-reports/blob-3-4.json
-          test -s .vitest-reports/blob-4-4.json
+          test -s .vitest-reports/blob-1-6.json
+          test -s .vitest-reports/blob-2-6.json
+          test -s .vitest-reports/blob-3-6.json
+          test -s .vitest-reports/blob-4-6.json
+          test -s .vitest-reports/blob-5-6.json
+          test -s .vitest-reports/blob-6-6.json
 
       - name: Upload frontend coverage shard evidence
         if: always()
         uses: ./.github/actions/upload-artifact
         with:
           name: frontend-coverage-blobs
-          path: .vitest-reports/blob-*-4.json
+          path: .vitest-reports/blob-*-6.json
           if-no-files-found: error
           include-hidden-files: true
           retention-days: 14
 
-      - name: Verify all four frontend coverage shards are present
+      - name: Verify all six frontend coverage shards are present
         run: |
-          test -s .vitest-reports/blob-1-4.json
-          test -s .vitest-reports/blob-2-4.json
-          test -s .vitest-reports/blob-3-4.json
-          test -s .vitest-reports/blob-4-4.json
+          test -s .vitest-reports/blob-1-6.json
+          test -s .vitest-reports/blob-2-6.json
+          test -s .vitest-reports/blob-3-6.json
+          test -s .vitest-reports/blob-4-6.json
+          test -s .vitest-reports/blob-5-6.json
+          test -s .vitest-reports/blob-6-6.json
 
       - name: Merge frontend coverage (threshold-enforced)
         run: >
@@ -910,7 +914,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     env:
       DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/critical-mutation-shard-${{ matrix.shard }}
       MUTATION_SHARD: ${{ matrix.shard }}
@@ -1414,8 +1418,16 @@ jobs:
           name: critical-mutation-report-shard-3
           path: server/reports/mutation/
 
+      - name: Download critical mutation shard 4 report
+        if: needs.full-critical-mutation-shards.result == 'success'
+        continue-on-error: true
+        uses: ./.github/actions/download-artifact
+        with:
+          name: critical-mutation-report-shard-4
+          path: server/reports/mutation/
+
       # Any failure above (checkout, toolchain, a missing report) surfaces here:
-      # the merge reads all three reports, so the gate fails closed.
+      # the merge reads all four reports, so the gate fails closed.
       - name: Merge critical mutation shard reports and run gate
         id: critical_mutation_gate
         if: always() && needs.full-critical-mutation-shards.result == 'success'

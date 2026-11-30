@@ -575,10 +575,12 @@ jobs:
     steps:
       - run: |
           npm run test:coverage:shards
-          test -s .vitest-reports/blob-1-4.json
-          test -s .vitest-reports/blob-2-4.json
-          test -s .vitest-reports/blob-3-4.json
-          test -s .vitest-reports/blob-4-4.json
+          test -s .vitest-reports/blob-1-6.json
+          test -s .vitest-reports/blob-2-6.json
+          test -s .vitest-reports/blob-3-6.json
+          test -s .vitest-reports/blob-4-6.json
+          test -s .vitest-reports/blob-5-6.json
+          test -s .vitest-reports/blob-6-6.json
           npm run test:coverage:merge -- .vitest-reports
   full-gateway-tests:
     name: Full Gateway Tests
@@ -811,7 +813,7 @@ jobs:
 
 async function assertBlocksMissingFrontendCoverageShard() {
   const workflow = validTestSuiteWorkflow().replace(
-    '          test -s .vitest-reports/blob-4-4.json\n          npm run test:coverage:merge',
+    '          test -s .vitest-reports/blob-6-6.json\n          npm run test:coverage:merge',
     '          npm run test:coverage:merge',
   );
   const result = await runFixture(EMPTY_WORKFLOW, (rootDir) => {
@@ -821,7 +823,7 @@ async function assertBlocksMissingFrontendCoverageShard() {
   assert.equal(result.findings.length, 0);
   assert.match(
     result.errors.join('\n'),
-    /must run all four frontend coverage shards concurrently in this job/,
+    /must run all six frontend coverage shards concurrently in this job/,
   );
 }
 

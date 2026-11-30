@@ -384,7 +384,7 @@ shift
 exec "$@"
 FAKE_TIME_COMMAND
   # Each fake shard records its start, then waits for every shard to start.
-  # A sequential runner would never start shard 2..4 while shard 1 waits.
+  # A sequential runner would never start shard 2..6 while shard 1 waits.
   cat >"$fixture/scripts/ci/frontend-coverage-shard.sh" <<'FAKE_SHARD'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -392,13 +392,15 @@ set -euo pipefail
 printf '%s' "${SANCTUARY_FRONTEND_COVERAGE_REPORTS_DIR:-}" >"$SHARD_MARKERS/reports-$1"
 for _ in $(seq 100); do
   if [ -e "$SHARD_MARKERS/started-1" ] && [ -e "$SHARD_MARKERS/started-2" ] \
-    && [ -e "$SHARD_MARKERS/started-3" ] && [ -e "$SHARD_MARKERS/started-4" ]; then
+    && [ -e "$SHARD_MARKERS/started-3" ] && [ -e "$SHARD_MARKERS/started-4" ] \
+    && [ -e "$SHARD_MARKERS/started-5" ] && [ -e "$SHARD_MARKERS/started-6" ]; then
     break
   fi
   sleep 0.1
 done
 if [ ! -e "$SHARD_MARKERS/started-1" ] || [ ! -e "$SHARD_MARKERS/started-2" ] \
-  || [ ! -e "$SHARD_MARKERS/started-3" ] || [ ! -e "$SHARD_MARKERS/started-4" ]; then
+  || [ ! -e "$SHARD_MARKERS/started-3" ] || [ ! -e "$SHARD_MARKERS/started-4" ] \
+  || [ ! -e "$SHARD_MARKERS/started-5" ] || [ ! -e "$SHARD_MARKERS/started-6" ]; then
   echo "shard $1 never overlapped its siblings" >&2
   exit 90
 fi
@@ -414,27 +416,27 @@ FAKE_SHARD
     cd "$fixture"
     SHARD_MARKERS="$markers" DIAGNOSTIC_DIR="$fixture/logs" \
       bash scripts/ci/frontend-coverage-shards.sh
-  ) || fail 'expected all four overlapping frontend coverage shards to pass'
-  for shard in 1 2 3 4; do
-    assert_file_contains "shard ${shard}/4 ran" "$fixture/logs/frontend-coverage-shard-${shard}.log"
-    assert_file_equals "coverage-shards/shard-${shard}-4/reports" "$markers/reports-${shard}"
+  ) || fail 'expected all six overlapping frontend coverage shards to pass'
+  for shard in 1 2 3 4 5 6; do
+    assert_file_contains "shard ${shard}/6 ran" "$fixture/logs/frontend-coverage-shard-${shard}.log"
+    assert_file_equals "coverage-shards/shard-${shard}-6/reports" "$markers/reports-${shard}"
   done
 
   rm -rf "$markers" "$fixture/logs"
   mkdir -p "$markers"
-  assert_fails_with 'shard 4/4 failed with exit 7' \
-    env SHARD_MARKERS="$markers" DIAGNOSTIC_DIR="$fixture/logs" FAIL_SHARD=4 \
+  assert_fails_with 'shard 6/6 failed with exit 7' \
+    env SHARD_MARKERS="$markers" DIAGNOSTIC_DIR="$fixture/logs" FAIL_SHARD=6 \
       bash -c "cd '$fixture' && bash scripts/ci/frontend-coverage-shards.sh"
-  for shard in 1 2 3; do
-    [ -e "$markers/finished-${shard}" ] || fail "shard ${shard} was not awaited after shard 4 failed"
+  for shard in 1 2 3 4 5; do
+    [ -e "$markers/finished-${shard}" ] || fail "shard ${shard} was not awaited after shard 6 failed"
   done
 
   rm -rf "$markers" "$fixture/logs"
   mkdir -p "$markers"
-  assert_fails_with 'shard 1/4 failed with exit 7' \
+  assert_fails_with 'shard 1/6 failed with exit 7' \
     env SHARD_MARKERS="$markers" DIAGNOSTIC_DIR="$fixture/logs" FAIL_SHARD=1 \
       bash -c "cd '$fixture' && bash scripts/ci/frontend-coverage-shards.sh"
-  for shard in 2 3 4; do
+  for shard in 2 3 4 5 6; do
     [ -e "$markers/finished-${shard}" ] || fail "shard ${shard} was not awaited after shard 1 failed"
   done
 

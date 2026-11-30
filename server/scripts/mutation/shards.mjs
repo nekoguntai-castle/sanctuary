@@ -32,8 +32,13 @@
  *
  * After the surviving mutants in the signing-intent schemas were killed,
  * signingIntent/** fell to 11-15 minutes in CI while address derivation stayed
- * at 18-23, so artifactValidation.ts, which shard 1 had borrowed, is back in
- * shard 3 and each shard is one directory or one list of files.
+ * at 18-23. With concurrency=6 (PR #1548), the three-shard layout ran 688 s
+ * (shard 1), 744 s (shard 2), and 716 s (shard 3) for 2,148 s total. Splitting
+ * into four balanced shards targets ~537 s per shard by carving
+ * `descriptorDerivation.ts` into shard 1 with PSBT validation/info/contracts
+ * and `signingIntent/artifactValidation.ts` into shard 2 with the rest of
+ * address derivation, leaving broadcast/auth/access control in shard 3 and the
+ * rest of `signingIntent/**` in shard 4.
  * Re-time the slices before moving a file:
  *   MUTATION_SHARD=<n> npx stryker run stryker.critical.config.mjs --mutate <files>
  *
@@ -45,19 +50,28 @@
 
 const SHARDS = {
   1: {
-    label: 'address-derivation',
+    label: 'address-derivation-descriptor-psbt',
     mutate: [
-      'src/services/bitcoin/addressDerivation.ts',
-      'src/services/bitcoin/addressDerivation/**/*.ts',
+      'src/services/bitcoin/addressDerivation/descriptorDerivation.ts',
+      'src/services/bitcoin/psbtValidation.ts',
+      'src/services/bitcoin/psbtInfo.ts',
+      'src/services/bitcoin/validationEvidenceContracts.ts',
       '!src/**/*.d.ts',
     ],
   },
   2: {
-    label: 'psbt-broadcast-access',
+    label: 'address-derivation-core-signing-validation',
     mutate: [
-      'src/services/bitcoin/psbtValidation.ts',
-      'src/services/bitcoin/psbtInfo.ts',
-      'src/services/bitcoin/validationEvidenceContracts.ts',
+      'src/services/bitcoin/addressDerivation.ts',
+      'src/services/bitcoin/addressDerivation/**/*.ts',
+      '!src/services/bitcoin/addressDerivation/descriptorDerivation.ts',
+      'src/services/bitcoin/signingIntent/artifactValidation.ts',
+      '!src/**/*.d.ts',
+    ],
+  },
+  3: {
+    label: 'broadcast-access',
+    mutate: [
       'src/services/bitcoin/transactions/broadcastContracts.ts',
       'src/services/bitcoin/blockchain/broadcastPreflight.ts',
       'src/repositories/transactionSigningIntentRepository.ts',
@@ -68,10 +82,11 @@ const SHARDS = {
       '!src/**/*.d.ts',
     ],
   },
-  3: {
-    label: 'signing-intent',
+  4: {
+    label: 'signing-intent-core',
     mutate: [
       'src/services/bitcoin/signingIntent/**/*.ts',
+      '!src/services/bitcoin/signingIntent/artifactValidation.ts',
       '!src/**/*.d.ts',
     ],
   },
@@ -80,12 +95,14 @@ const SHARDS = {
 const ALL_MUTATE = [
   'src/services/bitcoin/addressDerivation.ts',
   'src/services/bitcoin/addressDerivation/**/*.ts',
+  'src/services/bitcoin/addressDerivation/descriptorDerivation.ts',
   'src/services/bitcoin/psbtValidation.ts',
   'src/services/bitcoin/psbtInfo.ts',
   'src/services/bitcoin/validationEvidenceContracts.ts',
   'src/services/bitcoin/transactions/broadcastContracts.ts',
   'src/services/bitcoin/blockchain/broadcastPreflight.ts',
   'src/services/bitcoin/signingIntent/**/*.ts',
+  'src/services/bitcoin/signingIntent/artifactValidation.ts',
   'src/repositories/transactionSigningIntentRepository.ts',
   'src/services/bitcoin/transactions/broadcasting.ts',
   'src/api/transactions/broadcasting.ts',

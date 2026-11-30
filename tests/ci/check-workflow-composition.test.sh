@@ -2563,7 +2563,7 @@ assert_contains_in_order "$TEST_WORKFLOW" \
   "full critical mutation shards diagnostics" \
   "full-critical-mutation-shards:" \
   'matrix:' \
-  'shard: [1, 2, 3]' \
+  'shard: [1, 2, 3, 4]' \
   'MUTATION_SHARD: ${{ matrix.shard }}' \
   'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/critical-mutation-gate.log"' \
   "scripts/ci/with-runner-lock.sh node-toolchain" \
@@ -2588,6 +2588,7 @@ assert_named_job_contains_in_order "$TEST_WORKFLOW" \
   "Download critical mutation shard 1 report" \
   "Download critical mutation shard 2 report" \
   "Download critical mutation shard 3 report" \
+  "Download critical mutation shard 4 report" \
   "id: critical_mutation_gate" \
   "if: always() && needs.full-critical-mutation-shards.result == 'success'" \
   "npm run mutation:merge-shards" \
@@ -2916,10 +2917,13 @@ assert_contains_in_order "$TEST_WORKFLOW" \
   'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/frontend-coverage-shards.log"' \
   "scripts/ci/with-runner-lock.sh node-toolchain" \
   "npm run test:coverage:shards" \
-  "test -s .vitest-reports/blob-1-4.json" \
-  "test -s .vitest-reports/blob-2-4.json" \
-  "test -s .vitest-reports/blob-3-4.json" \
-  "test -s .vitest-reports/blob-4-4.json" \
+  "test -s .vitest-reports/blob-1-6.json" \
+  "test -s .vitest-reports/blob-2-6.json" \
+  "test -s .vitest-reports/blob-3-6.json" \
+  "test -s .vitest-reports/blob-4-6.json" \
+  "test -s .vitest-reports/blob-5-6.json" \
+  "test -s .vitest-reports/blob-6-6.json" \
+  "path: .vitest-reports/blob-*-6.json" \
   'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/frontend-coverage-merge.log"' \
   "scripts/ci/with-runner-lock.sh node-toolchain" \
   'scripts/ci/retry-vitest-infrastructure-failure.sh "frontend coverage merge"' \

@@ -15,7 +15,7 @@ import {
  * STRYKER_TEST_RUNNER=command to use the older full-command fallback if the
  * Vitest runner regresses.
  *
- * Set MUTATION_SHARD=1|2|3 to mutate only one slice (used by CI to
+ * Set MUTATION_SHARD=1|2|3|4 to mutate only one slice (used by CI to
  * parallelize). Default ('all') mutates the full list — preserves the
  * pre-shard behavior for local runs and the merge-script smoke test.
  */

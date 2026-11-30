@@ -15,6 +15,7 @@
  *     reports/mutation/critical-mutation-report.shard-1.json \
  *     reports/mutation/critical-mutation-report.shard-2.json \
  *     reports/mutation/critical-mutation-report.shard-3.json \
+ *     reports/mutation/critical-mutation-report.shard-4.json \
  *     [--out reports/mutation/critical-mutation-report.json]
  */
 
