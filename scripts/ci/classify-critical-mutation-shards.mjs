@@ -8,7 +8,7 @@
  * be affected by the change.
  *
  * Fails closed to all shards (e.g. `[1,2,3,4]`) whenever:
- * - the event is not `pull_request` (push / forgejo-mq/*, merge_group,
+ * - the event is not `pull_request` (push / forgejo-mq/**, merge_group,
  *   schedule, workflow_dispatch, or unknown always run every shard),
  * - `full_scan`, `test_suite_changed`, or `shared_changed` is true,
  * - any changed file is a mutation-global trigger (manifests, lockfiles,
@@ -443,7 +443,7 @@ export function classifyCriticalMutationShards({
     throw new Error('critical mutation shards: SHARD_IDS must not be empty');
   }
 
-  // Only pull_request events may narrow the shard matrix; push / forgejo-mq/*,
+  // Only pull_request events may narrow the shard matrix; push / forgejo-mq/**,
   // merge_group, schedule, workflow_dispatch, and unknown events run all shards.
   if (shouldForceAllShards({ eventName, fullScan, testSuiteChanged, sharedChanged })) {
     return allShards;

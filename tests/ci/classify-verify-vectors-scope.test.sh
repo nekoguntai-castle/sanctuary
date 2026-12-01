@@ -228,7 +228,7 @@ main() {
   base_sha="$head_sha"
 
   # Non-wallet-safety UI/ancillary PRs: run vectors + emulators, skip mutation proofs.
-  # On push (e.g. forgejo-mq/*), the exact same diff must still run mutation proofs.
+  # On push (e.g. forgejo-mq/**), the exact same diff must still run mutation proofs.
   for safe_path in \
     src/components/Button.tsx \
     src/styles/app.css \

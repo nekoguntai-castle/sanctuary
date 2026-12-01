@@ -152,7 +152,7 @@ assert_event_paths_equal() {
 
 # Pass when a workflow's parsed `on:` block has no push trigger that a push to
 # main would fire (CI speed-up plan section 6, option 2). A push trigger
-# limited to tags or to explicit non-main branch patterns (such as `forgejo-mq/*`)
+# limited to tags or to explicit non-main branch patterns (such as `forgejo-mq/**`)
 # passes.
 assert_no_push_to_main() {
   local file="$1"
@@ -3380,6 +3380,12 @@ assert_contains_in_order "$REPO_ROOT/.github/workflows/install-test.yml" \
   "tags:" \
   "'v*.*.*-rc*'"
 assert_contains_in_order "$TEST_WORKFLOW" \
+  "test workflow runs on single-PR and batched merge-queue push branches" \
+  "on:" \
+  "push:" \
+  "branches:" \
+  "- 'forgejo-mq/**'"
+assert_contains_in_order "$TEST_WORKFLOW" \
   "test workflow re-proves main nightly" \
   "schedule:" \
   "- cron: '0 7 * * *'"
@@ -3407,7 +3413,7 @@ assert_contains_in_order "$REPO_ROOT/.github/workflows/verify-vectors.yml" \
   "merge_group:" \
   "types: [checks_requested]" \
   "push:" \
-  "branches: ['forgejo-mq/*']"
+  "branches: ['forgejo-mq/**']"
 
 assert_not_contains "$REPO_ROOT/.github/workflows/verify-vectors.yml" \
   "verify-vectors has no path-filter blind spots" \
@@ -3983,7 +3989,7 @@ assert_contains_in_order "$QUALITY_WORKFLOW" \
   "on:" \
   "push:" \
   "branches:" \
-  "- 'forgejo-mq/*'" \
+  "- 'forgejo-mq/**'" \
   "pull_request:"
 
 assert_contains_in_order "$QUALITY_WORKFLOW" \

@@ -10,11 +10,11 @@ on:
   # No push trigger for main (CI speed-up plan section 6, option 2): with
   # squash merges and block_on_outdated_branch, the tree that lands on main is
   # the tree its green PR run already proved. Merge-queue test branches
-  # (`forgejo-mq/*`) run as push events before landing on main, and the nightly
+  # (`forgejo-mq/**`) run as push events before landing on main, and the nightly
   # schedule below runs every full lane on main (event_name is "schedule").
   push:
     branches:
-      - 'forgejo-mq/*'
+      - 'forgejo-mq/**'
   schedule:
     - cron: '0 7 * * *'
   workflow_dispatch:
@@ -108,7 +108,7 @@ jobs:
 
   pr-required-checks:
     name: PR Required Checks
-    # Runs on pull_request, merge_group, and forgejo-mq/* test branches. It
+    # Runs on pull_request, merge_group, and forgejo-mq/** test branches. It
     # aggregates the quick lane and requires the full-lane summary, so
     # merge-queue eligibility cannot be satisfied by a no-op required check.
     if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/forgejo-mq/')))

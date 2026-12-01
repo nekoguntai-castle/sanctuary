@@ -18,7 +18,7 @@
 #   2. run_wallet_safety_mutation=true|false
 #      Fail-closed scope for the two wallet-safety Stryker mutation jobs.
 #      Always emits "true" on schedule, workflow_dispatch, merge_group, push
-#      (including forgejo-mq/*) for non-docs diffs, missing/empty/failed git
+#      (including forgejo-mq/**) for non-docs diffs, missing/empty/failed git
 #      diffs, or unknown events. Emits "false" on docs-only changes
 #      (run_verify_vectors=false) and on pull_request diffs where EVERY changed
 #      file is outside both the wallet-safety manifest and the hardware proof
@@ -205,7 +205,7 @@ is_mutation_proof_skippable_file() {
 docs_only=true
 mutation_skippable=true
 if [ "$event_name" != "pull_request" ]; then
-  # Non-PR events (such as push on forgejo-mq/*) never narrow away mutation
+  # Non-PR events (such as push on forgejo-mq/**) never narrow away mutation
   # proofs for non-docs diffs; docs-only diffs still skip the whole workflow.
   mutation_skippable=false
 fi

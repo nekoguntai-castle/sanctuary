@@ -34,10 +34,10 @@ on:
   # No push trigger for main (CI speed-up plan section 6, option 2): with
   # squash merges and block_on_outdated_branch, the tree that lands on main is
   # the tree its green PR/MQ run already proved. Merge-queue test branches
-  # (`forgejo-mq/*`) run as push events before landing on main, and the weekly
+  # (`forgejo-mq/**`) run as push events before landing on main, and the weekly
   # schedule above runs every full proof lane on main (event_name is "schedule").
   push:
-    branches: ['forgejo-mq/*']
+    branches: ['forgejo-mq/**']
 
 env:
   GIT_CONFIG_COUNT: '1'
