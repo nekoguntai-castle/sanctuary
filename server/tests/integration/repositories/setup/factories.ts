@@ -5,6 +5,8 @@ let txCounter = 0;
 let deviceCounter = 0;
 let utxoCounter = 0;
 let addressCounter = 0;
+let userCounter = 0;
+let groupCounter = 0;
 
 export interface CreateUserOptions {
   username?: string;
@@ -20,12 +22,13 @@ export async function createTestUser(
   options: CreateUserOptions = {}
 ) {
   const hashedPassword = await hashTestPassword(options.password || 'testpassword');
+  const uniqueSuffix = `${Date.now()}-${++userCounter}`;
 
   return tx.user.create({
     data: {
-      username: options.username || `testuser-${Date.now()}`,
+      username: options.username || `testuser-${uniqueSuffix}`,
       password: hashedPassword,
-      email: options.email || `test-${Date.now()}@example.com`,
+      email: options.email || `test-${uniqueSuffix}@example.com`,
       emailVerified: true,
       isAdmin: options.isAdmin ?? false,
       twoFactorEnabled: options.twoFactorEnabled ?? false,
@@ -45,7 +48,7 @@ export async function createTestGroup(
 ) {
   return tx.group.create({
     data: {
-      name: options.name || `test-group-${Date.now()}`,
+      name: options.name || `test-group-${Date.now()}-${++groupCounter}`,
       description: options.description,
     },
   });

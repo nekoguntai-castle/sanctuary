@@ -459,7 +459,7 @@ jobs:
               exit 1
             fi
 
-            printf "Running %s backend integration spec(s) across 2 concurrent shards:\n" "${#specs[@]}"
+            printf "Running %s backend integration spec(s) across %s concurrent shards:\n" "${#specs[@]}" "${SANCTUARY_BACKEND_INTEGRATION_SHARDS:-4}"
             printf "  %s\n" "${specs[@]}"
             printf "Running %s destructive backend integration spec(s) in a final vitest:\n" "${#destructive_specs[@]}"
             printf "  %s\n" "${destructive_specs[@]}"
