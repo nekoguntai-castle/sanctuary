@@ -9,8 +9,8 @@ FROM node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea
 ARG NPM_VERSION=12.0.2
 RUN npm install --global --audit=false --fund=false "npm@$NPM_VERSION"
 
-# Stage 1: Dependencies
-FROM node-toolchain AS deps
+# Stage 1a: Workspace dependency install (never busted by server/prisma or husky edits)
+FROM node-toolchain AS deps-base
 WORKDIR /app
 
 # Install shell, Python, and build tools used by native dependencies and the
@@ -27,13 +27,18 @@ COPY gateway/package.json ./gateway/
 # Install dependencies
 RUN npm ci --strict-allow-scripts --ignore-scripts
 
+# Stage 1b: Test-contract dependency target (used by docker/compose/test.yml)
+FROM deps-base AS deps
+COPY server/prisma ./server/prisma
+COPY server/.husky ./server/.husky
+
 # Stage 2: Builder
 FROM node-toolchain AS builder
 WORKDIR /app
 
-# Copy dependencies from deps stage
-COPY --from=deps /app/node_modules ./node_modules
-COPY --from=deps /app/package*.json ./
+# Copy dependencies from deps-base stage so production builds skip test-contract layers
+COPY --from=deps-base /app/node_modules ./node_modules
+COPY --from=deps-base /app/package*.json ./
 
 # Copy only frontend build inputs so server/docs/test edits never bust vite build.
 COPY config/tooling ./config/tooling

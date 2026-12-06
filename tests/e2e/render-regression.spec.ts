@@ -1,4 +1,4 @@
-import { test, type Page } from '@playwright/test';
+import { test } from '@playwright/test';
 import * as controlVisibility from './render-regression/renderRegressionControlVisibility.contracts';
 import * as listEntry from './render-regression/renderRegressionListEntry.contracts';
 import * as visualConsistency from './render-regression/renderRegressionVisualConsistency.contracts';
@@ -12,25 +12,6 @@ import * as coreTests from './render-regression/renderRegressionCore.contracts';
 import * as importAuthTests from './render-regression/renderRegressionImportAuth.contracts';
 import { setupRenderRegressionErrorChecks } from './render-regression/renderRegressionHarness';
 import * as walletDeviceTests from './render-regression/renderRegressionWalletDevice.contracts';
-
-const ALL_WIDTHS = [1440, 390, 320] as const;
-const WIDE_AND_MOBILE_WIDTHS = [1440, 390] as const;
-const DRAWER_WIDTHS = [390, 320] as const;
-
-async function sweepWidths(
-  page: Page,
-  widths: readonly number[],
-  run: (width: number) => Promise<void>,
-): Promise<void> {
-  for (let index = 0; index < widths.length; index += 1) {
-    const width = widths[index];
-    if (index > 0) {
-      await page.unrouteAll({ behavior: 'ignoreErrors' });
-    }
-    await page.setViewportSize({ width, height: 1000 });
-    await run(width);
-  }
-}
 
 test.describe('Route-level rendering regressions', () => {
   setupRenderRegressionErrorChecks();
@@ -101,211 +82,115 @@ test.describe('Route-level rendering regressions', () => {
 });
 
 // Registered in the render lane, including the two narrow widths that exposed
-// page-wide scrolling. Each check sweeps all target widths on one reused
-// Playwright page/context to avoid 3x cold browser-context boots while keeping
-// every geometry and contrast assertion identical.
+// page-wide scrolling. Exact geometry/contrast checks supplement PNG tolerance.
 for (const darkMode of [false, true]) {
-  test.describe(`visual consistency ${darkMode ? 'dark' : 'light'}`, () => {
+  for (const width of [1440, 390, 320]) {
+    test.describe(`visual consistency ${darkMode ? 'dark' : 'light'} ${width}`, () => {
+      test.use({ viewport: { width, height: 1000 } });
+      setupRenderRegressionErrorChecks();
+      test('dashboard choices expose state and readable labels', ({ page }) => choiceFocus.renderDashboardChoiceContrastAndSemantics(page, darkMode));
+      test('admin system setting choices expose readable labels', ({ page }) => choiceFocus.renderAdminSettingsChoiceContrastAndSemantics(page, darkMode));
+      test('settings choices expose state and readable labels', ({ page }) => choiceFocus.renderSettingsChoiceContrastAndSemantics(page, darkMode));
+      test('device account choices expose readable labels', ({ page }) => choiceFocus.renderDeviceAccountChoiceContrastAndSemantics(page, darkMode));
+      test('wallet progress exposes readable labels', ({ page }) => choiceFocus.renderWalletProgressContrastAndSemantics(page, darkMode));
+      if (width !== 320) {
+        test('VC28-10 wallet chart selectors meet contrast and preserve semantics', ({ page }) => secondaryText.renderSecondaryWalletChartSelectorContrast(page, darkMode));
+        test('VC28-10 settings selectors meet contrast and preserve semantics', ({ page }) => secondaryText.renderSecondarySettingsSelectorContrast(page, darkMode));
+        test('VC28-10 wallet access selectors meet contrast and preserve semantics', ({ page }) => secondaryText.renderSecondaryWalletAccessSelectorContrast(page, darkMode));
+        test('VC28-10 address type selectors meet contrast and preserve semantics', ({ page }) => secondaryText.renderSecondaryAddressTypeSelectorContrast(page, darkMode));
+        test('VC28-10 device back action meets contrast and preserves outcome', ({ page }) => secondaryText.renderSecondaryDeviceBackActionContrast(page, darkMode));
+        test('VC28-10 device add path action meets contrast and preserves outcome', ({ page }) => secondaryText.renderSecondaryDeviceAddPathActionContrast(page, darkMode));
+        test('VC28-10 create wallet cancel meets contrast and preserves outcome', ({ page }) => secondaryText.renderSecondaryCreateWalletCancelContrast(page, darkMode));
+        test('VC28-10 import wallet cancel meets contrast and preserves outcome', ({ page }) => secondaryText.renderSecondaryImportWalletCancelContrast(page, darkMode));
+        test('VC28-10 connect device back meets contrast and preserves outcome', ({ page }) => secondaryText.renderSecondaryConnectDeviceBackContrast(page, darkMode));
+      }
+      test('shared actions show readable keyboard focus', ({ page }) => choiceFocus.renderSharedActionKeyboardFocus(page, darkMode));
+      test('selected settings tabs remain readable', ({ page }) => visualConsistency.renderSettingsSelectedContrast(page, darkMode));
+      test('wallet settings overflow stays local', ({ page }) => visualConsistency.renderWalletSettingsOverflow(page, darkMode));
+      test('device identity and accounts fit the content', ({ page }) => visualConsistency.renderDeviceResponsiveLayout(page, darkMode));
+      test('long device labels and multiple accounts stay bounded', ({ page }) => visualConsistency.renderDeviceResponsiveLayout(page, darkMode, true));
+      test('relationship navigation supports keyboard and direct entry', ({ page }) => visualConsistency.renderRelationshipKeyboardJourney(page, darkMode));
+      test('wallet connection preserves the keyboard-selected signer draft', ({ page }) => walletConnection.renderWalletConnectionKeepsSignerDraft(page, darkMode));
+      test('wallet signer refresh failure offers recovery', ({ page }) => walletConnection.renderWalletRefreshRetry(page, darkMode));
+      for (const outcome of ['created', 'auto-merged', 'explicit-merge', 'conflict-return'] as const) {
+        test(`embedded device connection returns after ${outcome}`, ({ page }) => walletConnection.renderWalletEmbeddedSave(page, darkMode, outcome));
+      }
+    });
+  }
+}
+
+for (const darkMode of [false, true]) {
+  for (const width of [1440, 390, 320]) {
+    test.describe(`list entry ${darkMode ? 'dark' : 'light'} ${width}`, () => {
+      test.use({ viewport: { width, height: 1000 } });
+      setupRenderRegressionErrorChecks();
+      test('wallet actions fit grid', ({ page }) => listEntry.renderWalletListGridActionsFit(page, darkMode));
+      test('wallet actions fit table', ({ page }) => listEntry.renderWalletListTableActionsFit(page, darkMode));
+      test('wallet actions fit grid after table', ({ page }) => listEntry.renderWalletListReturnToGridActionsFit(page, darkMode));
+      test('wallet cards support keyboard and pointer entry', ({ page }) => listEntry.renderWalletCardEntry(page, darkMode));
+      test('grouped device cards separate entry from editing', ({ page }) => listEntry.renderGroupedDeviceEntry(page, darkMode));
+    });
+  }
+}
+
+for (const darkMode of [false, true]) {
+  for (const width of [1440, 390, 320]) {
+    test.describe(`control visibility ${darkMode ? 'dark' : 'light'} ${width}`, () => {
+      test.use({ viewport: { width, height: 1000 } });
+      setupRenderRegressionErrorChecks();
+      for (const action of ['Generate', 'Cancel'] as const) {
+        test(`${action} remains readable on hover`, ({ page }) => controlVisibility.renderGhostActionContrast(page, darkMode, action));
+      }
+      for (const [receiveCount, changeCount] of [[1, 1], [123, 0]]) {
+        test(`address labels and counts remain readable (${receiveCount}/${changeCount})`, ({ page }) => controlVisibility.renderAddressLabelContrast(page, darkMode, receiveCount, changeCount));
+      }
+      test('Generate fits before hidden ancestors scroll', ({ page }) => controlVisibility.renderAddressGenerateFits(page, darkMode));
+      for (const state of ['owned', 'shared', 'empty'] as const) {
+        test(`device toolbar fits with ${state} devices`, ({ page }) => controlVisibility.renderDeviceToolbarFits(page, darkMode, state));
+      }
+    });
+  }
+}
+
+// The filter menu also needs coverage between the sm control and md shell breakpoints.
+for (const darkMode of [false, true]) {
+  test.describe(`control visibility ${darkMode ? 'dark' : 'light'} 640`, () => {
+    test.use({ viewport: { width: 640, height: 1000 } });
     setupRenderRegressionErrorChecks();
-    test('dashboard choices expose state and readable labels', async ({ page }) => {
-      test.setTimeout(60000);
-      await sweepWidths(page, ALL_WIDTHS, () => choiceFocus.renderDashboardChoiceContrastAndSemantics(page, darkMode));
-    });
-    test('admin system setting choices expose readable labels', async ({ page }) => {
-      test.setTimeout(60000);
-      await sweepWidths(page, ALL_WIDTHS, () => choiceFocus.renderAdminSettingsChoiceContrastAndSemantics(page, darkMode));
-    });
-    test('settings choices expose state and readable labels', async ({ page }) => {
-      test.setTimeout(60000);
-      await sweepWidths(page, ALL_WIDTHS, () => choiceFocus.renderSettingsChoiceContrastAndSemantics(page, darkMode));
-    });
-    test('device account choices expose readable labels', async ({ page }) => {
-      test.setTimeout(60000);
-      await sweepWidths(page, ALL_WIDTHS, () => choiceFocus.renderDeviceAccountChoiceContrastAndSemantics(page, darkMode));
-    });
-    test('wallet progress exposes readable labels', async ({ page }) => {
-      test.setTimeout(60000);
-      await sweepWidths(page, ALL_WIDTHS, () => choiceFocus.renderWalletProgressContrastAndSemantics(page, darkMode));
-    });
-    test('VC28-10 wallet chart selectors meet contrast and preserve semantics', async ({ page }) => {
-      test.setTimeout(60000);
-      await sweepWidths(page, WIDE_AND_MOBILE_WIDTHS, () => secondaryText.renderSecondaryWalletChartSelectorContrast(page, darkMode));
-    });
-    test('VC28-10 settings selectors meet contrast and preserve semantics', async ({ page }) => {
-      test.setTimeout(60000);
-      await sweepWidths(page, WIDE_AND_MOBILE_WIDTHS, () => secondaryText.renderSecondarySettingsSelectorContrast(page, darkMode));
-    });
-    test('VC28-10 wallet access selectors meet contrast and preserve semantics', async ({ page }) => {
-      test.setTimeout(60000);
-      await sweepWidths(page, WIDE_AND_MOBILE_WIDTHS, () => secondaryText.renderSecondaryWalletAccessSelectorContrast(page, darkMode));
-    });
-    test('VC28-10 address type selectors meet contrast and preserve semantics', async ({ page }) => {
-      test.setTimeout(60000);
-      await sweepWidths(page, WIDE_AND_MOBILE_WIDTHS, () => secondaryText.renderSecondaryAddressTypeSelectorContrast(page, darkMode));
-    });
-    test('VC28-10 device back action meets contrast and preserves outcome', async ({ page }) => {
-      test.setTimeout(60000);
-      await sweepWidths(page, WIDE_AND_MOBILE_WIDTHS, () => secondaryText.renderSecondaryDeviceBackActionContrast(page, darkMode));
-    });
-    test('VC28-10 device add path action meets contrast and preserves outcome', async ({ page }) => {
-      test.setTimeout(60000);
-      await sweepWidths(page, WIDE_AND_MOBILE_WIDTHS, () => secondaryText.renderSecondaryDeviceAddPathActionContrast(page, darkMode));
-    });
-    test('VC28-10 create wallet cancel meets contrast and preserves outcome', async ({ page }) => {
-      test.setTimeout(60000);
-      await sweepWidths(page, WIDE_AND_MOBILE_WIDTHS, () => secondaryText.renderSecondaryCreateWalletCancelContrast(page, darkMode));
-    });
-    test('VC28-10 import wallet cancel meets contrast and preserves outcome', async ({ page }) => {
-      test.setTimeout(60000);
-      await sweepWidths(page, WIDE_AND_MOBILE_WIDTHS, () => secondaryText.renderSecondaryImportWalletCancelContrast(page, darkMode));
-    });
-    test('VC28-10 connect device back meets contrast and preserves outcome', async ({ page }) => {
-      test.setTimeout(60000);
-      await sweepWidths(page, WIDE_AND_MOBILE_WIDTHS, () => secondaryText.renderSecondaryConnectDeviceBackContrast(page, darkMode));
-    });
-    test('shared actions show readable keyboard focus', async ({ page }) => {
-      test.setTimeout(60000);
-      await sweepWidths(page, ALL_WIDTHS, () => choiceFocus.renderSharedActionKeyboardFocus(page, darkMode));
-    });
-    test('selected settings tabs remain readable', async ({ page }) => {
-      test.setTimeout(60000);
-      await sweepWidths(page, ALL_WIDTHS, () => visualConsistency.renderSettingsSelectedContrast(page, darkMode));
-    });
-    test('wallet settings overflow stays local', async ({ page }) => {
-      test.setTimeout(60000);
-      await sweepWidths(page, ALL_WIDTHS, () => visualConsistency.renderWalletSettingsOverflow(page, darkMode));
-    });
-    test('device identity and accounts fit the content', async ({ page }) => {
-      test.setTimeout(60000);
-      await sweepWidths(page, ALL_WIDTHS, () => visualConsistency.renderDeviceResponsiveLayout(page, darkMode));
-    });
-    test('long device labels and multiple accounts stay bounded', async ({ page }) => {
-      test.setTimeout(60000);
-      await sweepWidths(page, ALL_WIDTHS, () => visualConsistency.renderDeviceResponsiveLayout(page, darkMode, true));
-    });
-    test('relationship navigation supports keyboard and direct entry', async ({ page }) => {
-      test.setTimeout(60000);
-      await sweepWidths(page, ALL_WIDTHS, () => visualConsistency.renderRelationshipKeyboardJourney(page, darkMode));
-    });
-    test('wallet connection preserves the keyboard-selected signer draft', async ({ page }) => {
-      test.setTimeout(60000);
-      await sweepWidths(page, ALL_WIDTHS, () => walletConnection.renderWalletConnectionKeepsSignerDraft(page, darkMode));
-    });
-    test('wallet signer refresh failure offers recovery', async ({ page }) => {
-      test.setTimeout(60000);
-      await sweepWidths(page, ALL_WIDTHS, () => walletConnection.renderWalletRefreshRetry(page, darkMode));
-    });
-    for (const outcome of ['created', 'auto-merged', 'explicit-merge', 'conflict-return'] as const) {
-      test(`embedded device connection returns after ${outcome}`, async ({ page }) => {
-        test.setTimeout(60000);
-        await sweepWidths(page, ALL_WIDTHS, () => walletConnection.renderWalletEmbeddedSave(page, darkMode, outcome));
-      });
+    for (const state of ['owned', 'shared'] as const) {
+      test(`device filter menu stays within the toolbar (${state})`, ({ page }) => controlVisibility.renderDeviceToolbarFits(page, darkMode, state));
     }
   });
 }
 
-for (const darkMode of [false, true]) {
-  test.describe(`list entry ${darkMode ? 'dark' : 'light'}`, () => {
-    setupRenderRegressionErrorChecks();
-    test('wallet actions fit grid', async ({ page }) => {
-      test.setTimeout(60000);
-      await sweepWidths(page, ALL_WIDTHS, () => listEntry.renderWalletListGridActionsFit(page, darkMode));
-    });
-    test('wallet actions fit table', async ({ page }) => {
-      test.setTimeout(60000);
-      await sweepWidths(page, ALL_WIDTHS, () => listEntry.renderWalletListTableActionsFit(page, darkMode));
-    });
-    test('wallet actions fit grid after table', async ({ page }) => {
-      test.setTimeout(60000);
-      await sweepWidths(page, ALL_WIDTHS, () => listEntry.renderWalletListReturnToGridActionsFit(page, darkMode));
-    });
-    test('wallet cards support keyboard and pointer entry', async ({ page }) => {
-      test.setTimeout(60000);
-      await sweepWidths(page, ALL_WIDTHS, () => listEntry.renderWalletCardEntry(page, darkMode));
-    });
-    test('grouped device cards separate entry from editing', async ({ page }) => {
-      test.setTimeout(60000);
-      await sweepWidths(page, ALL_WIDTHS, () => listEntry.renderGroupedDeviceEntry(page, darkMode));
-    });
-  });
-}
-
-for (const darkMode of [false, true]) {
-  test.describe(`control visibility ${darkMode ? 'dark' : 'light'}`, () => {
-    setupRenderRegressionErrorChecks();
-    for (const action of ['Generate', 'Cancel'] as const) {
-      test(`${action} remains readable on hover`, async ({ page }) => {
-        test.setTimeout(60000);
-        await sweepWidths(page, ALL_WIDTHS, () => controlVisibility.renderGhostActionContrast(page, darkMode, action));
-      });
-    }
-    for (const [receiveCount, changeCount] of [[1, 1], [123, 0]]) {
-      test(`address labels and counts remain readable (${receiveCount}/${changeCount})`, async ({ page }) => {
-        test.setTimeout(60000);
-        await sweepWidths(page, ALL_WIDTHS, () => controlVisibility.renderAddressLabelContrast(page, darkMode, receiveCount, changeCount));
-      });
-    }
-    test('Generate fits before hidden ancestors scroll', async ({ page }) => {
-      test.setTimeout(60000);
-      await sweepWidths(page, ALL_WIDTHS, () => controlVisibility.renderAddressGenerateFits(page, darkMode));
-    });
-    for (const state of ['owned', 'shared', 'empty'] as const) {
-      // owned and shared also cover the 640px breakpoint between sm control and md shell.
-      const widths = state === 'empty' ? ALL_WIDTHS : [1440, 640, 390, 320];
-      test(`device toolbar fits with ${state} devices`, async ({ page }) => {
-        test.setTimeout(60000);
-        await sweepWidths(page, widths, () => controlVisibility.renderDeviceToolbarFits(page, darkMode, state));
-      });
-    }
-  });
-}
-
-// Shared focus owners affect every registered palette; batch palettes into
-// two halves per theme on a reused page to avoid 28 separate context boots.
-const PALETTE_MIDPOINT = Math.ceil(choiceFocus.SHARED_ACTION_FOCUS_PALETTES.length / 2);
-const PALETTE_BATCHES = [
-  { label: 'batch 1', palettes: choiceFocus.SHARED_ACTION_FOCUS_PALETTES.slice(0, PALETTE_MIDPOINT) },
-  { label: 'batch 2', palettes: choiceFocus.SHARED_ACTION_FOCUS_PALETTES.slice(PALETTE_MIDPOINT) },
-] as const;
-
+// Shared focus owners affect every registered palette; this narrow contract
+// supplements the representative Sanctuary UI matrix.
 for (const darkMode of [false, true]) {
   test.describe(`shared palette focus ${darkMode ? 'dark' : 'light'}`, () => {
     test.use({ viewport: { width: 1440, height: 1000 } });
     setupRenderRegressionErrorChecks();
-    for (const batch of PALETTE_BATCHES) {
-      test(`palettes (${batch.label}) retain readable action focus`, async ({ page }) => {
-        test.setTimeout(90000);
-        for (let index = 0; index < batch.palettes.length; index += 1) {
-          if (index > 0) {
-            await page.unrouteAll({ behavior: 'ignoreErrors' });
-          }
-          await choiceFocus.renderPaletteSharedActionFocus(page, darkMode, batch.palettes[index]);
-        }
+    for (const palette of choiceFocus.SHARED_ACTION_FOCUS_PALETTES) {
+      test(`palette ${palette.name} retains readable action focus`, async ({ page }) => {
+        test.setTimeout(30000);
+        await choiceFocus.renderPaletteSharedActionFocus(page, darkMode, palette);
       });
     }
   });
 }
 
 for (const darkMode of [false, true]) {
-  test.describe(`mobile drawer ${darkMode ? 'dark' : 'light'}`, () => {
-    setupRenderRegressionErrorChecks();
-    test('keyboard focus stays inside navigation', async ({ page }) => {
-      test.setTimeout(60000);
-      await sweepWidths(page, DRAWER_WIDTHS, width => mobileDrawer.renderMobileDrawerKeyboardLifecycle(page, darkMode, width));
+  for (const width of [390, 320]) {
+    test.describe(`mobile drawer ${darkMode ? 'dark' : 'light'} ${width}`, () => {
+      test.use({ viewport: { width, height: 1000 } });
+      setupRenderRegressionErrorChecks();
+      test('keyboard focus stays inside navigation', ({ page }) => mobileDrawer.renderMobileDrawerKeyboardLifecycle(page, darkMode, width));
+      test('close paths restore the menu trigger', ({ page }) => mobileDrawer.renderMobileDrawerClosePaths(page, darkMode, width));
+      test('navigation focuses the destination', ({ page }) => mobileDrawer.renderMobileDrawerNavigationFocus(page, darkMode, width));
+      if (width === 390) {
+        test('About and shortcuts receive and return focus', ({ page }) => mobileDrawer.renderMobileDrawerSiblingDialogs(page, darkMode));
+        test('notifications remain usable inside navigation', ({ page }) => mobileDrawer.renderMobileDrawerNotificationsRemainInline(page, darkMode));
+        test('desktop resize retires the mobile modal', ({ page }) => mobileDrawer.renderMobileDrawerResizeCleanup(page, darkMode));
+      }
     });
-    test('close paths restore the menu trigger', async ({ page }) => {
-      test.setTimeout(60000);
-      await sweepWidths(page, DRAWER_WIDTHS, width => mobileDrawer.renderMobileDrawerClosePaths(page, darkMode, width));
-    });
-    test('navigation focuses the destination', async ({ page }) => {
-      test.setTimeout(60000);
-      await sweepWidths(page, DRAWER_WIDTHS, width => mobileDrawer.renderMobileDrawerNavigationFocus(page, darkMode, width));
-    });
-    test.describe('390px dialogs and resize', () => {
-      test.use({ viewport: { width: 390, height: 1000 } });
-      test('About and shortcuts receive and return focus', ({ page }) => mobileDrawer.renderMobileDrawerSiblingDialogs(page, darkMode));
-      test('notifications remain usable inside navigation', ({ page }) => mobileDrawer.renderMobileDrawerNotificationsRemainInline(page, darkMode));
-      test('desktop resize retires the mobile modal', ({ page }) => mobileDrawer.renderMobileDrawerResizeCleanup(page, darkMode));
-    });
-  });
+  }
 }
