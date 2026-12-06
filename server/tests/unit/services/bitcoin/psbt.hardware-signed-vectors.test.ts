@@ -268,6 +268,39 @@ function artifactHash(artifact: HardwareSignedArtifact): string {
   );
 }
 
+type SourceManifestEntries = ReturnType<typeof currentHardwareEvidenceSourceManifest>;
+const CACHED_SOURCE_MANIFESTS = new Map<
+  HardwareSignedPsbtVector["vendor"],
+  { entries: SourceManifestEntries; sha256: string }
+>();
+let cachedPackageLockHash: string | null = null;
+let cachedAppVersion: string | null = null;
+
+function getCachedVendorManifest(vendor: HardwareSignedPsbtVector["vendor"]) {
+  let cached = CACHED_SOURCE_MANIFESTS.get(vendor);
+  if (!cached) {
+    cached = {
+      entries: currentHardwareEvidenceSourceManifest(vendor),
+      sha256: hardwareEvidenceSourceManifestSha256(vendor),
+    };
+    CACHED_SOURCE_MANIFESTS.set(vendor, cached);
+  }
+  return {
+    entries: cached.entries.map((entry) => ({ ...entry })),
+    sha256: cached.sha256,
+  };
+}
+
+function getCachedPackageLockSha256(): string {
+  cachedPackageLockHash ??= currentPackageLockSha256();
+  return cachedPackageLockHash;
+}
+
+function getCachedApplicationVersion(): string {
+  cachedAppVersion ??= currentApplicationVersion();
+  return cachedAppVersion;
+}
+
 function physicalEvidence(
   unsignedPsbtBase64: string,
   artifact: HardwareSignedArtifact,
@@ -325,9 +358,10 @@ function physicalEvidence(
   const tx = bitcoin.Transaction.fromHex(finalTxHex);
   const invocationId = "core-acceptance-physical-capture-001";
   const testedCommitSha = "1".repeat(40);
-  const packageLockSha256 = currentPackageLockSha256();
-  const sourceManifestSha256 = hardwareEvidenceSourceManifestSha256(vendor);
-  const appVersion = currentApplicationVersion();
+  const packageLockSha256 = getCachedPackageLockSha256();
+  const vendorManifest = getCachedVendorManifest(vendor);
+  const sourceManifestSha256 = vendorManifest.sha256;
+  const appVersion = getCachedApplicationVersion();
   const application = {
     appVersion,
     packageLockSha256,
@@ -357,7 +391,7 @@ function physicalEvidence(
     testedCommitSha,
     application,
     sdkPackages,
-    sourceManifest: currentHardwareEvidenceSourceManifest(vendor),
+    sourceManifest: vendorManifest.entries,
     hostOs: "Ubuntu 24.04.3 LTS",
     browser: "Chromium 140.0.7339.80",
     captureId: "physical-capture-001",
@@ -553,22 +587,16 @@ function syntheticHardwareVector(
       sanitizedArtifactsReviewed: true,
     },
     signedBy: [SIGNER],
-    evidence: physicalEvidence(
-      unsignedPsbtBase64,
-      artifact,
-      source.finalTxHex,
-      vendor,
-    ),
+    evidence:
+      overrides.evidence ??
+      physicalEvidence(
+        unsignedPsbtBase64,
+        artifact,
+        source.finalTxHex,
+        vendor,
+      ),
     ...overrides,
   };
-  if (!overrides.evidence) {
-    vector.evidence = physicalEvidence(
-      vector.unsignedPsbtBase64,
-      vector.artifact,
-      source.finalTxHex,
-      vector.vendor,
-    );
-  }
   signEvidenceReceipts(vector);
   return vector;
 }

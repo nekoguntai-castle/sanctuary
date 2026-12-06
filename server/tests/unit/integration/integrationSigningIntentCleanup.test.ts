@@ -12,7 +12,12 @@ import {
 
 const mocks = vi.hoisted(() => {
   const intentIds = new Set<string>();
-  const intentDelete = vi.fn(async () => { intentIds.clear(); });
+  const executeRawUnsafe = vi.fn(async (sql: string) => {
+    if (sql.includes('TRUNCATE TABLE') && sql.includes('"transaction_signing_intents"')) {
+      intentIds.clear();
+    }
+    return 0;
+  });
   const intentCreate = vi.fn(async ({ data }: { data: { id: string } }) => {
     if (intentIds.has(data.id)) throw new Error('transaction_signing_intents_pkey');
     intentIds.add(data.id);
@@ -22,13 +27,14 @@ const mocks = vi.hoisted(() => {
   const client = new Proxy({
     $connect: vi.fn(),
     $disconnect: vi.fn(),
-    transactionSigningIntent: { deleteMany: intentDelete, create: intentCreate },
+    $executeRawUnsafe: executeRawUnsafe,
+    transactionSigningIntent: { create: intentCreate },
   }, {
     get(target, property) {
       return Reflect.get(target, property) ?? delegate;
     },
   });
-  return { client, intentIds, intentDelete, intentCreate };
+  return { client, intentIds, executeRawUnsafe, intentCreate };
 });
 
 vi.mock('../../../src/generated/prisma/client', () => ({
@@ -45,8 +51,13 @@ describe.each(helpers)('$name integration signing-intent cleanup', helper => {
   beforeEach(async () => {
     vi.stubEnv('TEST_DATABASE_URL', 'postgresql://test:test@localhost:5432/sanctuary_test');
     mocks.intentIds.clear();
-    mocks.intentDelete.mockReset();
-    mocks.intentDelete.mockImplementation(async () => { mocks.intentIds.clear(); });
+    mocks.executeRawUnsafe.mockReset();
+    mocks.executeRawUnsafe.mockImplementation(async (sql: string) => {
+      if (sql.includes('TRUNCATE TABLE') && sql.includes('"transaction_signing_intents"')) {
+        mocks.intentIds.clear();
+      }
+      return 0;
+    });
     await helper.setup();
   });
 
@@ -72,7 +83,7 @@ describe.each(helpers)('$name integration signing-intent cleanup', helper => {
   it('propagates signing-intent deletion failure instead of reporting clean state', async () => {
     await mocks.intentCreate({ data: { id: 'integration-intent' } });
     const failure = new Error('signing-intent deletion failed');
-    mocks.intentDelete.mockRejectedValueOnce(failure);
+    mocks.executeRawUnsafe.mockRejectedValueOnce(failure);
 
     await expect(helper.cleanup()).rejects.toBe(failure);
     expect(mocks.intentIds.has('integration-intent')).toBe(true);

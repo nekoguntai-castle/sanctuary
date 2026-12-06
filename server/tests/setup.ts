@@ -5,8 +5,58 @@
  * Sets up environment variables, mocks, and global test utilities.
  */
 
+import crypto from 'crypto';
 import { vi, beforeAll, beforeEach, expect } from 'vitest';
-import { validateEncryptionKey } from '../src/utils/encryption';
+
+// Memoize default-option crypto.scrypt derivations across isolated test files
+// within the same worker thread. Every isolated Vitest file runs
+// validateEncryptionKey() with the same static test key/salt; computing scrypt
+// once per unique (password, salt, keylen) preserves the exact derived bytes
+// while eliminating ~22ms of repeated CPU per isolated file/mutant run.
+const SCRYPT_ORIG_KEY = Symbol.for('sanctuary.test.originalScrypt');
+const SCRYPT_CACHE_KEY = Symbol.for('sanctuary.test.scryptCache');
+type ScryptCallback = (err: Error | null, derivedKey: Buffer) => void;
+type ProcessWithScryptCache = NodeJS.Process & {
+  [SCRYPT_ORIG_KEY]?: typeof crypto.scrypt;
+  [SCRYPT_CACHE_KEY]?: Map<string, Buffer>;
+};
+const proc = process as ProcessWithScryptCache;
+if (!proc[SCRYPT_ORIG_KEY]) {
+  proc[SCRYPT_ORIG_KEY] = crypto.scrypt.bind(crypto);
+  proc[SCRYPT_CACHE_KEY] = new Map<string, Buffer>();
+  const originalScrypt = proc[SCRYPT_ORIG_KEY];
+  const scryptCache = proc[SCRYPT_CACHE_KEY];
+  const cachedScrypt = function (
+    password: crypto.BinaryLike,
+    salt: crypto.BinaryLike,
+    keylen: number,
+    optionsOrCallback: crypto.ScryptOptions | ScryptCallback,
+    maybeCallback?: ScryptCallback,
+  ): void {
+    if (typeof optionsOrCallback === 'function') {
+      const callback = optionsOrCallback;
+      if (typeof password === 'string' && typeof salt === 'string') {
+        const cacheKey = JSON.stringify([keylen, password, salt]);
+        const cached = scryptCache.get(cacheKey);
+        if (cached) {
+          queueMicrotask(() => callback(null, Buffer.from(cached)));
+          return;
+        }
+        originalScrypt(password, salt, keylen, (err, derivedKey) => {
+          if (!err && derivedKey) {
+            scryptCache.set(cacheKey, Buffer.from(derivedKey));
+          }
+          callback(err, derivedKey);
+        });
+        return;
+      }
+      originalScrypt(password, salt, keylen, callback);
+      return;
+    }
+    originalScrypt(password, salt, keylen, optionsOrCallback, maybeCallback!);
+  } as typeof crypto.scrypt;
+  crypto.scrypt = cachedScrypt;
+}
 
 // Set test environment variables before any imports
 process.env.NODE_ENV = 'test';
@@ -15,8 +65,14 @@ process.env.JWT_EXPIRES_IN = '1h';
 process.env.ENCRYPTION_KEY = 'test-encryption-key-32-characters';
 process.env.ENCRYPTION_SALT = 'test-encryption-salt';
 
-// Initialize encryption key asynchronously (uses async scrypt)
+// Initialize encryption key asynchronously (uses async scrypt).
+// Use vi.importActual so test files that partially mock ../src/utils/encryption
+// without exporting validateEncryptionKey still run cleanly, and load after
+// the crypto.scrypt memoizer above is installed.
 beforeAll(async () => {
+  const { validateEncryptionKey } = await vi.importActual<typeof import('../src/utils/encryption')>(
+    '../src/utils/encryption',
+  );
   await validateEncryptionKey();
 });
 

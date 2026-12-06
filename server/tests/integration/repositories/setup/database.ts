@@ -2,6 +2,7 @@ import { PrismaClient } from '../../../../src/generated/prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { resolvePrismaTransactionTimeoutOptions } from '../../../../src/models/prismaTransactionOptions';
 import { assertAllowedIntegrationDbTarget } from '../../../../../scripts/ci/integration-db-guard.mjs';
+import { truncateTestTables } from '../../setup/testDatabase';
 
 let prisma: PrismaClient | null = null;
 let isSetup = false;
@@ -76,46 +77,5 @@ class RollbackError extends Error {
 
 export async function cleanupTestData(): Promise<void> {
   const client = await getTestPrisma();
-
-  await client.transactionLabel.deleteMany();
-  await client.addressLabel.deleteMany();
-  await client.label.deleteMany();
-
-  await client.transactionSigningIntent.deleteMany();
-  await client.transactionInput.deleteMany();
-  await client.transactionOutput.deleteMany();
-  await client.draftUtxoLock.deleteMany();
-  await client.draftTransaction.deleteMany();
-  await client.transaction.deleteMany();
-  await client.uTXO.deleteMany();
-  await client.address.deleteMany();
-  await client.networkSubscriptionCoverageState.deleteMany();
-  await client.networkHeaderReconciliationHeader.deleteMany();
-  await client.networkHeaderReconciliation.deleteMany();
-  await client.networkHeaderHistory.deleteMany();
-  await client.networkHeaderCheckpoint.deleteMany();
-  await client.walletDevice.deleteMany();
-  await client.mobilePermission.deleteMany();
-  await client.walletUser.deleteMany();
-  await client.wallet.deleteMany();
-
-  await client.deviceAccount.deleteMany();
-  await client.deviceUser.deleteMany();
-  await client.device.deleteMany();
-  await client.hardwareDeviceModel.deleteMany();
-
-  await client.emailVerificationToken.deleteMany();
-  await client.refreshToken.deleteMany();
-  await client.revokedToken.deleteMany();
-  await client.pushDevice.deleteMany();
-  await client.ownershipTransfer.deleteMany();
-  await client.groupMember.deleteMany();
-  await client.group.deleteMany();
-  await client.user.deleteMany();
-
-  await client.auditLog.deleteMany();
-  await client.priceData.deleteMany();
-  await client.feeEstimate.deleteMany();
-  await client.electrumServer.deleteMany();
-  await client.nodeConfig.deleteMany();
+  await truncateTestTables(client);
 }

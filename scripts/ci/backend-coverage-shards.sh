@@ -9,7 +9,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-SHARD_TOTAL=4
+SHARD_TOTAL=6
 log_dir="${DIAGNOSTIC_DIR:-.tmp/ci-diagnostics/backend-unit-coverage}"
 base_coverage_log_dir="${SANCTUARY_BACKEND_COVERAGE_LOG_DIR:-.tmp/backend-coverage}"
 

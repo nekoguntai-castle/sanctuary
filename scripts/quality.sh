@@ -282,6 +282,7 @@ run_lizard() {
 
   "$LIZARD_BIN_RESOLVED" --version
   "$LIZARD_BIN_RESOLVED" \
+    -t 4 \
     -w \
     -i "$LIZARD_WARNING_BASELINE" \
     -l javascript \

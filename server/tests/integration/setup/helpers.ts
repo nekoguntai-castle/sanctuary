@@ -49,6 +49,35 @@ export const TEST_ADMIN = {
   email: 'admin@example.com',
 };
 
+const BCRYPT_HASH_CACHE_KEY = Symbol.for('sanctuary.test.bcryptHashCache');
+type ProcessWithBcryptCache = NodeJS.Process & {
+  [BCRYPT_HASH_CACHE_KEY]?: Map<string, Promise<string>>;
+};
+
+/**
+ * Compute and cache a real cost-10 bcrypt hash per unique test password within
+ * the worker process. Preserves full bcrypt verification semantics while
+ * eliminating hundreds of redundant pure-JS bcryptjs rounds across test setup.
+ */
+export function hashTestPassword(password: string): Promise<string> {
+  const proc = process as ProcessWithBcryptCache;
+  let cache = proc[BCRYPT_HASH_CACHE_KEY];
+  if (!cache) {
+    cache = new Map<string, Promise<string>>();
+    proc[BCRYPT_HASH_CACHE_KEY] = cache;
+  }
+  const existing = cache.get(password);
+  if (existing) {
+    return existing;
+  }
+  const pending = bcrypt.hash(password, 10).catch((error) => {
+    cache.delete(password);
+    throw error;
+  });
+  cache.set(password, pending);
+  return pending;
+}
+
 /**
  * Create a test user in the database
  */
@@ -56,7 +85,7 @@ export async function createTestUser(
   prisma: PrismaClient,
   user: { username: string; password: string; email?: string; isAdmin?: boolean }
 ): Promise<{ id: string; username: string }> {
-  const hashedPassword = await bcrypt.hash(user.password, 10);
+  const hashedPassword = await hashTestPassword(user.password);
 
   const created = await prisma.user.create({
     data: {

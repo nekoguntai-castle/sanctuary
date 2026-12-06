@@ -92,6 +92,10 @@ async function main() {
     executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
     chromiumSandbox: true,
     args: ['--enable-automation'],
+    // The sibling container mounts a 512 MiB /dev/shm tmpfs; omitting
+    // Playwright's default --disable-dev-shm-usage avoids writing shared
+    // memory framebuffers onto container overlayfs /tmp.
+    ignoreDefaultArgs: ['--disable-dev-shm-usage'],
     env: { ...process.env, TMPDIR: '/tmp' },
     artifactsDir: ARTIFACTS
   });

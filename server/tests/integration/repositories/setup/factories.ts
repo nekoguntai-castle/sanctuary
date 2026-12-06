@@ -1,5 +1,5 @@
 import { PrismaClient } from '../../../../src/generated/prisma/client';
-import * as bcrypt from 'bcryptjs';
+import { hashTestPassword } from '../../setup/helpers';
 
 let txCounter = 0;
 let deviceCounter = 0;
@@ -19,7 +19,7 @@ export async function createTestUser(
   tx: PrismaClient,
   options: CreateUserOptions = {}
 ) {
-  const hashedPassword = await bcrypt.hash(options.password || 'testpassword', 10);
+  const hashedPassword = await hashTestPassword(options.password || 'testpassword');
 
   return tx.user.create({
     data: {

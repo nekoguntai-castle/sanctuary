@@ -192,13 +192,15 @@ function inspectFullLaneParallelization(workflow, relativePath, state) {
     'full-backend-unit-coverage',
     [
       'backend-coverage-shards.sh',
-      'test -s .vitest-reports/blob-1-4.json',
-      'test -s .vitest-reports/blob-2-4.json',
-      'test -s .vitest-reports/blob-3-4.json',
-      'test -s .vitest-reports/blob-4-4.json',
+      'test -s .vitest-reports/blob-1-6.json',
+      'test -s .vitest-reports/blob-2-6.json',
+      'test -s .vitest-reports/blob-3-6.json',
+      'test -s .vitest-reports/blob-4-6.json',
+      'test -s .vitest-reports/blob-5-6.json',
+      'test -s .vitest-reports/blob-6-6.json',
       'backend-coverage-merge.sh',
     ],
-    'must run all four backend coverage shards concurrently in this job, verify all four blobs, and merge them',
+    'must run all six backend coverage shards concurrently in this job, verify all six blobs, and merge them',
   );
 
   const coverageMergeBody = requireJobBody(

@@ -3,6 +3,9 @@ import baseConfig from './stryker.config.mjs';
 /** Mutation proof for the canonical account/branch/index contract. */
 export default {
   ...baseConfig,
+  vitest: {
+    configFile: 'config/tooling/vitest.stryker-node.config.ts',
+  },
   mutate: ['shared/constants/walletPolicy.ts'],
   testFiles: ['tests/shared/walletPolicy.test.ts'],
   reporters: ['clear-text', 'progress', 'json'],
@@ -17,6 +20,16 @@ export default {
   incremental: false,
   tempDirName: '.stryker-tmp-wallet-policy',
   timeoutMS: 30000,
-  concurrency: 4,
-  ignorePatterns: [...baseConfig.ignorePatterns, '.tmp'],
+  concurrency: 6,
+  ignorePatterns: [
+    ...baseConfig.ignorePatterns,
+    '.tmp',
+    'server',
+    'gateway',
+    'llm-egress-proxy',
+    'docs',
+    'tasks',
+    'docker',
+    'tests/e2e',
+  ],
 };

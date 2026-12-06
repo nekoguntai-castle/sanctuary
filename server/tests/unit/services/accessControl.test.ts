@@ -55,6 +55,7 @@ vi.mock('../../../src/utils/logger', () => ({
 
 import prisma from '../../../src/models/prisma';
 import {
+  accessControlService,
   getUserWalletRole,
   getUserWalletRoleUncached,
   hasWalletAccess,
@@ -538,6 +539,27 @@ describe('Access Control Service', () => {
       const result = await checkWalletApproveAccess(walletId, userId);
 
       expect(result).toBe(false);
+    });
+  });
+
+  describe('accessControlService namespace export', () => {
+    it('exposes the access control helpers on the service namespace', () => {
+      expect(accessControlService).toMatchObject({
+        buildWalletAccessWhere,
+        getUserWalletRole,
+        getUserWalletRoleUncached,
+        hasWalletAccess,
+        checkWalletAccess,
+        checkWalletAccessUncached,
+        checkWalletEditAccess,
+        checkWalletOwnerAccess,
+        checkWalletApproveAccess,
+        requireWalletAccess,
+        requireWalletEditAccess,
+        requireWalletOwnerAccess,
+        checkTransactionAccess,
+        requireTransactionAccess,
+      });
     });
   });
 

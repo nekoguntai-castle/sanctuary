@@ -28,6 +28,25 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 PASS=0
 FAIL=0
 FAILURES=()
+declare -A NORMALIZED_FILE_CACHE=()
+
+escape_ere_needle() {
+  local s="$1"
+  local out=""
+  local i ch
+  for ((i = 0; i < ${#s}; i++)); do
+    ch="${s:i:1}"
+    case "$ch" in
+      '.'|'['|'\'|'*'|'^'|'$'|'('|')'|'+'|'?'|'{'|'|')
+        out+="\\$ch"
+        ;;
+      *)
+        out+="$ch"
+        ;;
+    esac
+  done
+  REPLY="$out"
+}
 
 assert_contains_in_order() {
   local file="$1"
@@ -41,11 +60,15 @@ assert_contains_in_order() {
     return 1
   fi
 
-  # Normalize: strip YAML comments, collapse all whitespace (including newlines)
-  # into single spaces. This makes substring matching tolerant of line wraps
-  # and indentation while still forbidding token reordering.
+  # Normalize once per file: strip YAML comments, collapse all whitespace
+  # (including newlines) into single spaces.
   local normalized
-  normalized="$(sed 's/#.*$//' "$file" | tr '\n' ' ' | tr -s ' ')"
+  if [ -v "NORMALIZED_FILE_CACHE[$file]" ]; then
+    normalized="${NORMALIZED_FILE_CACHE[$file]}"
+  else
+    normalized="$(sed 's/#.*$//' "$file" | tr '\n' ' ' | tr -s ' ')"
+    NORMALIZED_FILE_CACHE["$file"]="$normalized"
+  fi
 
   # Build a regex that requires the wrappers in order on the same logical
   # invocation chain. We allow any non-newline characters (already absent
@@ -53,8 +76,8 @@ assert_contains_in_order() {
   local pattern=""
   local first=1
   for needle in "${needles[@]}"; do
-    local escaped
-    escaped="$(printf '%s' "$needle" | sed -e 's/[.[\*^$()+?{|]/\\&/g')"
+    escape_ere_needle "$needle"
+    local escaped="$REPLY"
     if [ "$first" -eq 1 ]; then
       pattern="$escaped"
       first=0
@@ -2428,12 +2451,14 @@ assert_contains_in_order "$TEST_WORKFLOW" \
   'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/backend-coverage-shards.log"' \
   "scripts/ci/with-runner-lock.sh node-toolchain" \
   'scripts/ci/backend-coverage-shards.sh' \
-  "test -s .vitest-reports/blob-1-4.json" \
-  "test -s .vitest-reports/blob-2-4.json" \
-  "test -s .vitest-reports/blob-3-4.json" \
-  "test -s .vitest-reports/blob-4-4.json" \
+  "test -s .vitest-reports/blob-1-6.json" \
+  "test -s .vitest-reports/blob-2-6.json" \
+  "test -s .vitest-reports/blob-3-6.json" \
+  "test -s .vitest-reports/blob-4-6.json" \
+  "test -s .vitest-reports/blob-5-6.json" \
+  "test -s .vitest-reports/blob-6-6.json" \
   "Upload backend coverage shard evidence" \
-  'path: server/.vitest-reports/blob-*-4.json' \
+  'path: server/.vitest-reports/blob-*-6.json' \
   'if-no-files-found: error' \
   'include-hidden-files: true' \
   'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/coverage-merge.log"' \

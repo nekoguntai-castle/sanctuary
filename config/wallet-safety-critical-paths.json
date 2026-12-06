@@ -133,6 +133,7 @@
     "shared/schemas/transactionResponses.ts",
     "shared/schemas/walletResponses.ts",
     "config/tooling/stryker.psbt-account-binding.config.mjs",
+    "config/tooling/vitest.stryker-node.config.ts",
     "config/tooling/vitest.trezor-emulator.config.ts",
     "config/trezor-emulator-proof.json",
     "config/tooling/vitest.ledger-emulator.config.ts",

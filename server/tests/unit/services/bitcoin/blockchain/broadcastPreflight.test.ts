@@ -294,6 +294,7 @@ describe('Electrum broadcast preflight', () => {
   it('rejects invalid, duplicate-input, and coinbase-style raw transactions before Electrum lookups', async () => {
     const invalidClient = createClient();
     const invalid = await expectPreflightFailure(invalidClient, 'not-hex');
+    expect(invalid.name).toBe('BroadcastPreflightError');
     expect(invalid.reason).toBe('invalid_raw_transaction');
     expect(invalidClient.getTransactionsBatch).not.toHaveBeenCalled();
 

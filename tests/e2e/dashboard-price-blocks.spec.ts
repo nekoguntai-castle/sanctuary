@@ -311,10 +311,9 @@ test.describe('Dashboard 24h Price Change', () => {
   test('displays positive 24h price change with percentage and trending icon', async ({ page }) => {
     await mockDashboardApi(page, { change24h: 2.45, price: 75000 });
     await page.goto('/#/');
-    await page.waitForLoadState('networkidle');
 
     // Verify the price renders
-    await expect(page.getByText('$75,000')).toBeVisible();
+    await expect(page.getByText('$75,000')).toBeVisible({ timeout: 10000 });
 
     // Verify the 24h change percentage displays
     const changeText = page.getByText('+2.45%');
@@ -327,17 +326,15 @@ test.describe('Dashboard 24h Price Change', () => {
   test('displays negative 24h price change', async ({ page }) => {
     await mockDashboardApi(page, { change24h: -3.21, price: 72000 });
     await page.goto('/#/');
-    await page.waitForLoadState('networkidle');
 
     // Verify the negative change percentage displays
     const changeText = page.getByText('-3.21%');
-    await expect(changeText).toBeVisible();
+    await expect(changeText).toBeVisible({ timeout: 10000 });
   });
 
   test('displays --- when change24h is null', async ({ page }) => {
     await mockDashboardApi(page, { change24h: null, price: 75000 });
     await page.goto('/#/');
-    await page.waitForLoadState('networkidle');
 
     // When change24h is null, the price change area should not show a percentage
     const priceChange = page.getByTestId('price-change-24h');
@@ -349,11 +346,10 @@ test.describe('Dashboard 24h Price Change', () => {
   test('displays zero change correctly', async ({ page }) => {
     await mockDashboardApi(page, { change24h: 0, price: 75000 });
     await page.goto('/#/');
-    await page.waitForLoadState('networkidle');
 
     // Zero change should display as +0.00%
     const changeText = page.getByText('+0.00%');
-    await expect(changeText).toBeVisible();
+    await expect(changeText).toBeVisible({ timeout: 10000 });
   });
 });
 
@@ -363,7 +359,6 @@ test.describe('Block Visualizer Tooltip', () => {
   test('block tooltip appears above the block and is not clipped', async ({ page }) => {
     await mockDashboardApi(page, { includeBlocks: true });
     await page.goto('/#/');
-    await page.waitForLoadState('networkidle');
 
     const blockButton = getFirstConfirmedBlockButton(page);
     await expect(blockButton).toBeVisible({ timeout: 10000 });
@@ -379,7 +374,6 @@ test.describe('Block Visualizer Tooltip', () => {
   test('tooltip shows block fullness percentage', async ({ page }) => {
     await mockDashboardApi(page, { includeBlocks: true });
     await page.goto('/#/');
-    await page.waitForLoadState('networkidle');
 
     const blockButton = getFirstConfirmedBlockButton(page);
     await expect(blockButton).toBeVisible({ timeout: 10000 });
@@ -396,7 +390,6 @@ test.describe('Block Visualizer Tooltip', () => {
   test('pending block tooltip also appears above', async ({ page }) => {
     await mockDashboardApi(page, { includeBlocks: true });
     await page.goto('/#/');
-    await page.waitForLoadState('networkidle');
 
     const blockButton = getNextPendingBlockButton(page);
     await expect(blockButton).toBeVisible({ timeout: 10000 });
@@ -408,7 +401,6 @@ test.describe('Block Visualizer Tooltip', () => {
   test('block fullness legend is visible below the visualizer', async ({ page }) => {
     await mockDashboardApi(page, { includeBlocks: true });
     await page.goto('/#/');
-    await page.waitForLoadState('networkidle');
 
     // The "Block Fullness:" legend should always be visible
     await expect(page.getByText('Block Fullness:')).toBeVisible({ timeout: 10000 });
@@ -492,7 +484,6 @@ test.describe('Fee Estimation card alignment', () => {
   test.beforeEach(async ({ page }) => {
     await mockDashboardApi(page);
     await page.goto('/#/');
-    await page.waitForLoadState('networkidle');
     await expect(page.getByTestId('telemetry-fees')).toBeVisible({ timeout: ALIGNMENT_TIMEOUT_MS });
 
     // Alignment holds just as well between three '---' placeholders, so pin the
@@ -576,7 +567,6 @@ test.describe('Fee tier tooltip', () => {
   test.beforeEach(async ({ page }) => {
     await mockDashboardApi(page);
     await page.goto('/#/');
-    await page.waitForLoadState('networkidle');
     await expect(page.getByTestId('telemetry-fees')).toBeVisible({ timeout: ALIGNMENT_TIMEOUT_MS });
     await expect(page.getByTestId('fee-tier').first()).toContainText('18');
   });

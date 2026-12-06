@@ -85,54 +85,65 @@ async function seedTestData(client: PrismaClient): Promise<void> {
 }
 
 /**
+ * Tables cleared by cleanupTestData(). Preserves system_settings and
+ * feature_flags so baseline configuration survives between tests.
+ */
+const CLEANUP_TABLES_SQL = [
+  '"transaction_labels"',
+  '"address_labels"',
+  '"labels"',
+  '"transaction_signing_intents"',
+  '"transaction_inputs"',
+  '"transaction_outputs"',
+  '"draft_utxo_locks"',
+  '"draft_transactions"',
+  '"transactions"',
+  '"utxos"',
+  '"addresses"',
+  '"network_subscription_coverage_state"',
+  '"network_header_reconciliation_headers"',
+  '"network_header_reconciliations"',
+  '"network_header_history"',
+  '"network_header_checkpoints"',
+  '"wallet_devices"',
+  '"mobile_permissions"',
+  '"wallet_users"',
+  '"wallets"',
+  '"device_accounts"',
+  '"device_users"',
+  '"devices"',
+  '"hardware_device_models"',
+  '"email_verification_tokens"',
+  '"refresh_tokens"',
+  '"revoked_tokens"',
+  '"push_devices"',
+  '"ownership_transfers"',
+  '"group_members"',
+  '"groups"',
+  '"users"',
+  '"audit_logs"',
+  '"price_data"',
+  '"fee_estimates"',
+  '"electrum_servers"',
+  '"node_configs"',
+].join(', ');
+
+/**
+ * Truncate all test data tables in a single statement while preserving
+ * system_settings and feature_flags (neither has FKs into these tables).
+ */
+export async function truncateTestTables(client: PrismaClient): Promise<void> {
+  await client.$executeRawUnsafe(`TRUNCATE TABLE ${CLEANUP_TABLES_SQL} RESTART IDENTITY CASCADE`);
+}
+
+/**
  * Clean all test data between tests
  * Only cleans data created during tests, preserves system settings
  */
 export async function cleanupTestData(): Promise<void> {
   if (!prisma) return;
 
-  // Delete in dependency order so FK-constrained rows are removed safely.
-  await prisma.transactionLabel.deleteMany();
-  await prisma.addressLabel.deleteMany();
-  await prisma.label.deleteMany();
-
-  await prisma.transactionSigningIntent.deleteMany();
-  await prisma.transactionInput.deleteMany();
-  await prisma.transactionOutput.deleteMany();
-  await prisma.draftUtxoLock.deleteMany();
-  await prisma.draftTransaction.deleteMany();
-  await prisma.transaction.deleteMany();
-  await prisma.uTXO.deleteMany();
-  await prisma.address.deleteMany();
-  await prisma.networkSubscriptionCoverageState.deleteMany();
-  await prisma.networkHeaderReconciliationHeader.deleteMany();
-  await prisma.networkHeaderReconciliation.deleteMany();
-  await prisma.networkHeaderHistory.deleteMany();
-  await prisma.networkHeaderCheckpoint.deleteMany();
-  await prisma.walletDevice.deleteMany();
-  await prisma.mobilePermission.deleteMany();
-  await prisma.walletUser.deleteMany();
-  await prisma.wallet.deleteMany();
-
-  await prisma.deviceAccount.deleteMany();
-  await prisma.deviceUser.deleteMany();
-  await prisma.device.deleteMany();
-  await prisma.hardwareDeviceModel.deleteMany();
-
-  await prisma.emailVerificationToken.deleteMany();
-  await prisma.refreshToken.deleteMany();
-  await prisma.revokedToken.deleteMany();
-  await prisma.pushDevice.deleteMany();
-  await prisma.ownershipTransfer.deleteMany();
-  await prisma.groupMember.deleteMany();
-  await prisma.group.deleteMany();
-  await prisma.user.deleteMany();
-
-  await prisma.auditLog.deleteMany();
-  await prisma.priceData.deleteMany();
-  await prisma.feeEstimate.deleteMany();
-  await prisma.electrumServer.deleteMany();
-  await prisma.nodeConfig.deleteMany();
+  await truncateTestTables(prisma);
 }
 
 /**

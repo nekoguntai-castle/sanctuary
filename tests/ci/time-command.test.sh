@@ -28,10 +28,12 @@ node -e '
   const fs = require("node:fs");
   const config = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
   const rolloutLabels = [
-    "backend unit coverage shard 1/4",
-    "backend unit coverage shard 2/4",
-    "backend unit coverage shard 3/4",
-    "backend unit coverage shard 4/4",
+    "backend unit coverage shard 1/6",
+    "backend unit coverage shard 2/6",
+    "backend unit coverage shard 3/6",
+    "backend unit coverage shard 4/6",
+    "backend unit coverage shard 5/6",
+    "backend unit coverage shard 6/6",
     "critical mutation shard 1",
     "critical mutation shard 2",
     "critical mutation shard 3",

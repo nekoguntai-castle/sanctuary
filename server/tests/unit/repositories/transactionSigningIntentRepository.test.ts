@@ -48,6 +48,7 @@ import {
   PAYJOIN_ORIGINAL_RESTORE_CONFLICT,
   SIGNING_INTENT_SUPERSESSION_CONFLICT,
   SIGNING_INTENT_SUPERSESSION_DRAFT_BOUND,
+  transactionSigningIntentRepository,
 } from '../../../src/repositories/transactionSigningIntentRepository';
 
 const record = {
@@ -620,5 +621,28 @@ describe('payjoin original restoration', () => {
     expect(PAYJOIN_ORIGINAL_RESTORE_CONFLICT).toBe('PAYJOIN_ORIGINAL_RESTORE_CONFLICT');
     await expect(restorePayjoinOriginal('original-1', 'wallet-1', digest))
       .rejects.toThrow(PAYJOIN_ORIGINAL_RESTORE_CONFLICT);
+  });
+
+  it('exposes all repository operations on the namespace export', () => {
+    expect(transactionSigningIntentRepository).toMatchObject({
+      create,
+      findById,
+      findPayjoinReplacementFor,
+      lockDraftableIntent,
+      hasStartedBroadcast,
+      restorePayjoinOriginal,
+      claimBroadcast,
+      markBroadcastUnknown,
+      markBroadcastStalled,
+      markBroadcastWithheld,
+      releaseRejectedBroadcast,
+      markBroadcastAccepted,
+      markBroadcastComplete,
+      listBroadcastsForReconciliation,
+      listStalledBroadcastsForLookup,
+      claimStalledBroadcastLookup,
+      markStalledBroadcastAccepted,
+      deferAcceptedReconciliation,
+    });
   });
 });

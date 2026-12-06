@@ -371,13 +371,13 @@ describe('signing intent broadcast reconciliation', () => {
       expect(mocks.unknown).not.toHaveBeenCalled();
     });
 
-    it.each([
-      ['preflight unavailable', unknownOutcome(new BroadcastPreflightError('down', 'node_preflight_unavailable'))],
-      ['non-verdict RPC error', unknownOutcome(new ElectrumRpcError('bitcoind is not reachable'))],
-      ['transport failure', unknownOutcome(new Error('socket hang up'))],
-      ['unwrapped failure', new Error('Broadcast outcome is unknown: boom')],
-    ])('never stalls and gives the attempt back for %s', async (_label, error) => {
-      await failWith(60, error);
+    it.each<readonly [string, () => Error]>([
+      ['preflight unavailable', () => unknownOutcome(new BroadcastPreflightError('down', 'node_preflight_unavailable'))],
+      ['non-verdict RPC error', () => unknownOutcome(new ElectrumRpcError('bitcoind is not reachable'))],
+      ['transport failure', () => unknownOutcome(new Error('socket hang up'))],
+      ['unwrapped failure', () => new Error('Broadcast outcome is unknown: boom')],
+    ])('never stalls and gives the attempt back for %s', async (_label, makeError) => {
+      await failWith(60, makeError());
       expect(mocks.stalled).not.toHaveBeenCalled();
       expect(mocks.unknown).toHaveBeenCalledWith('intent-1', expect.any(String), expect.any(String), {
         countAttempt: false,

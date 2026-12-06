@@ -1,10 +1,42 @@
+import { statSync } from 'node:fs';
 import { defineConfig } from 'vitest/config';
+import { BaseSequencer, type TestSpecification } from 'vitest/node';
 import path from 'path';
 
+class WeightedShardSequencer extends BaseSequencer {
+  async shard(files: TestSpecification[]): Promise<TestSpecification[]> {
+    const shard = this.ctx.config.shard;
+    if (!shard || shard.count <= 0) return files;
+    const { index, count } = shard;
+    const weighted = files.map((spec) => {
+      let size = 1;
+      try {
+        size = Math.max(1, statSync(spec.moduleId).size);
+      } catch {
+        size = 1;
+      }
+      return { spec, size, key: spec.moduleId };
+    });
+    weighted.sort((a, b) => b.size - a.size || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    const binWeights = new Array<number>(count).fill(0);
+    const bins: TestSpecification[][] = Array.from({ length: count }, () => []);
+    for (const item of weighted) {
+      let minBin = 0;
+      for (let i = 1; i < count; i += 1) {
+        if (binWeights[i] < binWeights[minBin]) minBin = i;
+      }
+      binWeights[minBin] += item.size;
+      bins[minBin].push(item.spec);
+    }
+    return bins[index - 1] ?? [];
+  }
+}
+
 const __dirname = path.dirname(new URL(import.meta.url).pathname);
+const isStrykerSandbox = __dirname.includes('.stryker-tmp');
 // Isolate Vite's cache directory inside each Stryker sandbox so concurrent
 // Stryker processes never race on shared node_modules/.vite writes.
-const strykerSandboxCacheDir = __dirname.includes('.stryker-tmp')
+const strykerSandboxCacheDir = isStrykerSandbox
   ? path.resolve(__dirname, '.vite-cache')
   : undefined;
 const sharedDistPath =
@@ -22,15 +54,25 @@ export default defineConfig({
     environment: 'node',
     root: __dirname,
     include: ['tests/**/*.test.ts'],
+    // Stryker mutation runs are strictly unit-level; excluding integration tests
+    // prevents unscoped vitest.related dry runs from loading DB/Redis suites.
+    ...(isStrykerSandbox
+      ? { exclude: ['tests/integration/**', '**/node_modules/**'] }
+      : { sequence: { sequencer: WeightedShardSequencer } }),
     setupFiles: [path.resolve(__dirname, 'tests/setup.ts')],
     testTimeout: 10000,
     clearMocks: true,
     restoreMocks: true,
-    // JUnit reporter for CI
-    reporters: ['default', 'junit'],
-    outputFile: {
-      junit: './junit.xml',
-    },
+    // JUnit reporter for CI (omitted inside Stryker sandboxes to avoid
+    // writing junit.xml on every mutant run).
+    reporters: isStrykerSandbox ? ['default'] : ['default', 'junit'],
+    ...(isStrykerSandbox
+      ? {}
+      : {
+          outputFile: {
+            junit: './junit.xml',
+          },
+        }),
     coverage: {
       provider: 'v8',
       reporter: coverageReporters,

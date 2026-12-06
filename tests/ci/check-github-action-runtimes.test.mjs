@@ -548,10 +548,12 @@ jobs:
     steps:
       - run: |
           scripts/ci/backend-coverage-shards.sh
-          test -s .vitest-reports/blob-1-4.json
-          test -s .vitest-reports/blob-2-4.json
-          test -s .vitest-reports/blob-3-4.json
-          test -s .vitest-reports/blob-4-4.json
+          test -s .vitest-reports/blob-1-6.json
+          test -s .vitest-reports/blob-2-6.json
+          test -s .vitest-reports/blob-3-6.json
+          test -s .vitest-reports/blob-4-6.json
+          test -s .vitest-reports/blob-5-6.json
+          test -s .vitest-reports/blob-6-6.json
           scripts/ci/backend-coverage-merge.sh
   full-backend-integration-tests:
     name: Full Backend Integration Tests
@@ -829,7 +831,7 @@ async function assertBlocksMissingFrontendCoverageShard() {
 
 async function assertBlocksMissingBackendCoverageShard() {
   const workflow = validTestSuiteWorkflow().replace(
-    '          test -s .vitest-reports/blob-4-4.json\n          scripts/ci/backend-coverage-merge.sh',
+    '          test -s .vitest-reports/blob-6-6.json\n          scripts/ci/backend-coverage-merge.sh',
     '          scripts/ci/backend-coverage-merge.sh',
   );
   const result = await runFixture(EMPTY_WORKFLOW, (rootDir) => {
@@ -839,7 +841,7 @@ async function assertBlocksMissingBackendCoverageShard() {
   assert.equal(result.findings.length, 0);
   assert.match(
     result.errors.join('\n'),
-    /must run all four backend coverage shards concurrently in this job/,
+    /must run all six backend coverage shards concurrently in this job/,
   );
 }
 

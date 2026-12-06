@@ -58,6 +58,22 @@ const SHARDS = {
       'src/services/bitcoin/validationEvidenceContracts.ts',
       '!src/**/*.d.ts',
     ],
+    testFiles: [
+      'tests/unit/services/bitcoin/addressDerivation.verified.test.ts',
+      'tests/unit/services/bitcoin/addressDerivation.derive.test.ts',
+      'tests/unit/services/bitcoin/addressDerivation.branches.test.ts',
+      'tests/unit/services/bitcoin/addressDerivation.parse.test.ts',
+      'tests/unit/services/bitcoin/addressDerivation.xpubFormats.test.ts',
+      'tests/unit/services/bitcoin/addressDerivation.canonical-boundaries.test.ts',
+      'tests/unit/services/bitcoin/descriptorDerivation.defense.test.ts',
+      'tests/unit/services/bitcoin/propertyBased.test.ts',
+      'tests/unit/services/bitcoin/psbt.verified.test.ts',
+      'tests/unit/services/bitcoin/psbtValidation.test.ts',
+      'tests/unit/services/bitcoin/psbtInfo.test.ts',
+      'tests/unit/services/bitcoin/validationEvidenceContracts.test.ts',
+      'tests/unit/services/bitcoin/hardwareWalletCompatibility.test.ts',
+      'tests/unit/services/bitcoin/psbtBuilder.finalization.test.ts',
+    ],
   },
   2: {
     label: 'address-derivation-core-signing-validation',
@@ -67,6 +83,21 @@ const SHARDS = {
       '!src/services/bitcoin/addressDerivation/descriptorDerivation.ts',
       'src/services/bitcoin/signingIntent/artifactValidation.ts',
       '!src/**/*.d.ts',
+    ],
+    testFiles: [
+      'tests/unit/services/bitcoin/addressDerivation.verified.test.ts',
+      'tests/unit/services/bitcoin/addressDerivation.derive.test.ts',
+      'tests/unit/services/bitcoin/addressDerivation.branches.test.ts',
+      'tests/unit/services/bitcoin/addressDerivation.parse.test.ts',
+      'tests/unit/services/bitcoin/addressDerivation.xpubFormats.test.ts',
+      'tests/unit/services/bitcoin/addressDerivation.xpubConversion-boundaries.test.ts',
+      'tests/unit/services/bitcoin/addressDerivation.xpub-origin-binding.test.ts',
+      'tests/unit/services/bitcoin/addressDerivation.canonical-boundaries.test.ts',
+      'tests/unit/services/bitcoin/descriptorDerivation.defense.test.ts',
+      'tests/unit/services/bitcoin/xpubValidation.test.ts',
+      'tests/unit/services/bitcoin/propertyBased.test.ts',
+      'tests/unit/services/bitcoin/signingIntent/artifactValidation.test.ts',
+      'tests/unit/services/bitcoin/signingIntent/service.test.ts',
     ],
   },
   3: {
@@ -81,6 +112,25 @@ const SHARDS = {
       'src/services/accessControl.ts',
       '!src/**/*.d.ts',
     ],
+    testFiles: [
+      'tests/unit/services/bitcoin/transactionServiceBroadcast/broadcastContracts.test.ts',
+      'tests/unit/services/bitcoin/transactionServiceBroadcast/persistTransaction.test.ts',
+      'tests/unit/services/bitcoin/transactionServiceBroadcast/replacementLink.test.ts',
+      'tests/unit/services/bitcoin/blockchain/broadcastPreflight.test.ts',
+      'tests/unit/services/bitcoin/industry/broadcastSafety.test.ts',
+      'tests/unit/services/bitcoin/transactionService.broadcast.test.ts',
+      'tests/unit/repositories/transactionSigningIntentRepository.test.ts',
+      'tests/unit/api/transactionsSigningIntentBroadcast.test.ts',
+      'tests/unit/api/transactionsSigningIntentBroadcast.replacement.test.ts',
+      'tests/unit/api/transactionsSigningIntentBroadcast.retry.test.ts',
+      'tests/unit/api/transactions-http-routes.test.ts',
+      'tests/unit/middleware/auth.test.ts',
+      'tests/unit/middleware/authCookiePolicy.test.ts',
+      'tests/unit/services/accessControl.test.ts',
+      'tests/unit/services/blockchainService.test.ts',
+      'tests/unit/services/bitcoin/signingIntent/networkBoundary.test.ts',
+      'tests/unit/services/bitcoin/signingIntent/broadcastReconciliation.test.ts',
+    ],
   },
   4: {
     label: 'signing-intent-core',
@@ -88,6 +138,22 @@ const SHARDS = {
       'src/services/bitcoin/signingIntent/**/*.ts',
       '!src/services/bitcoin/signingIntent/artifactValidation.ts',
       '!src/**/*.d.ts',
+    ],
+    testFiles: [
+      'tests/unit/services/bitcoin/signingIntent/broadcastLifecycle.test.ts',
+      'tests/unit/services/bitcoin/signingIntent/broadcastReconciliation.test.ts',
+      'tests/unit/services/bitcoin/signingIntent/canonical.test.ts',
+      'tests/unit/services/bitcoin/signingIntent/feePolicy.test.ts',
+      'tests/unit/services/bitcoin/signingIntent/ingressRegistry.test.ts',
+      'tests/unit/services/bitcoin/signingIntent/intentSpend.test.ts',
+      'tests/unit/services/bitcoin/signingIntent/json.test.ts',
+      'tests/unit/services/bitcoin/signingIntent/migration.test.ts',
+      'tests/unit/services/bitcoin/signingIntent/networkBoundary.test.ts',
+      'tests/unit/services/bitcoin/signingIntent/prevoutValidation.test.ts',
+      'tests/unit/services/bitcoin/signingIntent/schema.test.ts',
+      'tests/unit/services/bitcoin/signingIntent/service.test.ts',
+      'tests/unit/services/bitcoin/transactionService.broadcast.test.ts',
+      'tests/unit/api/transactionsSigningIntentBroadcast.test.ts',
     ],
   },
 };
@@ -112,43 +178,20 @@ const ALL_MUTATE = [
 ];
 
 /**
- * The critical test entries, relative to server/. The command-runner fallback
- * of stryker.critical.config.mjs runs exactly these, and
- * scripts/ci/check-critical-mutation-config.mjs walks their test-tree imports
- * so every file they load selects the critical lane.
+ * The canonical critical test entries, relative to server/. Derived as the
+ * deduplicated union of every shard's scoped `testFiles` so Stryker's Vitest
+ * runner, the command-runner fallback, and
+ * `scripts/ci/check-critical-mutation-config.mjs` share one source of truth.
  */
 export const CRITICAL_TEST_FILES = [
-  'tests/unit/services/bitcoin/addressDerivation.verified.test.ts',
-  'tests/unit/services/bitcoin/psbt.verified.test.ts',
-  'tests/unit/services/bitcoin/psbtValidation.test.ts',
-  'tests/unit/services/bitcoin/psbtInfo.test.ts',
-  'tests/unit/services/bitcoin/validationEvidenceContracts.test.ts',
-  'tests/unit/services/bitcoin/transactionServiceBroadcast/broadcastContracts.test.ts',
-  'tests/unit/services/bitcoin/blockchain/broadcastPreflight.test.ts',
-  'tests/unit/services/bitcoin/industry/broadcastSafety.test.ts',
-  'tests/unit/services/bitcoin/signingIntent/canonical.test.ts',
-  'tests/unit/services/bitcoin/signingIntent/artifactValidation.test.ts',
-  'tests/unit/services/bitcoin/signingIntent/prevoutValidation.test.ts',
-  'tests/unit/services/bitcoin/signingIntent/service.test.ts',
-  'tests/unit/services/bitcoin/signingIntent/networkBoundary.test.ts',
-  'tests/unit/services/bitcoin/signingIntent/ingressRegistry.test.ts',
-  'tests/unit/services/bitcoin/signingIntent/intentSpend.test.ts',
-  'tests/unit/services/bitcoin/signingIntent/broadcastLifecycle.test.ts',
-  'tests/unit/services/bitcoin/transactionService.broadcast.test.ts',
-  'tests/unit/repositories/transactionSigningIntentRepository.test.ts',
-  'tests/unit/api/transactionsSigningIntentBroadcast.test.ts',
-  'tests/unit/api/transactionsSigningIntentBroadcast.replacement.test.ts',
-  'tests/unit/api/transactionsSigningIntentBroadcast.retry.test.ts',
-  'tests/unit/api/transactions-http-routes.test.ts',
-  'tests/unit/middleware/auth.test.ts',
-  'tests/unit/services/accessControl.test.ts',
+  ...new Set(Object.values(SHARDS).flatMap((shard) => shard.testFiles)),
 ];
 
 export const SHARD_IDS = Object.keys(SHARDS).map(Number);
 
 export function resolveShard(shardEnv) {
   if (!shardEnv || shardEnv === 'all') {
-    return { id: 'all', label: 'all', mutate: ALL_MUTATE };
+    return { id: 'all', label: 'all', mutate: ALL_MUTATE, testFiles: CRITICAL_TEST_FILES };
   }
   const id = Number(shardEnv);
   const entry = SHARDS[id];

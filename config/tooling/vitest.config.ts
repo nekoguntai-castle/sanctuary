@@ -5,9 +5,10 @@ import { coverageReporters } from './coverageReporters';
 import { nodePolyfillsWithoutDeprecatedEsbuild } from './vite.nodePolyfills';
 
 const repoRoot = path.resolve(__dirname, '../..');
+const isStrykerSandbox = __dirname.includes('.stryker-tmp');
 // Isolate Vite's cache directory inside each Stryker sandbox so concurrent
 // Stryker processes never race on shared node_modules/.vite writes.
-const strykerSandboxCacheDir = __dirname.includes('.stryker-tmp')
+const strykerSandboxCacheDir = isStrykerSandbox
   ? path.join(repoRoot, '.vite-cache')
   : undefined;
 
@@ -103,9 +104,13 @@ export default defineConfig({
       'tests/integration/trezorEmulator.integration.test.ts',
       'tests/integration/jadeEmulator.integration.test.ts',
     ],
-    reporters: ['default', 'junit'],
-    outputFile: {
-      junit: './junit.xml',
-    },
+    reporters: isStrykerSandbox ? ['default'] : ['default', 'junit'],
+    ...(isStrykerSandbox
+      ? {}
+      : {
+          outputFile: {
+            junit: './junit.xml',
+          },
+        }),
   },
 });

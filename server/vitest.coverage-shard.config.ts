@@ -23,6 +23,7 @@ const reportsDirectory =
 // only sees a slice of the source). The merge step in
 // scripts/ci/backend-coverage-merge.sh runs `vitest --mergeReports` to combine
 // the blobs into one canonical coverage report that the threshold then checks.
+// Inherits WeightedShardSequencer from ./vitest.config.
 export default defineConfig({
   ...base,
   test: {

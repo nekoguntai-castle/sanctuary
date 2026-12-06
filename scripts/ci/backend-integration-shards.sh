@@ -17,7 +17,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-SHARD_TOTAL="${SANCTUARY_BACKEND_INTEGRATION_SHARDS:-2}"
+SHARD_TOTAL="${SANCTUARY_BACKEND_INTEGRATION_SHARDS:-4}"
 wait_seconds="${SANCTUARY_DB_WAIT_SECONDS:-90}"
 log_dir="${DIAGNOSTIC_DIR:-.tmp/ci-diagnostics/backend-integration}"
 base_vitest_log_dir="${SANCTUARY_VITEST_INFRA_LOG_DIR:-.tmp/vitest-infra-retries}"

@@ -64,7 +64,17 @@ function buildCriticalTestCommand() {
   ].join(' ');
 }
 
-const COMMON_IGNORE_PATTERNS = ['coverage', 'reports', '.stryker-tmp', '.stryker-tmp-*', '.vite-cache'];
+const COMMON_IGNORE_PATTERNS = [
+  'coverage',
+  'coverage-*',
+  'dist',
+  'reports',
+  'tests/integration',
+  'prisma/migrations',
+  '.stryker-tmp',
+  '.stryker-tmp-*',
+  '.vite-cache',
+];
 
 const RUNNER_CONFIG =
   STRYKER_TEST_RUNNER === 'vitest'
@@ -108,6 +118,7 @@ export default {
   checkers: [],
 
   mutate: SHARD.mutate,
+  testFiles: SHARD.testFiles,
 
   reporters: criticalMutationReporters(SHARD.id),
   jsonReporter: {

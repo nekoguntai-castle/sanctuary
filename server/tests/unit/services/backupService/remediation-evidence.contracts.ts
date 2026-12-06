@@ -20,73 +20,79 @@ import {
   remediationProposalId,
 } from '../../../../src/utils/walletRemediationCanonicalDocument';
 
-const auditFixture = provenAuditSnapshot();
-const document = buildWalletRemediationDocument({
-  wallet: {
-    ...auditFixture.wallets[0],
-    descriptorPolicyVersion: null,
-    canonicalPolicyId: null,
-    canonicalPolicyVersion: null,
-  },
-  signers: auditFixture.signers.map(signer => ({
-    id: signer.id,
-    walletId: signer.walletId,
-    deviceId: signer.deviceId,
-    deviceAccountId: null,
-    signerIndex: null,
-    signerBindingVersion: null,
-    signerFingerprint: null,
-    signerXpub: null,
-    signerDerivationPath: null,
-    signerPurpose: null,
-    signerScriptType: null,
-    deviceFingerprint: signer.deviceFingerprint,
-    accountId: signer.deviceAccountId,
-    accountPurpose: signer.accountPurpose,
-    accountScriptType: signer.accountScriptType,
-    accountDerivationPath: signer.accountDerivationPath,
-    accountXpub: signer.accountXpub,
-  })),
-  addresses: auditFixture.addresses.map(address => ({
-    ...address,
-    branch: null,
-    coordinateVersion: null,
-    canonicalPolicyId: null,
-    canonicalPolicyVersion: null,
-    scriptPubKey: null,
-  })),
-  ownerUserIds: ['user-1'],
-}, '11111111-1111-4111-8111-111111111111');
-const proposalDigest = remediationDigest(document);
-const proposal = {
-  id: remediationProposalId(proposalDigest),
-  walletId: document.walletId,
-  schemaVersion: 'sanctuary.wallet-remediation.v1',
-  proposalDigest,
-  document,
-  createdByUserId: 'user-1',
-  createdByUsername: 'owner',
-  createdAt: '2026-08-11T12:00:00.000Z',
-};
+function buildRemediationFixture() {
+  const auditFixture = provenAuditSnapshot();
+  const document = buildWalletRemediationDocument({
+    wallet: {
+      ...auditFixture.wallets[0],
+      descriptorPolicyVersion: null,
+      canonicalPolicyId: null,
+      canonicalPolicyVersion: null,
+    },
+    signers: auditFixture.signers.map(signer => ({
+      id: signer.id,
+      walletId: signer.walletId,
+      deviceId: signer.deviceId,
+      deviceAccountId: null,
+      signerIndex: null,
+      signerBindingVersion: null,
+      signerFingerprint: null,
+      signerXpub: null,
+      signerDerivationPath: null,
+      signerPurpose: null,
+      signerScriptType: null,
+      deviceFingerprint: signer.deviceFingerprint,
+      accountId: signer.deviceAccountId,
+      accountPurpose: signer.accountPurpose,
+      accountScriptType: signer.accountScriptType,
+      accountDerivationPath: signer.accountDerivationPath,
+      accountXpub: signer.accountXpub,
+    })),
+    addresses: auditFixture.addresses.map(address => ({
+      ...address,
+      branch: null,
+      coordinateVersion: null,
+      canonicalPolicyId: null,
+      canonicalPolicyVersion: null,
+      scriptPubKey: null,
+    })),
+    ownerUserIds: ['user-1'],
+  }, '11111111-1111-4111-8111-111111111111');
+  const proposalDigest = remediationDigest(document);
+  const proposal = {
+    id: remediationProposalId(proposalDigest),
+    walletId: document.walletId,
+    schemaVersion: 'sanctuary.wallet-remediation.v1',
+    proposalDigest,
+    document,
+    createdByUserId: 'user-1',
+    createdByUsername: 'owner',
+    createdAt: '2026-08-11T12:00:00.000Z',
+  };
 
-const eventBody = {
-  proposalId: proposal.id,
-  proposalDigest: proposal.proposalDigest,
-  sequence: 1,
-  kind: 'approved_applied',
-  actorUserId: 'user-1',
-  actorUsername: 'owner',
-  details: { addressCount: 2 },
-  previousEventDigest: null,
-} as const;
-const event = {
-  id: 'event-1',
-  ...eventBody,
-  eventDigest: remediationDigest(eventBody),
-  createdAt: '2026-08-11T12:01:00.000Z',
-};
+  const eventBody = {
+    proposalId: proposal.id,
+    proposalDigest: proposal.proposalDigest,
+    sequence: 1,
+    kind: 'approved_applied',
+    actorUserId: 'user-1',
+    actorUsername: 'owner',
+    details: { addressCount: 2 },
+    previousEventDigest: null,
+  } as const;
+  const event = {
+    id: 'event-1',
+    ...eventBody,
+    eventDigest: remediationDigest(eventBody),
+    createdAt: '2026-08-11T12:01:00.000Z',
+  };
 
-const completeBackup = (): SanctuaryBackup => {
+  return { proposal, event };
+}
+
+type RemediationFixture = ReturnType<typeof buildRemediationFixture>;
+
+const completeBackup = (fixture: RemediationFixture): SanctuaryBackup => {
   const data: SanctuaryBackup['data'] = Object.fromEntries(
     TABLE_ORDER.map(table => [table, []]),
   );
@@ -98,8 +104,8 @@ const completeBackup = (): SanctuaryBackup => {
     createdAt: '2026-08-11T11:00:00.000Z',
     updatedAt: '2026-08-11T11:00:00.000Z',
   }];
-  data.walletRemediationProposal = [{ ...proposal }];
-  data.walletRemediationEvent = [{ ...event }];
+  data.walletRemediationProposal = [{ ...fixture.proposal }];
+  data.walletRemediationEvent = [{ ...fixture.event }];
   return {
     meta: {
       version: '1.1.0',
@@ -123,8 +129,10 @@ const completeBackup = (): SanctuaryBackup => {
 export function registerBackupRemediationEvidenceTests(): void {
 describe('immutable wallet remediation backup evidence', () => {
   let backupService: BackupService;
+  let fixture: RemediationFixture;
 
   beforeEach(() => {
+    fixture = buildRemediationFixture();
     backupService = new BackupService();
     resetPrismaMocks();
     vi.clearAllMocks();
@@ -136,33 +144,33 @@ describe('immutable wallet remediation backup evidence', () => {
   it('exports proposals before their events in complete backups', async () => {
     const client = mockPrismaClient as any;
     client.walletRemediationProposal.findMany.mockResolvedValueOnce([{
-      ...proposal,
-      createdAt: new Date(proposal.createdAt),
+      ...fixture.proposal,
+      createdAt: new Date(fixture.proposal.createdAt),
     }]);
     client.walletRemediationEvent.findMany.mockResolvedValueOnce([{
-      ...event,
-      createdAt: new Date(event.createdAt),
+      ...fixture.event,
+      createdAt: new Date(fixture.event.createdAt),
     }]);
 
     const backup = await backupService.createBackup('admin');
 
-    expect(backup.data.walletRemediationProposal).toEqual([{ ...proposal }]);
-    expect(backup.data.walletRemediationEvent).toEqual([{ ...event }]);
+    expect(backup.data.walletRemediationProposal).toEqual([{ ...fixture.proposal }]);
+    expect(backup.data.walletRemediationEvent).toEqual([{ ...fixture.event }]);
     expect(Object.keys(backup.data).indexOf('walletRemediationProposal')).toBeLessThan(
       Object.keys(backup.data).indexOf('walletRemediationEvent'),
     );
   });
 
   it('preserves byte-equivalent live evidence without deleting or reinserting it', async () => {
-    const backup = completeBackup();
+    const backup = completeBackup(fixture);
     const client = mockPrismaClient as any;
     client.walletRemediationProposal.findUnique.mockResolvedValueOnce({
-      ...proposal,
-      createdAt: new Date(proposal.createdAt),
+      ...fixture.proposal,
+      createdAt: new Date(fixture.proposal.createdAt),
     });
     client.walletRemediationEvent.findUnique.mockResolvedValueOnce({
-      ...event,
-      createdAt: new Date(event.createdAt),
+      ...fixture.event,
+      createdAt: new Date(fixture.event.createdAt),
     });
 
     const result = await backupService.restoreFromBackup(backup);
@@ -175,12 +183,12 @@ describe('immutable wallet remediation backup evidence', () => {
   });
 
   it('fails the serializable restore when a live evidence ID has different bytes', async () => {
-    const backup = completeBackup();
+    const backup = completeBackup(fixture);
     const client = mockPrismaClient as any;
     client.walletRemediationProposal.findUnique.mockResolvedValueOnce({
-      ...proposal,
+      ...fixture.proposal,
       document: { proof: { unchanged: false }, changes: [] },
-      createdAt: new Date(proposal.createdAt),
+      createdAt: new Date(fixture.proposal.createdAt),
     });
 
     const result = await backupService.restoreFromBackup(backup);
@@ -188,14 +196,14 @@ describe('immutable wallet remediation backup evidence', () => {
     expect(result.success).toBe(false);
     expect(result.committed).toBe(false);
     expect(result.error).toContain(
-      `Immutable evidence mismatch in walletRemediationProposal for ID ${proposal.id}`,
+      `Immutable evidence mismatch in walletRemediationProposal for ID ${fixture.proposal.id}`,
     );
     expect(client.walletRemediationProposal.create).not.toHaveBeenCalled();
     expect(client.walletRemediationEvent.create).not.toHaveBeenCalled();
   });
 
   it('inserts missing proposal evidence before dependent events', async () => {
-    const backup = completeBackup();
+    const backup = completeBackup(fixture);
     const client = mockPrismaClient as any;
     const order: string[] = [];
     client.walletRemediationProposal.findUnique.mockResolvedValueOnce(null);
@@ -216,8 +224,8 @@ describe('immutable wallet remediation backup evidence', () => {
   });
 
   it('rejects immutable evidence without an exact non-empty ID', async () => {
-    const backup = completeBackup();
-    backup.data.walletRemediationProposal = [{ ...proposal, id: '' }];
+    const backup = completeBackup(fixture);
+    backup.data.walletRemediationProposal = [{ ...fixture.proposal, id: '' }];
     const client = mockPrismaClient as any;
 
     const result = await backupService.restoreFromBackup(backup);
@@ -231,7 +239,7 @@ describe('immutable wallet remediation backup evidence', () => {
   });
 
   it('accepts the immediately prior policy without requiring evidence tables', async () => {
-    const backup = completeBackup();
+    const backup = completeBackup(fixture);
     backup.meta.tablePolicy!.hash = PRE_REMEDIATION_COMPLETE_TABLE_POLICY_HASH;
     delete backup.data.walletRemediationProposal;
     delete backup.data.walletRemediationEvent;

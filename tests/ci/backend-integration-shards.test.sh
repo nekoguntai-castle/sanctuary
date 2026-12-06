@@ -154,12 +154,14 @@ printf '%s' "${TEST_DATABASE_URL:-}" >"${SHARD_MARKERS}/test-db-${shard}"
 printf '%s' "${REDIS_URL:-}" >"${SHARD_MARKERS}/redis-${shard}"
 printf '%s' "$*" >"${SHARD_MARKERS}/cmd-${shard}"
 for _ in $(seq 100); do
-  if [ -e "${SHARD_MARKERS}/started-1" ] && [ -e "${SHARD_MARKERS}/started-2" ]; then
+  if [ -e "${SHARD_MARKERS}/started-1" ] && [ -e "${SHARD_MARKERS}/started-2" ] \
+    && [ -e "${SHARD_MARKERS}/started-3" ] && [ -e "${SHARD_MARKERS}/started-4" ]; then
     break
   fi
   sleep 0.05
 done
-if [ ! -e "${SHARD_MARKERS}/started-1" ] || [ ! -e "${SHARD_MARKERS}/started-2" ]; then
+if [ ! -e "${SHARD_MARKERS}/started-1" ] || [ ! -e "${SHARD_MARKERS}/started-2" ] \
+  || [ ! -e "${SHARD_MARKERS}/started-3" ] || [ ! -e "${SHARD_MARKERS}/started-4" ]; then
   echo "shard ${shard} never overlapped its sibling" >&2
   exit 90
 fi
@@ -173,7 +175,7 @@ STUB_NPM
 
   chmod +x "$bin_dir/node" "$bin_dir/npm" "$fixture/scripts/ci/"*.sh
 
-  # Happy path: 2 shards overlap with isolated Postgres DBs, isolated Redis DBs,
+  # Happy path: 4 default shards overlap with isolated Postgres DBs, isolated Redis DBs,
   # isolated JUnit report paths, isolated Vitest retry log dirs, and exact
   # shard flags. Also verifies trailing slash stripping on DATABASE_URL and
   # `?db=` query removal on REDIS_URL.
@@ -191,17 +193,15 @@ STUB_NPM
   )
 
   assert_file_contains 'wait --timeout=90 postgresql://test:secret@127.0.0.1:5432/sanctuary_test/?schema=public' "$markers/check-db.log"
-  assert_file_contains 'ensure-db --name=sanctuary_test_shard_1' "$markers/check-db.log"
-  assert_file_contains 'ensure-db --name=sanctuary_test_shard_2' "$markers/check-db.log"
-
-  for shard in 1 2; do
+  for shard in 1 2 3 4; do
+    assert_file_contains "ensure-db --name=sanctuary_test_shard_${shard}" "$markers/check-db.log"
     assert_file_equals "postgresql://test:secret@127.0.0.1:5432/sanctuary_test_shard_${shard}?schema=public" "$markers/db-${shard}"
     assert_file_equals "postgresql://test:secret@127.0.0.1:5432/sanctuary_test_shard_${shard}?schema=public" "$markers/test-db-${shard}"
     assert_file_equals "redis://:redispass@127.0.0.1:6379/${shard}?tls=1" "$markers/redis-${shard}"
-    assert_file_contains "--shard=${shard}/2 --outputFile.junit=.tmp/junit-integration-shard-${shard}-2.xml tests/integration/a.test.ts tests/integration/b.test.ts" "$markers/cmd-${shard}"
-    assert_file_contains "backend integration shard ${shard}/2	${fixture}/vitest-logs/shard-${shard}-2" "$markers/retry.log"
-    assert_file_contains "backend integration shard ${shard}/2" "$markers/time.log"
-    assert_file_contains "shard ${shard}/2 ran" "$fixture/logs/backend-integration-shard-${shard}.log"
+    assert_file_contains "--shard=${shard}/4 --outputFile.junit=.tmp/junit-integration-shard-${shard}-4.xml tests/integration/a.test.ts tests/integration/b.test.ts" "$markers/cmd-${shard}"
+    assert_file_contains "backend integration shard ${shard}/4	${fixture}/vitest-logs/shard-${shard}-4" "$markers/retry.log"
+    assert_file_contains "backend integration shard ${shard}/4" "$markers/time.log"
+    assert_file_contains "shard ${shard}/4 ran" "$fixture/logs/backend-integration-shard-${shard}.log"
   done
 
   # Outer retry attempt scoping isolates per-attempt shard logs, Vitest retry
@@ -222,13 +222,13 @@ STUB_NPM
       bash "$fixture/scripts/ci/backend-integration-shards.sh" \
         tests/integration/a.test.ts tests/integration/b.test.ts >/dev/null
   )
-  for shard in 1 2; do
-    assert_file_contains "shard ${shard}/2 ran" "$fixture/logs/attempt-2-backend-integration-shard-${shard}.log"
-    assert_file_contains "backend integration shard ${shard}/2	${fixture}/vitest-logs/attempt-2-shard-${shard}-2" "$markers/retry.log"
-    assert_file_contains "--shard=${shard}/2 --outputFile.junit=.tmp/attempt-2-junit-integration-shard-${shard}-2.xml tests/integration/a.test.ts tests/integration/b.test.ts" "$markers/cmd-${shard}"
+  for shard in 1 2 3 4; do
+    assert_file_contains "shard ${shard}/4 ran" "$fixture/logs/attempt-2-backend-integration-shard-${shard}.log"
+    assert_file_contains "backend integration shard ${shard}/4	${fixture}/vitest-logs/attempt-2-shard-${shard}-4" "$markers/retry.log"
+    assert_file_contains "--shard=${shard}/4 --outputFile.junit=.tmp/attempt-2-junit-integration-shard-${shard}-4.xml tests/integration/a.test.ts tests/integration/b.test.ts" "$markers/cmd-${shard}"
   done
 
-  # Failure path: when shard 1 fails, shard 2 is still awaited to completion
+  # Failure path: when shard 1 fails, sibling shards are still awaited to completion
   # and shard 1's log (including any DB-loss signature) is surfaced to stdout.
   rm -rf "$markers" "$fixture/logs"
   mkdir -p "$markers"
@@ -248,8 +248,10 @@ STUB_NPM
     fail 'expected shard 1 failure to fail backend-integration-shards.sh'
   fi
 
-  [ -e "$markers/finished-2" ] || fail 'shard 2 was not awaited after shard 1 failed'
-  assert_file_contains 'shard 1/2 failed with exit 7' "$fail_out"
+  for shard in 2 3 4; do
+    [ -e "$markers/finished-${shard}" ] || fail "shard ${shard} was not awaited after shard 1 failed"
+  done
+  assert_file_contains 'shard 1/4 failed with exit 7' "$fail_out"
   assert_file_contains 'P1001: Can'\''t reach database server' "$fail_out"
 
   echo 'backend integration shards regression checks passed'

@@ -95,6 +95,9 @@ describe('broadcast contracts', () => {
     expect(getBroadcastFailureRetryPolicy('node_timeout')).toBe(
       'retry_after_idempotency',
     );
+    expect(getBroadcastFailureRetryPolicy('node_failure')).toBe(
+      'retry_after_idempotency',
+    );
     expect(getBroadcastFailureRetryPolicy('post_acceptance_persistence_race')).toBe(
       'retry_after_idempotency',
     );

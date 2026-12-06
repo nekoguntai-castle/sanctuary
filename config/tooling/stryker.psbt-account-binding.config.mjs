@@ -8,6 +8,9 @@ import baseConfig from './stryker.config.mjs';
  */
 export default {
   ...baseConfig,
+  vitest: {
+    configFile: 'config/tooling/vitest.stryker-node.config.ts',
+  },
   mutate: ['src/services/hardwareWallet/psbtAccountBinding.ts'],
   testFiles: ['tests/services/hardwareWallet.psbtAccountBinding.test.ts'],
   reporters: ['clear-text', 'progress', 'json'],
@@ -30,5 +33,15 @@ export default {
   tempDirName: '.stryker-tmp-psbt-account-binding-browser',
   timeoutMS: 30000,
   concurrency: 6,
-  ignorePatterns: [...baseConfig.ignorePatterns, '.tmp'],
+  ignorePatterns: [
+    ...baseConfig.ignorePatterns,
+    '.tmp',
+    'server',
+    'gateway',
+    'llm-egress-proxy',
+    'docs',
+    'tasks',
+    'docker',
+    'tests/e2e',
+  ],
 };

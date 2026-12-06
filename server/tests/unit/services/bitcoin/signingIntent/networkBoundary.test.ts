@@ -163,29 +163,29 @@ describe('opaque validated broadcast boundary', () => {
   describe('isNodeAnsweredBroadcastFailure', () => {
     const wrap = (cause: unknown) => Object.assign(new Error('Broadcast outcome is unknown: x'), { cause });
 
-    const answered: Array<[string, Error]> = [
+    const answered: Array<[string, () => Error]> = [
       ...[
         'min relay fee not met', 'mempool min fee not met', 'insufficient fee', 'dust', 'txn-mempool-conflict',
         'non-mandatory-script-verify-flag', 'mandatory-script-verify-flag-failed', 'bad-txns-in-belowout', 'non-final',
         'bad-txns-inputs-missingorspent', 'missingorspent', 'Transaction already in block chain', 'txn-already-known',
-      ].map((message): [string, Error] => [message, new ElectrumRpcError(message)]),
-      ['preflight rejected', new BroadcastPreflightError('spent', 'node_preflight_rejected')],
-      ['invalid raw transaction', new BroadcastPreflightError('bad hex', 'invalid_raw_transaction')],
+      ].map((message): [string, () => Error] => [message, () => new ElectrumRpcError(message)]),
+      ['preflight rejected', () => new BroadcastPreflightError('spent', 'node_preflight_rejected')],
+      ['invalid raw transaction', () => new BroadcastPreflightError('bad hex', 'invalid_raw_transaction')],
     ];
-    it.each(answered)('is true for a node answer: %s', (_label, cause) => {
-      expect(isNodeAnsweredBroadcastFailure(wrap(cause))).toBe(true);
+    it.each(answered)('is true for a node answer: %s', (_label, makeCause) => {
+      expect(isNodeAnsweredBroadcastFailure(wrap(makeCause()))).toBe(true);
     });
 
-    it.each([
-      ['a non-verdict RPC error', wrap(new ElectrumRpcError('bitcoind is not reachable'))],
-      ['an unavailable preflight', wrap(new BroadcastPreflightError('down', 'node_preflight_unavailable'))],
-      ['another preflight reason', wrap(new BroadcastPreflightError('bad', 'metadata_mismatch'))],
-      ['a plain transport cause', wrap(new Error('connection lost'))],
-      ['a failure without a cause', new Error('connection lost')],
-      ['a non-Error value', 'connection lost'],
-      ['an RPC error without a wrapper', new ElectrumRpcError('min relay fee not met')],
-    ])('is false for %s', (_label, error) => {
-      expect(isNodeAnsweredBroadcastFailure(error)).toBe(false);
+    it.each<readonly [string, () => unknown]>([
+      ['a non-verdict RPC error', () => wrap(new ElectrumRpcError('bitcoind is not reachable'))],
+      ['an unavailable preflight', () => wrap(new BroadcastPreflightError('down', 'node_preflight_unavailable'))],
+      ['another preflight reason', () => wrap(new BroadcastPreflightError('bad', 'metadata_mismatch'))],
+      ['a plain transport cause', () => wrap(new Error('connection lost'))],
+      ['a failure without a cause', () => new Error('connection lost')],
+      ['a non-Error value', () => 'connection lost'],
+      ['an RPC error without a wrapper', () => new ElectrumRpcError('min relay fee not met')],
+    ])('is false for %s', (_label, makeError) => {
+      expect(isNodeAnsweredBroadcastFailure(makeError())).toBe(false);
     });
 
     it('carries the ElectrumRpcError cause out of a real broadcast failure', async () => {
