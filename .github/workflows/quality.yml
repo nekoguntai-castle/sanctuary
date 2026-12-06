@@ -177,17 +177,53 @@ jobs:
         with:
           lockfile-glob: package-lock.json
 
+      - name: Restore workspace node_modules cache (read-only)
+        id: cache-quality-node-modules
+        if: needs.determine-scope.outputs.run_source_quality == 'true'
+        continue-on-error: true
+        uses: ./.github/actions/cache
+        with:
+          path: |
+            node_modules
+            server/node_modules
+            gateway/node_modules
+          key: ${{ runner.os }}-${{ runner.arch }}-workspace-node-modules-v4-node-${{ hashFiles('.nvmrc') }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Restore Python scanner pip wheel cache
+        id: cache-quality-pip
+        if: needs.determine-scope.outputs.run_source_quality == 'true' || needs.determine-scope.outputs.run_repo_quality == 'true' || needs.determine-scope.outputs.run_workflow_quality == 'true'
+        continue-on-error: true
+        uses: ./.github/actions/cache
+        with:
+          path: .tmp/quality-pip-cache
+          key: ${{ runner.os }}-${{ runner.arch }}-quality-pip-v1-${{ hashFiles('scripts/quality/lizard-requirements.txt', '.github/workflows/quality.yml') }}
+
+      - name: Restore gitleaks binary cache
+        id: cache-gitleaks
+        continue-on-error: true
+        uses: ./.github/actions/cache
+        with:
+          path: /tmp/sanctuary-gitleaks-bin
+          key: ${{ runner.os }}-${{ runner.arch }}-gitleaks-v1-${{ env.GITLEAKS_VERSION }}-${{ env.GITLEAKS_LINUX_X64_SHA256 }}
+
       - name: Install gitleaks
         id: install_gitleaks
         continue-on-error: true
         run: |
           ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/install-gitleaks.log" bash -euo pipefail <<'QUALITY_INSTALL_GITLEAKS'
-          curl -fsSL --connect-timeout 20 --max-time 120 --retry 5 --retry-all-errors --retry-delay 5 \
-            -o /tmp/gitleaks.tar.gz \
-            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
-          printf '%s  /tmp/gitleaks.tar.gz\n' "${GITLEAKS_LINUX_X64_SHA256}" > /tmp/gitleaks.sha256
-          sha256sum -c /tmp/gitleaks.sha256
-          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          if [ -x /tmp/sanctuary-gitleaks-bin/gitleaks ]; then
+            cp /tmp/sanctuary-gitleaks-bin/gitleaks /tmp/gitleaks
+            chmod +x /tmp/gitleaks
+          else
+            curl -fsSL --connect-timeout 20 --max-time 120 --retry 5 --retry-all-errors --retry-delay 5 \
+              -o /tmp/gitleaks.tar.gz \
+              "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+            printf '%s  /tmp/gitleaks.tar.gz\n' "${GITLEAKS_LINUX_X64_SHA256}" > /tmp/gitleaks.sha256
+            sha256sum -c /tmp/gitleaks.sha256
+            tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+            mkdir -p /tmp/sanctuary-gitleaks-bin
+            cp /tmp/gitleaks /tmp/sanctuary-gitleaks-bin/gitleaks
+          fi
           /tmp/gitleaks version
           QUALITY_INSTALL_GITLEAKS
 
@@ -209,6 +245,8 @@ jobs:
           RUN_LIFECYCLE_CALLSITES: ${{ needs.determine-scope.outputs.run_lifecycle_callsites }}
           INSTALL_GITLEAKS_OUTCOME: ${{ steps.install_gitleaks.outcome }}
           PYTHON_TOOLCHAIN_OUTCOME: ${{ steps.python_toolchain.outcome }}
+          QUALITY_NODE_MODULES_CACHE_HIT: ${{ steps.cache-quality-node-modules.outputs.cache-hit }}
+          QUALITY_PIP_CACHE_DIR: ${{ github.workspace }}/.tmp/quality-pip-cache
         run: bash ${{ github.workspace }}/scripts/ci/run-quality-static-analysis.sh
 
       - name: Resolve static analysis results
@@ -826,8 +864,12 @@ jobs:
           node tests/ci/check-npm-install-scripts.test.mjs
           node --check scripts/ci/lib/js-import-scanner.mjs
           node --check scripts/ci/classify-critical-mutation-shards.mjs
+          node --check scripts/ci/compute-diff-mutation-ranges.mjs
+          node --check scripts/ci/proof-input-hash.mjs
           node --test tests/ci/check-critical-mutation-config.test.mjs
           node --test tests/ci/classify-critical-mutation-shards.test.mjs
+          node --test tests/ci/compute-diff-mutation-ranges.test.mjs
+          node --test tests/ci/proof-input-hash.test.mjs
           node --test tests/ci/check-negated-test-assertions.test.mjs
           node --test tests/ci/check-workspace-dep-sync.test.mjs
           node --test tests/ci/wallet-sync-database-readiness.test.mjs

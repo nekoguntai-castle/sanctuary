@@ -45,10 +45,30 @@ run_attempt() {
   local status=0
   git clone --quiet --no-hardlinks "$source_workspace" "$lint_workdir/repo" || status="$?"
   if [ "$status" -eq 0 ]; then
+    local used_cached_deps=0
+    if [ "$attempt" -eq 1 ] && [ "${QUALITY_NODE_MODULES_CACHE_HIT:-}" = "true" ] && [ -d "$source_workspace/node_modules" ]; then
+      if node "$PROJECT_ROOT/scripts/ci/check-workspace-dep-sync.mjs" --require-stamp "$source_workspace"; then
+        echo "run-quality-lint: reusing verified workspace node_modules cache via deep copy"
+        cp -a "$source_workspace/node_modules" "$lint_workdir/repo/node_modules"
+        if [ -d "$source_workspace/server/node_modules" ]; then
+          cp -a "$source_workspace/server/node_modules" "$lint_workdir/repo/server/node_modules"
+        fi
+        if [ -d "$source_workspace/gateway/node_modules" ]; then
+          cp -a "$source_workspace/gateway/node_modules" "$lint_workdir/repo/gateway/node_modules"
+        fi
+        used_cached_deps=1
+      else
+        echo "run-quality-lint: workspace manifest stamp drifted; falling back to fresh npm ci" >&2
+      fi
+    fi
     (
       cd "$lint_workdir/repo"
-      npm ci --strict-allow-scripts --audit=false --fund=false &&
+      if [ "$used_cached_deps" -eq 1 ]; then
         npm run lint
+      else
+        npm ci --strict-allow-scripts --audit=false --fund=false &&
+          npm run lint
+      fi
     ) || status="$?"
   fi
   return "$status"

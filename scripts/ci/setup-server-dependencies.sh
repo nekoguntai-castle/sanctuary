@@ -24,6 +24,7 @@ run_setup() {
       echo "setup-server-dependencies: workspace package.json or manifest stamp drifted from package-lock.json; invalidating cache hit" >&2
       SERVER_NODE_MODULES_CACHE_HIT=false
       SERVER_PRISMA_CACHE_HIT=false
+      SERVER_SHARED_DIST_CACHE_HIT=false
     fi
   fi
 
@@ -37,13 +38,17 @@ run_setup() {
     echo "setup-server-dependencies: server node_modules cache hit; skipping npm ci"
   fi
 
-  # Build the shared workspace package. `npm ci --ignore-scripts` skips
-  # shared's `prepare` hook that would normally produce shared/dist; explicit
-  # build ensures the workspace alias `@sanctuary/shared` (vitest) and the
-  # tsconfig `paths` mapping (server tsc) both resolve to a populated dist.
+  # Build the shared workspace package unless restored from exact-key cache.
+  # `npm ci --ignore-scripts` skips shared's `prepare` hook that would normally
+  # produce shared/dist; explicit build ensures the workspace alias
+  # `@sanctuary/shared` (vitest) and tsconfig `paths` (server tsc) resolve.
   cd "$ROOT_DIR"
-  "$ROOT_DIR/scripts/ci/time-command.sh" "shared workspace build" \
-    npm --workspace shared run build
+  if [ "${SERVER_SHARED_DIST_CACHE_HIT:-}" != "true" ] || [ ! -d "$ROOT_DIR/shared/dist" ]; then
+    "$ROOT_DIR/scripts/ci/time-command.sh" "shared workspace build" \
+      npm --workspace shared run build
+  else
+    echo "setup-server-dependencies: shared/dist cache hit; skipping shared workspace build"
+  fi
 
   cd "$SERVER_DIR"
 
@@ -69,6 +74,7 @@ main() {
     env SANCTUARY_SERVER_SETUP_NO_LOCK=1 \
         SERVER_NODE_MODULES_CACHE_HIT="${SERVER_NODE_MODULES_CACHE_HIT:-}" \
         SERVER_PRISMA_CACHE_HIT="${SERVER_PRISMA_CACHE_HIT:-}" \
+        SERVER_SHARED_DIST_CACHE_HIT="${SERVER_SHARED_DIST_CACHE_HIT:-}" \
         "$0"
 }
 

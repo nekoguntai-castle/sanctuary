@@ -66,23 +66,6 @@ FROM node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 # Apply the supported Alpine OpenSSL security patches without moving the base tag.
 RUN apk add --no-cache --upgrade libcrypto3 libssl3
-ARG SANCTUARY_SOURCE_COMMIT
-ARG SANCTUARY_IMAGE_LOCK_SHA256
-ARG SANCTUARY_BUILD_VERSION
-ARG SANCTUARY_BUILD_ID
-RUN test -n "$SANCTUARY_SOURCE_COMMIT" \
-    && test "$SANCTUARY_SOURCE_COMMIT" != unknown \
-    && test -n "$SANCTUARY_IMAGE_LOCK_SHA256" \
-    && test "$SANCTUARY_IMAGE_LOCK_SHA256" != unknown \
-    && test -n "$SANCTUARY_BUILD_VERSION" \
-    && test "$SANCTUARY_BUILD_VERSION" != unknown \
-    && test -n "$SANCTUARY_BUILD_ID" \
-    && test "$SANCTUARY_BUILD_ID" != unknown
-LABEL org.opencontainers.image.source="https://github.com/nekoguntai-castle/sanctuary" \
-      org.opencontainers.image.version="$SANCTUARY_BUILD_VERSION" \
-      org.opencontainers.image.revision="$SANCTUARY_SOURCE_COMMIT" \
-      io.sanctuary.build-id="$SANCTUARY_BUILD_ID" \
-      dev.sanctuary.image-lock-sha256="$SANCTUARY_IMAGE_LOCK_SHA256"
 WORKDIR /app
 
 RUN apk add --no-cache dumb-init
@@ -101,6 +84,24 @@ RUN rm -rf /app/node_modules/@sanctuary/shared && \
     install -d -o gateway -g nodejs /app/node_modules/@sanctuary/shared
 COPY --chown=gateway:nodejs --from=builder /repo/shared/package.json /app/node_modules/@sanctuary/shared/package.json
 COPY --chown=gateway:nodejs --from=builder /repo/shared/dist /app/node_modules/@sanctuary/shared/dist
+
+ARG SANCTUARY_SOURCE_COMMIT
+ARG SANCTUARY_IMAGE_LOCK_SHA256
+ARG SANCTUARY_BUILD_VERSION
+ARG SANCTUARY_BUILD_ID
+RUN test -n "$SANCTUARY_SOURCE_COMMIT" \
+    && test "$SANCTUARY_SOURCE_COMMIT" != unknown \
+    && test -n "$SANCTUARY_IMAGE_LOCK_SHA256" \
+    && test "$SANCTUARY_IMAGE_LOCK_SHA256" != unknown \
+    && test -n "$SANCTUARY_BUILD_VERSION" \
+    && test "$SANCTUARY_BUILD_VERSION" != unknown \
+    && test -n "$SANCTUARY_BUILD_ID" \
+    && test "$SANCTUARY_BUILD_ID" != unknown
+LABEL org.opencontainers.image.source="https://github.com/nekoguntai-castle/sanctuary" \
+      org.opencontainers.image.version="$SANCTUARY_BUILD_VERSION" \
+      org.opencontainers.image.revision="$SANCTUARY_SOURCE_COMMIT" \
+      io.sanctuary.build-id="$SANCTUARY_BUILD_ID" \
+      dev.sanctuary.image-lock-sha256="$SANCTUARY_IMAGE_LOCK_SHA256"
 
 USER gateway
 EXPOSE 4000

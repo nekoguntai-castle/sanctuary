@@ -48,7 +48,7 @@ test('assigns real mutation targets to their exclusive shards', () => {
     ['src/services/bitcoin/addressDerivation.ts', 2],
     ['src/services/bitcoin/signingIntent/artifactValidation.ts', 2],
     ['src/services/bitcoin/transactions/broadcasting.ts', 3],
-    ['src/services/accessControl.ts', 3],
+    ['src/services/accessControl.ts', 1],
     ['src/services/bitcoin/signingIntent/schema.ts', 4],
   ];
 

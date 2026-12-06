@@ -1,7 +1,97 @@
-import { statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { defineConfig } from 'vitest/config';
 import { BaseSequencer, type TestSpecification } from 'vitest/node';
 import path from 'path';
+
+const BACKEND_ISOLATION_TRIGGER_RE =
+  /\bvi\.(mock|doMock|unmock|resetModules|stubGlobal|stubEnv)\b|process\.env\.|Object\.defineProperty\(\s*(global|globalThis|process)\b/;
+const BACKEND_RELATIVE_IMPORT_RE = /(?:from|import)\s*['"](\.\.?\/[^'"]+)['"]/g;
+const BACKEND_RESOLVE_SUFFIXES = ['', '.ts', '.js', '.mjs', '/index.ts'];
+
+function resolveBackendRelativeImport(
+  serverRoot: string,
+  fromRelPath: string,
+  specifier: string,
+): string | null {
+  const dir = path.posix.dirname(fromRelPath);
+  const resolvedBase = path.posix.normalize(path.posix.join(dir, specifier));
+  if (!resolvedBase.startsWith('tests/')) return null;
+  for (const suffix of BACKEND_RESOLVE_SUFFIXES) {
+    const candidate = `${resolvedBase}${suffix}`;
+    const candidateAbs = path.join(serverRoot, candidate);
+    if (existsSync(candidateAbs) && statSync(candidateAbs).isFile()) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+/**
+ * Self-contained static classifier for `server/tests/unit/**`.
+ * Files that have zero direct or transitive mock/env/global-mutation triggers
+ * run safely with `isolate: false` (`unit-shared`), cutting ~29% of the unit
+ * suite's module-import overhead without risking cross-file mock collisions.
+ */
+function findSharedBackendUnitFiles(serverRoot: string): string[] {
+  const unitRoot = path.join(serverRoot, 'tests/unit');
+  if (!existsSync(unitRoot)) return [];
+
+  const unitFiles: string[] = [];
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile() && entry.name.endsWith('.test.ts')) {
+        unitFiles.push(path.relative(serverRoot, full).replace(/\\/g, '/'));
+      }
+    }
+  };
+  walk(unitRoot);
+  unitFiles.sort();
+
+  const memo = new Map<string, boolean>();
+  const visiting = new Set<string>();
+  const requiresIsolation = (relPath: string): boolean => {
+    const cached = memo.get(relPath);
+    if (cached !== undefined) return cached;
+    if (visiting.has(relPath)) return false;
+
+    const absPath = path.join(serverRoot, relPath);
+    if (!existsSync(absPath) || !statSync(absPath).isFile()) {
+      memo.set(relPath, false);
+      return false;
+    }
+
+    visiting.add(relPath);
+    let isolated = false;
+    try {
+      const source = readFileSync(absPath, 'utf8');
+      if (BACKEND_ISOLATION_TRIGGER_RE.test(source)) {
+        isolated = true;
+      } else {
+        for (const match of source.matchAll(BACKEND_RELATIVE_IMPORT_RE)) {
+          const candidate = resolveBackendRelativeImport(serverRoot, relPath, match[1]);
+          if (candidate && requiresIsolation(candidate)) {
+            isolated = true;
+            break;
+          }
+        }
+      }
+    } finally {
+      visiting.delete(relPath);
+    }
+
+    memo.set(relPath, isolated);
+    return isolated;
+  };
+
+  return unitFiles.filter((file) => !requiresIsolation(file));
+}
+
+const BACKEND_PROJECT_OVERHEAD: Record<string, number> = {
+  isolated: 4_000,
+  'unit-shared': 500,
+};
 
 class WeightedShardSequencer extends BaseSequencer {
   async shard(files: TestSpecification[]): Promise<TestSpecification[]> {
@@ -15,7 +105,8 @@ class WeightedShardSequencer extends BaseSequencer {
       } catch {
         size = 1;
       }
-      return { spec, size, key: spec.moduleId };
+      const overhead = BACKEND_PROJECT_OVERHEAD[spec.project?.name ?? ''] ?? 4_000;
+      return { spec, size: size + overhead, key: spec.moduleId };
     });
     weighted.sort((a, b) => b.size - a.size || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
     const binWeights = new Array<number>(count).fill(0);
@@ -47,13 +138,41 @@ const coverageReporters: Array<'text' | 'html' | 'json-summary' | 'lcov'> = proc
   ? ['text', 'json-summary']
   : ['text', 'html', 'json-summary', 'lcov'];
 
+const sharedBackendUnitFiles = isStrykerSandbox ? [] : findSharedBackendUnitFiles(__dirname);
+const backendProjects =
+  !isStrykerSandbox && sharedBackendUnitFiles.length > 0
+    ? [
+        {
+          extends: true as const,
+          test: {
+            name: 'unit-shared',
+            isolate: false,
+            include: sharedBackendUnitFiles,
+          },
+        },
+        {
+          extends: true as const,
+          test: {
+            name: 'isolated',
+            isolate: true,
+            include: ['tests/**/*.test.ts'],
+            exclude: [...sharedBackendUnitFiles, '**/node_modules/**'],
+          },
+        },
+      ]
+    : undefined;
+
 export default defineConfig({
   ...(strykerSandboxCacheDir ? { cacheDir: strykerSandboxCacheDir } : {}),
   test: {
     globals: true,
     environment: 'node',
     root: __dirname,
-    include: ['tests/**/*.test.ts'],
+    // Omit root `include` when `projects` is active so `extends: true` does not
+    // array-concatenate `tests/**/*.test.ts` into both subprojects.
+    ...(backendProjects
+      ? { projects: backendProjects }
+      : { include: ['tests/**/*.test.ts'] }),
     // Stryker mutation runs are strictly unit-level; excluding integration tests
     // prevents unscoped vitest.related dry runs from loading DB/Redis suites.
     ...(isStrykerSandbox

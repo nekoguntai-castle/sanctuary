@@ -76,14 +76,22 @@ jobs:
     outputs:
       run_verify_vectors: ${{ steps.classify.outputs.run_verify_vectors }}
       run_wallet_safety_mutation: ${{ steps.classify.outputs.run_wallet_safety_mutation }}
+      run_verify_vectors_core: ${{ steps.cas.outputs.run_verify_vectors_core }}
+      run_trezor_emulator: ${{ steps.cas.outputs.run_trezor_emulator }}
+      run_ledger_emulator: ${{ steps.cas.outputs.run_ledger_emulator }}
+      run_jade_emulator: ${{ steps.cas.outputs.run_jade_emulator }}
+      verify_vectors_core_hash: ${{ steps.hashes.outputs.verify_vectors_core_hash }}
+      trezor_emulator_hash: ${{ steps.hashes.outputs.trezor_emulator_hash }}
+      ledger_emulator_hash: ${{ steps.hashes.outputs.ledger_emulator_hash }}
+      jade_emulator_hash: ${{ steps.hashes.outputs.jade_emulator_hash }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           fetch-depth: 0
 
-      # The classifier is bash + git only; the pinned Node toolchain is not
-      # needed here and the ubuntu-22.04 label does not carry it.
+      # The classifier is bash + git only; the pinned Node toolchain is loaded
+      # below only when proof input-closure hashing is in scope.
       - name: Classify verify-vectors scope
         id: classify
         env:
@@ -98,6 +106,87 @@ jobs:
           ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/classify-verify-vectors-scope.log"
           ${{ github.workspace }}/scripts/ci/retry-command.sh "classify verify-vectors scope"
           bash ${{ github.workspace }}/scripts/ci/classify-verify-vectors-scope.sh
+
+      - name: Verify Node.js toolchain for proof input hashing
+        if: steps.classify.outputs.run_verify_vectors != 'false'
+        uses: ./.github/actions/setup-node-toolchain
+
+      - name: Compute cryptographic proof input-closure hashes
+        id: hashes
+        if: steps.classify.outputs.run_verify_vectors != 'false'
+        run: |
+          set -euo pipefail
+          core_hash="$(node scripts/ci/proof-input-hash.mjs hash --lane verify-vectors-core)"
+          trezor_hash="$(node scripts/ci/proof-input-hash.mjs hash --lane verify-trezor-emulator)"
+          ledger_hash="$(node scripts/ci/proof-input-hash.mjs hash --lane verify-ledger-emulator)"
+          jade_hash="$(node scripts/ci/proof-input-hash.mjs hash --lane verify-jade-emulator)"
+          {
+            echo "verify_vectors_core_hash=${core_hash}"
+            echo "trezor_emulator_hash=${trezor_hash}"
+            echo "ledger_emulator_hash=${ledger_hash}"
+            echo "jade_emulator_hash=${jade_hash}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Lookup verify-vectors-core CAS proof attestation
+        if: steps.classify.outputs.run_verify_vectors != 'false' && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
+        uses: ./.github/actions/cache
+        with:
+          path: .tmp/ci-proof-attestations/verify-vectors-core.json
+          key: sanctuary-proof-v1-verify-vectors-core-${{ steps.hashes.outputs.verify_vectors_core_hash }}
+
+      - name: Lookup verify-trezor-emulator CAS proof attestation
+        if: steps.classify.outputs.run_verify_vectors != 'false' && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
+        uses: ./.github/actions/cache
+        with:
+          path: .tmp/ci-proof-attestations/verify-trezor-emulator.json
+          key: sanctuary-proof-v1-verify-trezor-emulator-${{ steps.hashes.outputs.trezor_emulator_hash }}
+
+      - name: Lookup verify-ledger-emulator CAS proof attestation
+        if: steps.classify.outputs.run_verify_vectors != 'false' && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
+        uses: ./.github/actions/cache
+        with:
+          path: .tmp/ci-proof-attestations/verify-ledger-emulator.json
+          key: sanctuary-proof-v1-verify-ledger-emulator-${{ steps.hashes.outputs.ledger_emulator_hash }}
+
+      - name: Lookup verify-jade-emulator CAS proof attestation
+        if: steps.classify.outputs.run_verify_vectors != 'false' && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
+        uses: ./.github/actions/cache
+        with:
+          path: .tmp/ci-proof-attestations/verify-jade-emulator.json
+          key: sanctuary-proof-v1-verify-jade-emulator-${{ steps.hashes.outputs.jade_emulator_hash }}
+
+      - name: Verify CAS proof attestations (fail closed)
+        id: cas
+        env:
+          RUN_VERIFY_VECTORS: ${{ steps.classify.outputs.run_verify_vectors }}
+          EVENT_NAME: ${{ github.event_name }}
+          CORE_HASH: ${{ steps.hashes.outputs.verify_vectors_core_hash }}
+          TREZOR_HASH: ${{ steps.hashes.outputs.trezor_emulator_hash }}
+          LEDGER_HASH: ${{ steps.hashes.outputs.ledger_emulator_hash }}
+          JADE_HASH: ${{ steps.hashes.outputs.jade_emulator_hash }}
+        run: |
+          set -euo pipefail
+          check_lane() {
+            local lane="$1" hash="$2" out_name="$3"
+            if [ "$RUN_VERIFY_VECTORS" = "false" ]; then
+              echo "${out_name}=false" >> "$GITHUB_OUTPUT"
+              return 0
+            fi
+            if [ "$EVENT_NAME" = "schedule" ] || [ "$EVENT_NAME" = "workflow_dispatch" ] || [ -z "$hash" ]; then
+              echo "${out_name}=true" >> "$GITHUB_OUTPUT"
+              return 0
+            fi
+            if node scripts/ci/proof-input-hash.mjs verify-attestation \
+              --lane "$lane" --hash "$hash" --file ".tmp/ci-proof-attestations/${lane}.json"; then
+              echo "${out_name}=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "${out_name}=true" >> "$GITHUB_OUTPUT"
+            fi
+          }
+          check_lane verify-vectors-core "$CORE_HASH" run_verify_vectors_core
+          check_lane verify-trezor-emulator "$TREZOR_HASH" run_trezor_emulator
+          check_lane verify-ledger-emulator "$LEDGER_HASH" run_ledger_emulator
+          check_lane verify-jade-emulator "$JADE_HASH" run_jade_emulator
 
       - name: Write verify-vectors scope failure breadcrumb
         if: failure()
@@ -126,7 +215,7 @@ jobs:
 
   verify-vectors:
     needs: [determine-verify-scope]
-    if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false'
+    if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false' && needs.determine-verify-scope.outputs.run_verify_vectors_core != 'false'
     runs-on: docker-socket
     container:
       image: nexus.tabineko.dev/nekoguntai-castle/sanctuary-ci-go@sha256:89b8e327e5a135548f6bcc143fec2d63031c01b09a177135976fa7ea79cc4f35
@@ -196,7 +285,15 @@ jobs:
 
       # Run the complete checked-in proof verifier before Docker, emulator,
       # server-install, mutation, and live-resource work so drift fails fast.
+      - name: Restore PSBT proof verifier dependencies cache
+        id: cache-verify-psbt-node-modules
+        uses: ./.github/actions/cache
+        with:
+          path: scripts/verify-psbt/node_modules
+          key: ${{ runner.os }}-${{ runner.arch }}-verify-psbt-node-modules-v1-node-${{ hashFiles('.nvmrc') }}-${{ hashFiles('scripts/verify-psbt/package-lock.json') }}
+
       - name: Install PSBT proof verifier dependencies
+        if: steps.cache-verify-psbt-node-modules.outputs.cache-hit != 'true'
         timeout-minutes: 5
         working-directory: scripts/verify-psbt
         run: >
@@ -382,6 +479,23 @@ jobs:
           ${{ github.workspace }}/scripts/ci/with-runner-lock.sh node-toolchain
           npm run test:run:ci -- tests/unit/services/bitcoin/psbt.property.test.ts
 
+      - name: Register verify-vectors-core CAS proof cache
+        if: success() && needs.determine-verify-scope.outputs.verify_vectors_core_hash != ''
+        uses: ./.github/actions/cache
+        with:
+          path: .tmp/ci-proof-attestations/verify-vectors-core.json
+          key: sanctuary-proof-v1-verify-vectors-core-${{ needs.determine-verify-scope.outputs.verify_vectors_core_hash }}
+
+      - name: Record verify-vectors-core CAS proof attestation
+        if: success() && needs.determine-verify-scope.outputs.verify_vectors_core_hash != ''
+        run: >
+          node scripts/ci/proof-input-hash.mjs write-attestation
+          --lane verify-vectors-core
+          --hash "${{ needs.determine-verify-scope.outputs.verify_vectors_core_hash }}"
+          --file .tmp/ci-proof-attestations/verify-vectors-core.json
+          --commit "${{ github.sha }}"
+          --run-id "${{ github.run_id }}"
+
       # A failure outside a wrapped command (setup, an action, a step killed by
       # its own timeout) leaves no run-with-log.sh sidecar, so the summary below
       # would report an empty directory. This leaves a publishable breadcrumb
@@ -425,9 +539,9 @@ jobs:
     name: Wallet-safety mutation proofs (binding)
     needs: [determine-verify-scope]
     if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false' && needs.determine-verify-scope.outputs.run_wallet_safety_mutation != 'false'
-    runs-on: docker-socket
-    container:
-      image: nexus.tabineko.dev/nekoguntai-castle/sanctuary-ci-go@sha256:89b8e327e5a135548f6bcc143fec2d63031c01b09a177135976fa7ea79cc4f35
+    # Pure Node/Stryker job: uses ubuntu-22.04 instead of docker-socket +
+    # sanctuary-ci-go so it does not consume docker-socket emulator/E2E slots.
+    runs-on: ubuntu-22.04
     # Above the step bounds (10 + 15) plus setup, so a run that hits a step
     # bound still writes and uploads its diagnostics.
     timeout-minutes: 35
@@ -440,8 +554,6 @@ jobs:
 
       - name: Verify Node.js toolchain
         uses: ./.github/actions/setup-node-toolchain
-        with:
-          install-npm: 'false'
 
       - name: Install server dependencies
         timeout-minutes: 10
@@ -547,9 +659,9 @@ jobs:
     name: Wallet-safety mutation proofs (fee)
     needs: [determine-verify-scope]
     if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false' && needs.determine-verify-scope.outputs.run_wallet_safety_mutation != 'false'
-    runs-on: docker-socket
-    container:
-      image: nexus.tabineko.dev/nekoguntai-castle/sanctuary-ci-go@sha256:89b8e327e5a135548f6bcc143fec2d63031c01b09a177135976fa7ea79cc4f35
+    # Pure Node/Stryker job: uses ubuntu-22.04 instead of docker-socket +
+    # sanctuary-ci-go so it does not consume docker-socket emulator/E2E slots.
+    runs-on: ubuntu-22.04
     # Above the step bounds (10 + 30 + 5) plus setup, so a run that hits a step
     # bound still writes and uploads its diagnostics.
     timeout-minutes: 50
@@ -562,8 +674,6 @@ jobs:
 
       - name: Verify Node.js toolchain
         uses: ./.github/actions/setup-node-toolchain
-        with:
-          install-npm: 'false'
 
       - name: Install server dependencies
         timeout-minutes: 10
@@ -652,7 +762,7 @@ jobs:
     # runs on any socket-capable host.
     runs-on: docker-socket
     needs: [determine-verify-scope]
-    if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false'
+    if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false' && needs.determine-verify-scope.outputs.run_trezor_emulator != 'false'
     container:
       image: nexus.tabineko.dev/nekoguntai-castle/sanctuary-ci-go@sha256:89b8e327e5a135548f6bcc143fec2d63031c01b09a177135976fa7ea79cc4f35
     # Runs in parallel with verify-vectors right after determine-verify-scope;
@@ -737,6 +847,23 @@ jobs:
           include-hidden-files: true
           retention-days: 14
 
+      - name: Register verify-trezor-emulator CAS proof cache
+        if: success() && needs.determine-verify-scope.outputs.trezor_emulator_hash != ''
+        uses: ./.github/actions/cache
+        with:
+          path: .tmp/ci-proof-attestations/verify-trezor-emulator.json
+          key: sanctuary-proof-v1-verify-trezor-emulator-${{ needs.determine-verify-scope.outputs.trezor_emulator_hash }}
+
+      - name: Record verify-trezor-emulator CAS proof attestation
+        if: success() && needs.determine-verify-scope.outputs.trezor_emulator_hash != ''
+        run: >
+          node scripts/ci/proof-input-hash.mjs write-attestation
+          --lane verify-trezor-emulator
+          --hash "${{ needs.determine-verify-scope.outputs.trezor_emulator_hash }}"
+          --file .tmp/ci-proof-attestations/verify-trezor-emulator.json
+          --commit "${{ github.sha }}"
+          --run-id "${{ github.run_id }}"
+
       - name: Upload current Trezor emulator diagnostics
         if: always() && env.TREZOR_EMULATOR_DIAGNOSTICS_DIR != ''
         uses: ./.github/actions/upload-artifact
@@ -777,7 +904,7 @@ jobs:
   verify-ledger-emulator:
     runs-on: docker-socket
     needs: [determine-verify-scope]
-    if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false'
+    if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false' && needs.determine-verify-scope.outputs.run_ledger_emulator != 'false'
     container:
       image: nexus.tabineko.dev/nekoguntai-castle/sanctuary-ci-go@sha256:89b8e327e5a135548f6bcc143fec2d63031c01b09a177135976fa7ea79cc4f35
     timeout-minutes: 20
@@ -883,6 +1010,23 @@ jobs:
         timeout-minutes: 2
         run: ${{ github.workspace }}/scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Verify Ledger Emulator"
 
+      - name: Register verify-ledger-emulator CAS proof cache
+        if: success() && needs.determine-verify-scope.outputs.ledger_emulator_hash != ''
+        uses: ./.github/actions/cache
+        with:
+          path: .tmp/ci-proof-attestations/verify-ledger-emulator.json
+          key: sanctuary-proof-v1-verify-ledger-emulator-${{ needs.determine-verify-scope.outputs.ledger_emulator_hash }}
+
+      - name: Record verify-ledger-emulator CAS proof attestation
+        if: success() && needs.determine-verify-scope.outputs.ledger_emulator_hash != ''
+        run: >
+          node scripts/ci/proof-input-hash.mjs write-attestation
+          --lane verify-ledger-emulator
+          --hash "${{ needs.determine-verify-scope.outputs.ledger_emulator_hash }}"
+          --file .tmp/ci-proof-attestations/verify-ledger-emulator.json
+          --commit "${{ github.sha }}"
+          --run-id "${{ github.run_id }}"
+
       - name: Upload Ledger emulator diagnostics
         if: always()
         continue-on-error: true
@@ -897,7 +1041,7 @@ jobs:
   verify-jade-emulator:
     runs-on: docker-socket
     needs: [determine-verify-scope]
-    if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false'
+    if: needs.determine-verify-scope.outputs.run_verify_vectors != 'false' && needs.determine-verify-scope.outputs.run_jade_emulator != 'false'
     container:
       image: nexus.tabineko.dev/nekoguntai-castle/sanctuary-ci-go@sha256:89b8e327e5a135548f6bcc143fec2d63031c01b09a177135976fa7ea79cc4f35
     timeout-minutes: 70
@@ -1002,6 +1146,23 @@ jobs:
         continue-on-error: true
         timeout-minutes: 2
         run: ${{ github.workspace }}/scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Verify Jade QEMU"
+
+      - name: Register verify-jade-emulator CAS proof cache
+        if: success() && needs.determine-verify-scope.outputs.jade_emulator_hash != ''
+        uses: ./.github/actions/cache
+        with:
+          path: .tmp/ci-proof-attestations/verify-jade-emulator.json
+          key: sanctuary-proof-v1-verify-jade-emulator-${{ needs.determine-verify-scope.outputs.jade_emulator_hash }}
+
+      - name: Record verify-jade-emulator CAS proof attestation
+        if: success() && needs.determine-verify-scope.outputs.jade_emulator_hash != ''
+        run: >
+          node scripts/ci/proof-input-hash.mjs write-attestation
+          --lane verify-jade-emulator
+          --hash "${{ needs.determine-verify-scope.outputs.jade_emulator_hash }}"
+          --file .tmp/ci-proof-attestations/verify-jade-emulator.json
+          --commit "${{ github.sha }}"
+          --run-id "${{ github.run_id }}"
 
       - name: Upload Jade QEMU diagnostics
         if: always()
@@ -1254,6 +1415,10 @@ jobs:
         env:
           RUN_VERIFY_VECTORS: ${{ needs.determine-verify-scope.outputs.run_verify_vectors }}
           RUN_WALLET_SAFETY_MUTATION: ${{ needs.determine-verify-scope.outputs.run_wallet_safety_mutation }}
+          RUN_VERIFY_VECTORS_CORE: ${{ needs.determine-verify-scope.outputs.run_verify_vectors_core }}
+          RUN_TREZOR_EMULATOR: ${{ needs.determine-verify-scope.outputs.run_trezor_emulator }}
+          RUN_LEDGER_EMULATOR: ${{ needs.determine-verify-scope.outputs.run_ledger_emulator }}
+          RUN_JADE_EMULATOR: ${{ needs.determine-verify-scope.outputs.run_jade_emulator }}
           DETERMINE_VERIFY_SCOPE: ${{ needs.determine-verify-scope.result }}
           VERIFY_VECTORS: ${{ needs.verify-vectors.result }}
           VERIFY_VECTORS_MUTATION_BINDING: ${{ needs.verify-vectors-mutation-binding.result }}
@@ -1269,6 +1434,10 @@ jobs:
         run: |
           echo "RUN_VERIFY_VECTORS=$RUN_VERIFY_VECTORS"
           echo "RUN_WALLET_SAFETY_MUTATION=$RUN_WALLET_SAFETY_MUTATION"
+          echo "RUN_VERIFY_VECTORS_CORE=$RUN_VERIFY_VECTORS_CORE"
+          echo "RUN_TREZOR_EMULATOR=$RUN_TREZOR_EMULATOR"
+          echo "RUN_LEDGER_EMULATOR=$RUN_LEDGER_EMULATOR"
+          echo "RUN_JADE_EMULATOR=$RUN_JADE_EMULATOR"
           echo "DETERMINE_VERIFY_SCOPE=$DETERMINE_VERIFY_SCOPE"
           echo "VERIFY_VECTORS=$VERIFY_VECTORS"
           echo "VERIFY_VECTORS_MUTATION_BINDING=$VERIFY_VECTORS_MUTATION_BINDING"
@@ -1287,37 +1456,17 @@ jobs:
             exit 1
           fi
 
-          if [ "$VERIFY_VECTORS" == "success" ] && \
-             [ "$VERIFY_VECTORS_MUTATION_BINDING" == "success" ] && \
-             [ "$VERIFY_VECTORS_MUTATION_FEE" == "success" ] && \
-             [ "$CHECKOUT_OUTCOME" == "success" ] && \
-             [ "$NODE_TOOLCHAIN_OUTCOME" == "success" ] && \
-             [ "$DOWNLOAD_BINDING_REPORTS_OUTCOME" == "success" ] && \
-             [ "$DOWNLOAD_FEE_REPORTS_OUTCOME" == "success" ] && \
-             [ "$MUTATION_MAP_OUTCOME" == "success" ] && \
-             [ "$VERIFY_TREZOR_EMULATOR" == "success" ] && \
-             [ "$VERIFY_LEDGER_EMULATOR" == "success" ] && \
-             [ "$VERIFY_JADE_EMULATOR" == "success" ]; then
-            echo "✅ All address verification tests passed"
-            exit 0
-          fi
-
-          if [ "$RUN_VERIFY_VECTORS" != "false" ] && \
-             [ "$RUN_WALLET_SAFETY_MUTATION" == "false" ] && \
-             [ "$VERIFY_VECTORS" == "success" ] && \
-             [ "$VERIFY_TREZOR_EMULATOR" == "success" ] && \
-             [ "$VERIFY_LEDGER_EMULATOR" == "success" ] && \
-             [ "$VERIFY_JADE_EMULATOR" == "success" ] && \
-             [ "$VERIFY_VECTORS_MUTATION_BINDING" == "skipped" ] && \
-             [ "$VERIFY_VECTORS_MUTATION_FEE" == "skipped" ] && \
-             [ "$CHECKOUT_OUTCOME" == "skipped" ] && \
-             [ "$NODE_TOOLCHAIN_OUTCOME" == "skipped" ] && \
-             [ "$DOWNLOAD_BINDING_REPORTS_OUTCOME" == "skipped" ] && \
-             [ "$DOWNLOAD_FEE_REPORTS_OUTCOME" == "skipped" ] && \
-             [ "$MUTATION_MAP_OUTCOME" == "skipped" ]; then
-            echo "✅ All vector and hardware emulator proofs passed (non-wallet-safety PR; wallet-safety mutation proofs intentionally skipped)"
-            exit 0
-          fi
+          # Every proof lane is satisfied iff it either ran and succeeded, or
+          # determine-verify-scope explicitly emitted false (either docs-only
+          # skip or a cryptographically verified CAS attestation hit).
+          lane_ok() {
+            local run_flag="$1" result="$2"
+            if [ "$run_flag" == "false" ]; then
+              [ "$result" == "skipped" ]
+            else
+              [ "$result" == "success" ]
+            fi
+          }
 
           if [ "$RUN_VERIFY_VECTORS" == "false" ] && \
              [ "$RUN_WALLET_SAFETY_MUTATION" == "false" ] && \
@@ -1334,6 +1483,38 @@ jobs:
              [ "$VERIFY_JADE_EMULATOR" == "skipped" ]; then
             echo "documentation-only change; funds-safety proofs intentionally skipped"
             exit 0
+          fi
+
+          if [ "$RUN_VERIFY_VECTORS" != "false" ]; then
+            if ! lane_ok "$RUN_VERIFY_VECTORS_CORE" "$VERIFY_VECTORS" || \
+               ! lane_ok "$RUN_TREZOR_EMULATOR" "$VERIFY_TREZOR_EMULATOR" || \
+               ! lane_ok "$RUN_LEDGER_EMULATOR" "$VERIFY_LEDGER_EMULATOR" || \
+               ! lane_ok "$RUN_JADE_EMULATOR" "$VERIFY_JADE_EMULATOR"; then
+              echo "❌ One or more vector/emulator proof lanes failed or skipped without CAS attestation"
+              exit 1
+            fi
+
+            if [ "$RUN_WALLET_SAFETY_MUTATION" == "false" ]; then
+              if [ "$VERIFY_VECTORS_MUTATION_BINDING" == "skipped" ] && \
+                 [ "$VERIFY_VECTORS_MUTATION_FEE" == "skipped" ] && \
+                 [ "$CHECKOUT_OUTCOME" == "skipped" ] && \
+                 [ "$NODE_TOOLCHAIN_OUTCOME" == "skipped" ] && \
+                 [ "$DOWNLOAD_BINDING_REPORTS_OUTCOME" == "skipped" ] && \
+                 [ "$DOWNLOAD_FEE_REPORTS_OUTCOME" == "skipped" ] && \
+                 [ "$MUTATION_MAP_OUTCOME" == "skipped" ]; then
+                echo "✅ All vector and hardware emulator proofs satisfied (live or verified CAS attestation; wallet-safety mutation proofs skipped for non-wallet-safety PR)"
+                exit 0
+              fi
+            elif [ "$VERIFY_VECTORS_MUTATION_BINDING" == "success" ] && \
+                 [ "$VERIFY_VECTORS_MUTATION_FEE" == "success" ] && \
+                 [ "$CHECKOUT_OUTCOME" == "success" ] && \
+                 [ "$NODE_TOOLCHAIN_OUTCOME" == "success" ] && \
+                 [ "$DOWNLOAD_BINDING_REPORTS_OUTCOME" == "success" ] && \
+                 [ "$DOWNLOAD_FEE_REPORTS_OUTCOME" == "success" ] && \
+                 [ "$MUTATION_MAP_OUTCOME" == "success" ]; then
+              echo "✅ All address verification, emulator, and mutation proofs passed"
+              exit 0
+            fi
           fi
 
           echo "❌ Address verification tests failed"

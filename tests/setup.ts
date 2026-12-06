@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom/vitest';
+import { cleanup } from '@testing-library/react';
 import { afterEach, vi } from 'vitest';
 import {
   assertNoUnmockedApiRetries,
@@ -51,12 +52,14 @@ vi.mock('../src/api/sync', async () => {
 // retrying in the background after the test ends.
 installUnmockedApiRetryGuard();
 afterEach(() => {
+  cleanup();
   assertNoUnmockedApiRetries();
 });
 
 // Mock window.matchMedia
 Object.defineProperty(window, 'matchMedia', {
   writable: true,
+  configurable: true,
   value: vi.fn().mockImplementation((query: string) => ({
     matches: false,
     media: query,
@@ -79,6 +82,7 @@ const localStorageMock = {
   key: vi.fn(() => null),
 };
 Object.defineProperty(window, 'localStorage', {
+  configurable: true,
   value: localStorageMock,
 });
 

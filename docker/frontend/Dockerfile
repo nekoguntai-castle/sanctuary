@@ -17,17 +17,15 @@ WORKDIR /app
 # repository-wide frontend test contract.
 RUN apk add --no-cache bash python3 make g++ linux-headers eudev-dev
 
-# Copy every npm workspace manifest before installation so the dependency layer
-# matches a root `npm ci` without copying application source.
+# Copy only npm workspace manifests before installation so source/schema edits
+# never bust the dependency layer, and skip server/husky lifecycle scripts.
 COPY package*.json ./
-COPY shared ./shared
+COPY shared/package.json ./shared/
 COPY server/package.json ./server/
-COPY server/prisma ./server/prisma
-COPY server/.husky ./server/.husky
 COPY gateway/package.json ./gateway/
 
 # Install dependencies
-RUN npm ci --strict-allow-scripts
+RUN npm ci --strict-allow-scripts --ignore-scripts
 
 # Stage 2: Builder
 FROM node-toolchain AS builder
@@ -37,8 +35,10 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/package*.json ./
 
-# Copy application source after the reusable dependency layer.
-COPY . .
+# Copy only frontend build inputs so server/docs/test edits never bust vite build.
+COPY config/tooling ./config/tooling
+COPY shared ./shared
+COPY src ./src
 
 # Build argument for API URL (can be overridden at build time)
 ARG VITE_API_URL
@@ -49,23 +49,6 @@ RUN npm run build
 
 # Stage 3: Production with Nginx
 FROM nginx:alpine@sha256:4a73073bd557c65b759505da037898b61f1be6cbcc3c2c3aeac22d2a470c1752 AS runner
-ARG SANCTUARY_SOURCE_COMMIT
-ARG SANCTUARY_IMAGE_LOCK_SHA256
-ARG SANCTUARY_BUILD_VERSION
-ARG SANCTUARY_BUILD_ID
-RUN test -n "$SANCTUARY_SOURCE_COMMIT" \
-    && test "$SANCTUARY_SOURCE_COMMIT" != unknown \
-    && test -n "$SANCTUARY_IMAGE_LOCK_SHA256" \
-    && test "$SANCTUARY_IMAGE_LOCK_SHA256" != unknown \
-    && test -n "$SANCTUARY_BUILD_VERSION" \
-    && test "$SANCTUARY_BUILD_VERSION" != unknown \
-    && test -n "$SANCTUARY_BUILD_ID" \
-    && test "$SANCTUARY_BUILD_ID" != unknown
-LABEL org.opencontainers.image.source="https://github.com/nekoguntai-castle/sanctuary" \
-      org.opencontainers.image.version="$SANCTUARY_BUILD_VERSION" \
-      org.opencontainers.image.revision="$SANCTUARY_SOURCE_COMMIT" \
-      io.sanctuary.build-id="$SANCTUARY_BUILD_ID" \
-      dev.sanctuary.image-lock-sha256="$SANCTUARY_IMAGE_LOCK_SHA256"
 
 # Install envsubst for runtime environment variable substitution
 RUN apk add --no-cache gettext
@@ -97,6 +80,24 @@ RUN chown -R sanctuary:sanctuary /usr/share/nginx/html && \
     chown -R sanctuary:sanctuary /var/run/nginx.pid && \
     chown -R sanctuary:sanctuary /etc/nginx/conf.d && \
     chown -R sanctuary:sanctuary /etc/nginx/ssl
+
+ARG SANCTUARY_SOURCE_COMMIT
+ARG SANCTUARY_IMAGE_LOCK_SHA256
+ARG SANCTUARY_BUILD_VERSION
+ARG SANCTUARY_BUILD_ID
+RUN test -n "$SANCTUARY_SOURCE_COMMIT" \
+    && test "$SANCTUARY_SOURCE_COMMIT" != unknown \
+    && test -n "$SANCTUARY_IMAGE_LOCK_SHA256" \
+    && test "$SANCTUARY_IMAGE_LOCK_SHA256" != unknown \
+    && test -n "$SANCTUARY_BUILD_VERSION" \
+    && test "$SANCTUARY_BUILD_VERSION" != unknown \
+    && test -n "$SANCTUARY_BUILD_ID" \
+    && test "$SANCTUARY_BUILD_ID" != unknown
+LABEL org.opencontainers.image.source="https://github.com/nekoguntai-castle/sanctuary" \
+      org.opencontainers.image.version="$SANCTUARY_BUILD_VERSION" \
+      org.opencontainers.image.revision="$SANCTUARY_SOURCE_COMMIT" \
+      io.sanctuary.build-id="$SANCTUARY_BUILD_ID" \
+      dev.sanctuary.image-lock-sha256="$SANCTUARY_IMAGE_LOCK_SHA256"
 
 # Expose ports (HTTP and HTTPS)
 EXPOSE 8080 8443

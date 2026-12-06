@@ -92,7 +92,7 @@ run_semgrep() {
     cd "$1"
     "$1/scripts/ci/run-in-isolated-workspace.sh" semgrep bash -euo pipefail <<'\''SEMGREP_SUBJECT'\''
 export SANCTUARY_CI_TEMP_DIR_OVERRIDE="$PWD/.tmp/semgrep-tools"
-export PIP_CACHE_DIR="$PWD/.tmp/pip-cache"
+export PIP_CACHE_DIR="${QUALITY_PIP_CACHE_DIR:-$PWD/.tmp/pip-cache}"
 mkdir -p "$SANCTUARY_CI_TEMP_DIR_OVERRIDE" "$PIP_CACHE_DIR"
 semgrep_env="$PWD/.tmp/semgrep.env"
 : > "$semgrep_env"
@@ -160,7 +160,7 @@ run_lizard() {
   QUALITY_BOOTSTRAP_TOOLS=1 "$SCRIPT_DIR/run-with-log.sh" "$DIAGNOSTIC_DIR/lizard.log" bash -euo pipefail -c '
     cd "$1"
     "$1/scripts/ci/run-in-isolated-workspace.sh" lizard bash -euo pipefail <<'\''LIZARD_SUBJECT'\''
-export PIP_CACHE_DIR="$PWD/.tmp/pip-cache"
+export PIP_CACHE_DIR="${QUALITY_PIP_CACHE_DIR:-$PWD/.tmp/pip-cache}"
 mkdir -p "$PIP_CACHE_DIR"
 bash scripts/quality/lizard-only.sh
 LIZARD_SUBJECT

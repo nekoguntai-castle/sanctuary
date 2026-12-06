@@ -538,7 +538,8 @@ jobs:
   # ============================================
   install-script-test:
     name: Install Script E2E Test
-    runs-on: [ubuntu-22.04, docker-socket]
+    # Relay-only job (no Docker commands); keep off docker-socket slots.
+    runs-on: ubuntu-22.04
     concurrency:
       group: sanctuary-runner-e2e
       cancel-in-progress: false
@@ -907,7 +908,9 @@ jobs:
   upgrade-baseline-test:
     name: Upgrade Baseline
     runs-on: [ubuntu-22.04, docker-socket]
-    needs: [determine-scope, fresh-install-test, install-script-test, install-stack-smoke, auth-flow-test]
+    # Runs concurrently with install-stack-smoke across separate docker-socket
+    # hosts (the host-local e2e lock still serializes same-host execution).
+    needs: [determine-scope, fresh-install-test, install-script-test, auth-flow-test]
     if: |
       always() &&
       needs.determine-scope.outputs.should_run == 'true' &&
@@ -918,7 +921,6 @@ jobs:
       (needs.install-script-test.result == 'success' ||
        (needs.install-script-test.result == 'skipped' &&
         needs.determine-scope.outputs.run_install_script != 'true')) &&
-      (needs.install-stack-smoke.result == 'success' || needs.install-stack-smoke.result == 'skipped' || needs.install-stack-smoke.result == 'failure') &&
       (needs.auth-flow-test.result == 'success' || needs.auth-flow-test.result == 'skipped')
     timeout-minutes: 120
     env:
@@ -1349,7 +1351,8 @@ jobs:
 
   upgrade-extended-test:
     name: Upgrade Extended
-    runs-on: [ubuntu-22.04, docker-socket]
+    # Relay-only job (no Docker commands); keep off docker-socket slots.
+    runs-on: ubuntu-22.04
     timeout-minutes: 5
     concurrency:
       group: sanctuary-runner-e2e

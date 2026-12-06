@@ -3,8 +3,15 @@ ARG NPM_VERSION=12.0.2
 RUN apk add --no-cache bash git openssl python3 make g++ linux-headers eudev-dev \
     && npm install --global --audit=false --fund=false "npm@$NPM_VERSION"
 WORKDIR /repo
-COPY . .
+# Copy workspace manifests first so source edits reuse the npm ci layer.
+COPY package*.json ./
+COPY shared/package.json ./shared/
+COPY server/package.json ./server/
+COPY gateway/package.json ./gateway/
+COPY server/prisma ./server/prisma/
+COPY server/prisma.config.ts ./server/
 RUN npm ci --strict-allow-scripts --audit=false --fund=false
+COPY . .
 ARG SANCTUARY_SOURCE_COMMIT
 ARG SANCTUARY_IMAGE_LOCK_SHA256
 ARG SANCTUARY_BUILD_VERSION

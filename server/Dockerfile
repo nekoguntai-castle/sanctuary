@@ -19,12 +19,15 @@ COPY package*.json ./
 COPY shared/package.json ./shared/
 COPY server/package.json ./server/
 COPY gateway/package.json ./gateway/
-COPY server/prisma ./server/prisma/
-COPY server/prisma.config.ts ./server/
 
 # Workspace-aware install. --include-workspace-root pulls in root devDeps
 # (typescript, vitest, etc.) so the builder stage can compile.
 RUN npm ci --strict-allow-scripts --include-workspace-root --ignore-scripts
+
+# Copy Prisma schema/config after npm ci so schema/migration edits reuse the
+# workspace dependency layer.
+COPY server/prisma ./server/prisma/
+COPY server/prisma.config.ts ./server/
 
 # Generate Prisma client.
 WORKDIR /repo/server
@@ -90,23 +93,6 @@ FROM node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea
 # Runtime entrypoints use Node or the locally installed Prisma CLI, never npm.
 # Exclude the base image's unused package manager and its vulnerable bundle.
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
-ARG SANCTUARY_SOURCE_COMMIT
-ARG SANCTUARY_IMAGE_LOCK_SHA256
-ARG SANCTUARY_BUILD_VERSION
-ARG SANCTUARY_BUILD_ID
-RUN test -n "$SANCTUARY_SOURCE_COMMIT" \
-    && test "$SANCTUARY_SOURCE_COMMIT" != unknown \
-    && test -n "$SANCTUARY_IMAGE_LOCK_SHA256" \
-    && test "$SANCTUARY_IMAGE_LOCK_SHA256" != unknown \
-    && test -n "$SANCTUARY_BUILD_VERSION" \
-    && test "$SANCTUARY_BUILD_VERSION" != unknown \
-    && test -n "$SANCTUARY_BUILD_ID" \
-    && test "$SANCTUARY_BUILD_ID" != unknown
-LABEL org.opencontainers.image.source="https://github.com/nekoguntai-castle/sanctuary" \
-      org.opencontainers.image.version="$SANCTUARY_BUILD_VERSION" \
-      org.opencontainers.image.revision="$SANCTUARY_SOURCE_COMMIT" \
-      io.sanctuary.build-id="$SANCTUARY_BUILD_ID" \
-      dev.sanctuary.image-lock-sha256="$SANCTUARY_IMAGE_LOCK_SHA256"
 WORKDIR /app
 
 RUN apk add --no-cache dumb-init openssl
@@ -126,6 +112,25 @@ RUN install -d -m 0700 -o sanctuary -g nodejs /run/sanctuary-support-capture
 # Fresh backup_data volumes inherit this ownership; existing volumes are repaired
 # by the compose backup-volume-init one-shot.
 RUN install -d -m 0750 -o sanctuary -g nodejs /data/backups
+# Place volatile per-commit build-identity ARGs/LABELs at the end of runtime-base
+# so OS packages, user creation, and unchanged artifact layers stay cached.
+ARG SANCTUARY_SOURCE_COMMIT
+ARG SANCTUARY_IMAGE_LOCK_SHA256
+ARG SANCTUARY_BUILD_VERSION
+ARG SANCTUARY_BUILD_ID
+RUN test -n "$SANCTUARY_SOURCE_COMMIT" \
+    && test "$SANCTUARY_SOURCE_COMMIT" != unknown \
+    && test -n "$SANCTUARY_IMAGE_LOCK_SHA256" \
+    && test "$SANCTUARY_IMAGE_LOCK_SHA256" != unknown \
+    && test -n "$SANCTUARY_BUILD_VERSION" \
+    && test "$SANCTUARY_BUILD_VERSION" != unknown \
+    && test -n "$SANCTUARY_BUILD_ID" \
+    && test "$SANCTUARY_BUILD_ID" != unknown
+LABEL org.opencontainers.image.source="https://github.com/nekoguntai-castle/sanctuary" \
+      org.opencontainers.image.version="$SANCTUARY_BUILD_VERSION" \
+      org.opencontainers.image.revision="$SANCTUARY_SOURCE_COMMIT" \
+      io.sanctuary.build-id="$SANCTUARY_BUILD_ID" \
+      dev.sanctuary.image-lock-sha256="$SANCTUARY_IMAGE_LOCK_SHA256"
 
 # The one-shot migration image owns the CLI, schema, and legacy upgrade logic.
 FROM runtime-base AS migration

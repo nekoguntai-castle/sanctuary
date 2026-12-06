@@ -187,6 +187,13 @@ if [ "${SANCTUARY_IMAGE_CACHE:-true}" = true ]; then
   # It has no exact run-owned identity and must never be pruned by this lane.
   cache_args+=(--cache-from "type=gha,scope=runtime-image-$role")
   cache_args+=(--cache-to "type=gha,mode=max,scope=runtime-image-$role,ignore-error=true")
+  # backend and prisma-migration share server/Dockerfile's node-toolchain, deps,
+  # and builder stages; reading the sibling cache avoids rebuilding shared layers.
+  if [ "$role" = "prisma-migration" ]; then
+    cache_args+=(--cache-from "type=gha,scope=runtime-image-backend")
+  elif [ "$role" = "backend" ]; then
+    cache_args+=(--cache-from "type=gha,scope=runtime-image-prisma-migration")
+  fi
 fi
 
 build_log="$(mktemp "${TMPDIR:-/tmp}/sanctuary-runtime-image-build.XXXXXXXX")" \

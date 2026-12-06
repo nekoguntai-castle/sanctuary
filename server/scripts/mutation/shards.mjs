@@ -50,12 +50,14 @@
 
 const SHARDS = {
   1: {
-    label: 'address-derivation-descriptor-psbt',
+    label: 'address-derivation-descriptor-psbt-access',
     mutate: [
       'src/services/bitcoin/addressDerivation/descriptorDerivation.ts',
       'src/services/bitcoin/psbtValidation.ts',
       'src/services/bitcoin/psbtInfo.ts',
       'src/services/bitcoin/validationEvidenceContracts.ts',
+      'src/middleware/auth.ts',
+      'src/services/accessControl.ts',
       '!src/**/*.d.ts',
     ],
     testFiles: [
@@ -73,6 +75,9 @@ const SHARDS = {
       'tests/unit/services/bitcoin/validationEvidenceContracts.test.ts',
       'tests/unit/services/bitcoin/hardwareWalletCompatibility.test.ts',
       'tests/unit/services/bitcoin/psbtBuilder.finalization.test.ts',
+      'tests/unit/middleware/auth.test.ts',
+      'tests/unit/middleware/authCookiePolicy.test.ts',
+      'tests/unit/services/accessControl.test.ts',
     ],
   },
   2: {
@@ -101,15 +106,13 @@ const SHARDS = {
     ],
   },
   3: {
-    label: 'broadcast-access',
+    label: 'broadcast',
     mutate: [
       'src/services/bitcoin/transactions/broadcastContracts.ts',
       'src/services/bitcoin/blockchain/broadcastPreflight.ts',
       'src/repositories/transactionSigningIntentRepository.ts',
       'src/services/bitcoin/transactions/broadcasting.ts',
       'src/api/transactions/broadcasting.ts',
-      'src/middleware/auth.ts',
-      'src/services/accessControl.ts',
       '!src/**/*.d.ts',
     ],
     testFiles: [
@@ -124,9 +127,6 @@ const SHARDS = {
       'tests/unit/api/transactionsSigningIntentBroadcast.replacement.test.ts',
       'tests/unit/api/transactionsSigningIntentBroadcast.retry.test.ts',
       'tests/unit/api/transactions-http-routes.test.ts',
-      'tests/unit/middleware/auth.test.ts',
-      'tests/unit/middleware/authCookiePolicy.test.ts',
-      'tests/unit/services/accessControl.test.ts',
       'tests/unit/services/blockchainService.test.ts',
       'tests/unit/services/bitcoin/signingIntent/networkBoundary.test.ts',
       'tests/unit/services/bitcoin/signingIntent/broadcastReconciliation.test.ts',

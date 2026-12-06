@@ -77,45 +77,50 @@ class RollbackError extends Error {
 export async function cleanupTestData(): Promise<void> {
   const client = await getTestPrisma();
 
-  await client.transactionLabel.deleteMany();
-  await client.addressLabel.deleteMany();
-  await client.label.deleteMany();
+  // Execute all table clears in one batched transaction (1 commit round-trip
+  // instead of 40 sequential auto-commit statements) while keeping DELETE
+  // semantics (no relfilenode fsyncs or ACCESS EXCLUSIVE TRUNCATE locks).
+  await client.$transaction([
+    client.transactionLabel.deleteMany(),
+    client.addressLabel.deleteMany(),
+    client.label.deleteMany(),
 
-  await client.transactionSigningIntent.deleteMany();
-  await client.transactionInput.deleteMany();
-  await client.transactionOutput.deleteMany();
-  await client.draftUtxoLock.deleteMany();
-  await client.draftTransaction.deleteMany();
-  await client.transaction.deleteMany();
-  await client.uTXO.deleteMany();
-  await client.address.deleteMany();
-  await client.networkSubscriptionCoverageState.deleteMany();
-  await client.networkHeaderReconciliationHeader.deleteMany();
-  await client.networkHeaderReconciliation.deleteMany();
-  await client.networkHeaderHistory.deleteMany();
-  await client.networkHeaderCheckpoint.deleteMany();
-  await client.walletDevice.deleteMany();
-  await client.mobilePermission.deleteMany();
-  await client.walletUser.deleteMany();
-  await client.wallet.deleteMany();
+    client.transactionSigningIntent.deleteMany(),
+    client.transactionInput.deleteMany(),
+    client.transactionOutput.deleteMany(),
+    client.draftUtxoLock.deleteMany(),
+    client.draftTransaction.deleteMany(),
+    client.transaction.deleteMany(),
+    client.uTXO.deleteMany(),
+    client.address.deleteMany(),
+    client.networkSubscriptionCoverageState.deleteMany(),
+    client.networkHeaderReconciliationHeader.deleteMany(),
+    client.networkHeaderReconciliation.deleteMany(),
+    client.networkHeaderHistory.deleteMany(),
+    client.networkHeaderCheckpoint.deleteMany(),
+    client.walletDevice.deleteMany(),
+    client.mobilePermission.deleteMany(),
+    client.walletUser.deleteMany(),
+    client.wallet.deleteMany(),
 
-  await client.deviceAccount.deleteMany();
-  await client.deviceUser.deleteMany();
-  await client.device.deleteMany();
-  await client.hardwareDeviceModel.deleteMany();
+    client.deviceAccount.deleteMany(),
+    client.deviceUser.deleteMany(),
+    client.device.deleteMany(),
+    client.hardwareDeviceModel.deleteMany(),
 
-  await client.emailVerificationToken.deleteMany();
-  await client.refreshToken.deleteMany();
-  await client.revokedToken.deleteMany();
-  await client.pushDevice.deleteMany();
-  await client.ownershipTransfer.deleteMany();
-  await client.groupMember.deleteMany();
-  await client.group.deleteMany();
-  await client.user.deleteMany();
+    client.emailVerificationToken.deleteMany(),
+    client.refreshToken.deleteMany(),
+    client.revokedToken.deleteMany(),
+    client.pushDevice.deleteMany(),
+    client.ownershipTransfer.deleteMany(),
+    client.groupMember.deleteMany(),
+    client.group.deleteMany(),
+    client.user.deleteMany(),
 
-  await client.auditLog.deleteMany();
-  await client.priceData.deleteMany();
-  await client.feeEstimate.deleteMany();
-  await client.electrumServer.deleteMany();
-  await client.nodeConfig.deleteMany();
+    client.auditLog.deleteMany(),
+    client.priceData.deleteMany(),
+    client.feeEstimate.deleteMany(),
+    client.electrumServer.deleteMany(),
+    client.nodeConfig.deleteMany(),
+  ]);
 }

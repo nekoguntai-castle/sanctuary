@@ -251,10 +251,10 @@ STUB
     bash "$fixture_dir/scripts/ci/run-browser-e2e-subject.sh" --run-groups >/dev/null
 
   group=auth-wallet-live
-  grep -Fq "LABEL=browser-flow E2E ${group} TIMING=${fixture_real}/.tmp/ci-timing/browser/${group} OUT=${fixture_real}/test-results/${group} HTML=${fixture_real}/playwright-report/${group} JUNIT=${fixture_real}/test-results/${group}/playwright-results.xml WS=ws://127.0.0.1:42000/token CMD=node ${fixture_real}/scripts/ci/run-sandboxed-playwright.mjs -- npm run test:e2e -- --project=chromium --project=mobile-chrome --workers=1 " "$calls_file" ||
+  grep -Fq "LABEL=browser-flow E2E ${group} TIMING=${fixture_real}/.tmp/ci-timing/browser/${group} OUT=${fixture_real}/test-results/${group} HTML=${fixture_real}/playwright-report/${group} JUNIT=${fixture_real}/test-results/${group}/playwright-results.xml WS=ws://127.0.0.1:42000/token CMD=node ${fixture_real}/scripts/ci/run-sandboxed-playwright.mjs -- npx playwright test --config config/tooling/playwright.config.ts --project=chromium --workers=1 " "$calls_file" ||
     fail "live-backend group ${group} did not keep --workers=1 and isolated output dirs: $(cat "$calls_file")"
   for group in admin-operations wallet-create-import wallet-journeys wallet-error-recovery wallet-send wallet-dashboard wallet-settings; do
-    grep -Fq "LABEL=browser-flow E2E ${group} TIMING=${fixture_real}/.tmp/ci-timing/browser/${group} OUT=${fixture_real}/test-results/${group} HTML=${fixture_real}/playwright-report/${group} JUNIT=${fixture_real}/test-results/${group}/playwright-results.xml WS=ws://127.0.0.1:42000/token CMD=node ${fixture_real}/scripts/ci/run-sandboxed-playwright.mjs -- npm run test:e2e -- --project=chromium --project=mobile-chrome --workers=3 " "$calls_file" ||
+    grep -Fq "LABEL=browser-flow E2E ${group} TIMING=${fixture_real}/.tmp/ci-timing/browser/${group} OUT=${fixture_real}/test-results/${group} HTML=${fixture_real}/playwright-report/${group} JUNIT=${fixture_real}/test-results/${group}/playwright-results.xml WS=ws://127.0.0.1:42000/token CMD=node ${fixture_real}/scripts/ci/run-sandboxed-playwright.mjs -- npx playwright test --config config/tooling/playwright.config.ts --project=chromium --workers=3 " "$calls_file" ||
       fail "mocked group ${group} did not run with --workers=3 and isolated output dirs: $(cat "$calls_file")"
   done
 

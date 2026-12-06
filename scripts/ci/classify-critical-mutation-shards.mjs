@@ -28,7 +28,7 @@ import * as defaultShardsModule from '../../server/scripts/mutation/shards.mjs';
 import { isMainModule } from '../lib/is-main-module.mjs';
 import { extractImportSpecifiers } from './lib/js-import-scanner.mjs';
 
-export { extractImportSpecifiers };
+export { extractImportSpecifiers, resolveMutateFiles };
 
 const DEFAULT_REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const SRC_ALIAS = '@/';

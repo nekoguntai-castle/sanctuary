@@ -634,6 +634,8 @@ is_test_lane_infrastructure_file() {
     scripts/ci/check-redis-service.mjs|\
     scripts/ci/check-workspace-dep-sync.mjs|\
     scripts/ci/classify-critical-mutation-shards.mjs|\
+    scripts/ci/compute-diff-mutation-ranges.mjs|\
+    scripts/ci/proof-input-hash.mjs|\
     scripts/ci/lib/js-import-scanner.mjs|\
     scripts/ci/classify-files-lib.sh|\
     scripts/ci/classify-integration-failure.sh|\

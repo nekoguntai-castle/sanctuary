@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => {
   const client = new Proxy({
     $connect: vi.fn(),
     $disconnect: vi.fn(),
+    $transaction: vi.fn(async (ops: Promise<unknown>[]) => Promise.all(ops)),
     transactionSigningIntent: { deleteMany: intentDelete, create: intentCreate },
   }, {
     get(target, property) {

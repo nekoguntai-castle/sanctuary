@@ -647,7 +647,15 @@ jobs:
       - name: Setup workspace dependencies
         uses: ./.github/actions/setup-server-deps
 
+      - name: Restore verifier test dependencies cache
+        id: cache-verifier-node-modules
+        uses: ./.github/actions/cache
+        with:
+          path: scripts/verify-addresses/node_modules
+          key: ${{ runner.os }}-${{ runner.arch }}-verify-addresses-node-modules-v1-node-${{ hashFiles('.nvmrc') }}-${{ hashFiles('scripts/verify-addresses/package-lock.json') }}
+
       - name: Install verifier test dependencies
+        if: steps.cache-verifier-node-modules.outputs.cache-hit != 'true'
         run: >
           scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/install-verifier-dependencies.log"
           scripts/ci/with-runner-lock.sh node-toolchain
@@ -763,13 +771,8 @@ jobs:
       - name: Verify Node.js toolchain
         uses: ./.github/actions/setup-node-toolchain
 
-      - name: Install dependencies
-        run: >
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/install-dependencies.log"
-          ${{ github.workspace }}/scripts/ci/with-runner-lock.sh node-toolchain
-          ${{ github.workspace }}/scripts/ci/retry-command.sh "gateway npm ci"
-          ${{ github.workspace }}/scripts/ci/time-command.sh "gateway npm ci"
-          npm ci --strict-allow-scripts --audit=false --fund=false --cache .tmp/npm-cache
+      - name: Setup workspace dependencies
+        uses: ./.github/actions/setup-server-deps
 
       - name: Build shared and gateway production path
         working-directory: ${{ github.workspace }}
@@ -777,7 +780,9 @@ jobs:
           ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/gateway-build.log" \
             ${{ github.workspace }}/scripts/ci/with-runner-lock.sh node-toolchain \
             bash -euo pipefail <<'GATEWAY_BUILD'
-          npm --workspace shared run build
+          if [ ! -d shared/dist ]; then
+            npm --workspace shared run build
+          fi
           npm --workspace gateway run build
           GATEWAY_BUILD
 
@@ -957,19 +962,118 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 0
 
       - name: Verify Node.js toolchain
         uses: ./.github/actions/setup-node-toolchain
 
+      - name: Compute critical mutation shard input hash
+        id: shard_hash
+        working-directory: ${{ github.workspace }}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          hash="$(node scripts/ci/proof-input-hash.mjs hash --lane "critical-mutation-shard-${MUTATION_SHARD}")"
+          # Bypass CAS on workflow_dispatch and Sunday UTC schedules (weekly
+          # unconditional full proof on main); Mon-Sat nightly & PR/MQ use CAS.
+          allow_cas=true
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            allow_cas=false
+          elif [ "$EVENT_NAME" = "schedule" ] && [ "$(date -u +%u)" = "7" ]; then
+            allow_cas=false
+          fi
+          echo "hash=${hash}" >> "$GITHUB_OUTPUT"
+          echo "allow_cas=${allow_cas}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore critical mutation shard CAS proof cache
+        id: cas_cache
+        if: steps.shard_hash.outputs.allow_cas == 'true'
+        uses: ./.github/actions/cache
+        with:
+          path: |
+            .tmp/ci-proof-attestations/critical-mutation-shard-${{ matrix.shard }}.json
+            server/reports/mutation/critical-mutation-report.shard-${{ matrix.shard }}.json
+          key: sanctuary-proof-v1-critical-mutation-shard-${{ matrix.shard }}-${{ steps.shard_hash.outputs.hash }}
+
+      - name: Verify critical mutation shard CAS attestation
+        id: cas_verify
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          report_path="server/reports/mutation/critical-mutation-report.shard-${MUTATION_SHARD}.json"
+          attest_path=".tmp/ci-proof-attestations/critical-mutation-shard-${MUTATION_SHARD}.json"
+          if [ "${{ steps.shard_hash.outputs.allow_cas }}" = "true" ] && [ -s "$report_path" ] && \
+             node scripts/ci/proof-input-hash.mjs verify-attestation \
+               --lane "critical-mutation-shard-${MUTATION_SHARD}" \
+               --hash "${{ steps.shard_hash.outputs.hash }}" \
+               --file "$attest_path"; then
+            echo "hit=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "hit=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Setup server dependencies
+        if: steps.cas_verify.outputs.hit != 'true'
         uses: ./.github/actions/setup-server-deps
 
       - name: Run critical mutation shard ${{ matrix.shard }}
-        run: >
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/critical-mutation-gate.log"
-          ${{ github.workspace }}/scripts/ci/with-runner-lock.sh node-toolchain
-          ${{ github.workspace }}/scripts/ci/time-command.sh "critical mutation shard ${{ matrix.shard }}"
-          npm run test:mutation:critical:shard
+        if: steps.cas_verify.outputs.hit != 'true'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SHARD_HASH: ${{ steps.shard_hash.outputs.hash }}
+        run: |
+          set -euo pipefail
+          diff_override=""
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ] && [ -n "$PR_HEAD_SHA" ]; then
+            diff_override="$(node "${{ github.workspace }}/scripts/ci/compute-diff-mutation-ranges.mjs" \
+              --repo-root "${{ github.workspace }}" \
+              --event-name "$EVENT_NAME" \
+              --shard "${MUTATION_SHARD}" \
+              --base-sha "$PR_BASE_SHA" \
+              --head-sha "$PR_HEAD_SHA" || true)"
+          fi
+
+          run_shard_cmd() {
+            ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/critical-mutation-gate.log" \
+              ${{ github.workspace }}/scripts/ci/with-runner-lock.sh node-toolchain \
+              ${{ github.workspace }}/scripts/ci/time-command.sh "critical mutation shard ${{ matrix.shard }}" \
+              npm run test:mutation:critical:shard
+          }
+
+          ran_full_shard=true
+          if [ -n "$diff_override" ]; then
+            echo "Running PR diff-hunk critical mutation shard ${{ matrix.shard }}: ${diff_override}"
+            SANCTUARY_STRYKER_MUTATE_OVERRIDE="$diff_override" run_shard_cmd
+            counted="$(node -e '
+              const fs = require("node:fs");
+              const report = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+              const ignored = new Set(["Ignored", "CompileError", "Pending"]);
+              let n = 0;
+              for (const f of Object.values(report.files || {})) {
+                for (const m of f.mutants || []) if (!ignored.has(m.status)) n += 1;
+              }
+              process.stdout.write(String(n));
+            ' "reports/mutation/critical-mutation-report.shard-${MUTATION_SHARD}.json" || echo 0)"
+            if [ "${counted:-0}" -gt 0 ]; then
+              ran_full_shard=false
+            else
+              echo "Diff-hunk mutation yielded 0 counted mutants; failing closed to full shard ${{ matrix.shard }}"
+            fi
+          fi
+
+          if [ "$ran_full_shard" = "true" ]; then
+            run_shard_cmd
+            node "${{ github.workspace }}/scripts/ci/proof-input-hash.mjs" write-attestation \
+              --lane "critical-mutation-shard-${MUTATION_SHARD}" \
+              --hash "$SHARD_HASH" \
+              --file "${{ github.workspace }}/.tmp/ci-proof-attestations/critical-mutation-shard-${MUTATION_SHARD}.json" \
+              --commit "${{ github.sha }}" \
+              --run-id "${{ github.run_id }}"
+          fi
 
       - name: Upload critical mutation shard report
         if: always()
@@ -1282,7 +1386,15 @@ jobs:
           scripts/ci/time-command.sh "render playwright install"
           scripts/ci/install-playwright-chromium.sh
 
+      - name: Restore frontend build cache (render)
+        id: cache-render-dist
+        uses: ./.github/actions/cache
+        with:
+          path: dist
+          key: ${{ runner.os }}-${{ runner.arch }}-frontend-dist-v1-localhost3001-${{ hashFiles('.nvmrc', 'package-lock.json', 'config/tooling/vite*.ts', 'src/**', 'shared/**') }}
+
       - name: Build frontend
+        if: steps.cache-render-dist.outputs.cache-hit != 'true'
         run: >
           scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/frontend-build.log"
           scripts/ci/with-runner-lock.sh node-toolchain
@@ -1308,7 +1420,7 @@ jobs:
           scripts/ci/retry-playwright-infrastructure-failure.sh "render regression E2E"
           scripts/ci/time-command.sh "render regression E2E"
           node scripts/ci/run-sandboxed-playwright.mjs --
-          npm run test:e2e -- --project=chromium --workers=6 tests/e2e/render-regression.spec.ts
+          npx playwright test --config config/tooling/playwright.config.ts --project=chromium --workers=6 tests/e2e/render-regression.spec.ts
         env:
           CI: 'true'
           NODE_ENV: test

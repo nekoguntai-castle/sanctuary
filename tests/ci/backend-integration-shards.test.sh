@@ -94,7 +94,8 @@ set -euo pipefail
 case "${1:-}" in
   */check-integration-db.mjs)
     cmd="${2:-}"
-    printf '%s %s %s\n' "$cmd" "${3:-}" "${DATABASE_URL:-}" >>"${SHARD_MARKERS:?}/check-db.log"
+    shift 2
+    printf '%s %s %s\n' "$cmd" "$*" "${DATABASE_URL:-}" >>"${SHARD_MARKERS:?}/check-db.log"
     exit 0
     ;;
 esac
@@ -193,8 +194,12 @@ STUB_NPM
   )
 
   assert_file_contains 'wait --timeout=90 postgresql://test:secret@127.0.0.1:5432/sanctuary_test/?schema=public' "$markers/check-db.log"
+  assert_file_contains 'tune-ephemeral  postgresql://test:secret@127.0.0.1:5432/sanctuary_test/?schema=public' "$markers/check-db.log"
+  assert_file_contains 'ensure-db --name=sanctuary_test_template postgresql://test:secret@127.0.0.1:5432/sanctuary_test/?schema=public' "$markers/check-db.log"
+  assert_file_equals "$(printf 'postgresql://test:secret@127.0.0.1:5432/sanctuary_test_template?schema=public\tpostgresql://test:secret@127.0.0.1:5432/sanctuary_test_template?schema=public')" "$markers/prepare.log"
   for shard in 1 2 3 4; do
-    assert_file_contains "ensure-db --name=sanctuary_test_shard_${shard}" "$markers/check-db.log"
+    assert_file_contains "ensure-db --name=sanctuary_test_shard_${shard} --template=sanctuary_test_template --recreate" "$markers/check-db.log"
+    assert_file_contains "assert --table=users postgresql://test:secret@127.0.0.1:5432/sanctuary_test_shard_${shard}?schema=public" "$markers/check-db.log"
     assert_file_equals "postgresql://test:secret@127.0.0.1:5432/sanctuary_test_shard_${shard}?schema=public" "$markers/db-${shard}"
     assert_file_equals "postgresql://test:secret@127.0.0.1:5432/sanctuary_test_shard_${shard}?schema=public" "$markers/test-db-${shard}"
     assert_file_equals "redis://:redispass@127.0.0.1:6379/${shard}?tls=1" "$markers/redis-${shard}"

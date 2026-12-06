@@ -8,16 +8,21 @@
 // exist`). This helper provides three primitives used by
 // `scripts/ci/prepare-integration-db.sh` and the integration test step:
 //
-//   node check-integration-db.mjs wait      [--timeout=90]
-//   node check-integration-db.mjs assert    [--table=users]
-//   node check-integration-db.mjs ensure-db --name=<db_name>
+//   node check-integration-db.mjs wait           [--timeout=90]
+//   node check-integration-db.mjs assert         [--table=users]
+//   node check-integration-db.mjs tune-ephemeral
+//   node check-integration-db.mjs ensure-db      --name=<db_name> [--template=<db_name>] [--recreate]
 //
-// `wait`      blocks until a real `SELECT 1` succeeds (or times out).
-// `assert`    exits non-zero (with a clear ::error::) if `public.<table>` is
-//             missing — i.e. migrations did not land on the database the tests
-//             will actually connect to.
-// `ensure-db` creates an isolated test database (such as a shard database) on
-//             the guarded Postgres server when it does not already exist.
+// `wait`           blocks until a real `SELECT 1` succeeds (or times out).
+// `assert`         exits non-zero (with a clear ::error::) if `public.<table>` is
+//                  missing — i.e. migrations did not land on the database the tests
+//                  will actually connect to.
+// `tune-ephemeral` disables crash-durability fsyncs on the guarded ephemeral test
+//                  Postgres server (`fsync=off`, `synchronous_commit=off`,
+//                  `full_page_writes=off`) via `ALTER SYSTEM` + `pg_reload_conf()`.
+// `ensure-db`      creates an isolated test database (such as a shard database) on
+//                  the guarded Postgres server, optionally cloning a pre-migrated
+//                  template database in ~50ms instead of re-running Prisma migrations.
 //
 // The database URL is resolved exactly like the integration tests
 // (`server/tests/integration/repositories/setup/database.ts`):
@@ -136,10 +141,59 @@ async function assertTable(url, table) {
   }
 }
 
-async function ensureDatabase(url, name) {
-  if (!/^[a-z][a-z0-9_]{0,62}$/.test(name)) {
+const DB_NAME_RE = /^[a-z][a-z0-9_]{0,62}$/;
+
+async function tuneEphemeralServer(url) {
+  let client;
+  try {
+    client = await connectClient(url);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(
+      `::error::check-integration-db: cannot connect at ${redact(url)}: ${message}`
+    );
+    process.exit(1);
+  }
+  try {
+    // Ephemeral CI/test Postgres needs zero crash durability. All five settings
+    // are SIGHUP-reloadable in PostgreSQL 16 (no server restart required) and
+    // keep migrations, deletes, and commits purely in OS page cache.
+    const statements = [
+      'ALTER SYSTEM SET fsync = off',
+      'ALTER SYSTEM SET synchronous_commit = off',
+      'ALTER SYSTEM SET full_page_writes = off',
+      "ALTER SYSTEM SET checkpoint_timeout = '30min'",
+      "ALTER SYSTEM SET max_wal_size = '2GB'",
+      'SELECT pg_reload_conf()',
+    ];
+    for (const sql of statements) {
+      await client.query(sql);
+    }
+    console.log(
+      `check-integration-db: tuned ephemeral Postgres (fsync=off, synchronous_commit=off, full_page_writes=off) at ${redact(url)}`
+    );
+  } catch (error) {
+    // Non-superuser local Postgres roles cannot run ALTER SYSTEM; fall back
+    // gracefully without failing the suite.
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn(
+      `check-integration-db: skipping ephemeral Postgres tuning at ${redact(url)}: ${message}`
+    );
+  } finally {
+    await client.end().catch(() => {});
+  }
+}
+
+async function ensureDatabase(url, name, template = '', recreate = false) {
+  if (!DB_NAME_RE.test(name)) {
     console.error(
       `::error::check-integration-db: invalid database name "${name}" (expected ^[a-z][a-z0-9_]{0,62}$)`
+    );
+    process.exit(2);
+  }
+  if (template && !DB_NAME_RE.test(template)) {
+    console.error(
+      `::error::check-integration-db: invalid template database name "${template}" (expected ^[a-z][a-z0-9_]{0,62}$)`
     );
     process.exit(2);
   }
@@ -154,13 +208,33 @@ async function ensureDatabase(url, name) {
     process.exit(1);
   }
   try {
+    if (template) {
+      // PostgreSQL refuses CREATE DATABASE ... TEMPLATE when the template has
+      // active sessions; terminate any lingering sessions on the template DB.
+      await client.query(
+        'SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()',
+        [template]
+      );
+    }
     const { rows } = await client.query('SELECT 1 FROM pg_database WHERE datname = $1', [name]);
-    if (rows.length === 0) {
+    if (rows.length > 0 && recreate) {
+      await client.query(
+        'SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()',
+        [name]
+      );
+      await client.query(`DROP DATABASE IF EXISTS "${name}"`);
+    }
+    if (rows.length === 0 || recreate) {
+      const createSql = template
+        ? `CREATE DATABASE "${name}" TEMPLATE "${template}"`
+        : `CREATE DATABASE "${name}"`;
       try {
-        await client.query(`CREATE DATABASE "${name}"`);
-        console.log(`check-integration-db: created database ${name} at ${redact(url)}`);
+        await client.query(createSql);
+        const suffix = template ? ` from template ${template}` : '';
+        console.log(`check-integration-db: created database ${name}${suffix} at ${redact(url)}`);
       } catch (error) {
         if (
+          !recreate &&
           error &&
           typeof error === 'object' &&
           'code' in error &&
@@ -193,6 +267,8 @@ if (command === 'wait') {
   await waitReady(url, Number(args.timeout ?? 90));
 } else if (command === 'assert') {
   await assertTable(url, String(args.table ?? 'users'));
+} else if (command === 'tune-ephemeral') {
+  await tuneEphemeralServer(url);
 } else if (command === 'ensure-db') {
   if (args._.length > 0) {
     console.error(
@@ -200,10 +276,15 @@ if (command === 'wait') {
     );
     process.exit(2);
   }
-  await ensureDatabase(url, typeof args.name === 'string' ? args.name : '');
+  await ensureDatabase(
+    url,
+    typeof args.name === 'string' ? args.name : '',
+    typeof args.template === 'string' ? args.template : '',
+    args.recreate === true
+  );
 } else {
   console.error(
-    'Usage: check-integration-db.mjs <wait|assert|ensure-db> [--timeout=N] [--table=NAME] [--name=DB]'
+    'Usage: check-integration-db.mjs <wait|assert|tune-ephemeral|ensure-db> [--timeout=N] [--table=NAME] [--name=DB] [--template=DB] [--recreate]'
   );
   process.exit(2);
 }

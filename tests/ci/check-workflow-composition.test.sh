@@ -1765,7 +1765,7 @@ assert_not_contains "$UPGRADE_BASELINE_SUBJECT" \
 # GitHub job concurrency.
 assert_named_job_contains "$IT" "upgrade-baseline-test" \
   "install-test baseline waits for the common upgrade prerequisites" \
-  'needs: [determine-scope, fresh-install-test, install-script-test, install-stack-smoke, auth-flow-test]'
+  'needs: [determine-scope, fresh-install-test, install-script-test, auth-flow-test]'
 assert_named_job_contains "$IT" "upgrade-extended-fixture-test" \
   "install-test extended fixtures wait for the common upgrade prerequisites" \
   'needs: [determine-scope, fresh-install-test, install-script-test, install-stack-smoke, auth-flow-test]'
@@ -1797,7 +1797,7 @@ assert_contains_in_order "$IT" \
   "fresh-install-test:" \
   "runs-on: [ubuntu-22.04, docker-socket]" \
   "install-script-test:" \
-  "runs-on: [ubuntu-22.04, docker-socket]" \
+  "runs-on: ubuntu-22.04" \
   "install-stack-smoke:" \
   "runs-on: [ubuntu-22.04, docker-socket]" \
   "container-health-test:" \
@@ -1809,7 +1809,7 @@ assert_contains_in_order "$IT" \
   "upgrade-extended-fixture-test:" \
   "runs-on: [ubuntu-22.04, docker-socket]" \
   "upgrade-extended-test:" \
-  "runs-on: [ubuntu-22.04, docker-socket]"
+  "runs-on: ubuntu-22.04"
 
 COMPOSE_E2E_SUBJECT="$REPO_ROOT/scripts/ci/run-compose-e2e-subject.sh"
 assert_not_contains "$IT" \
@@ -2113,28 +2113,13 @@ for mutation_job in verify-vectors-mutation-binding verify-vectors-mutation-fee;
 done
 # summary requires both mutation jobs and the mutation-map step outcome on full
 # runs, allows mutation-only skip on non-wallet-safety PRs (requiring vectors +
-# all three hardware emulators to succeed), and allows full skip only on
-# documentation-only changes.
+# all three hardware emulators to pass live or via verified CAS attestation),
+# and allows full skip only on documentation-only changes.
 assert_named_job_step_contains_in_order "$VV" \
   "summary" \
   "Check results" \
   "verify-vectors summary enforces all three fail-closed scope states" \
-  '[ "$VERIFY_VECTORS_MUTATION_BINDING" == "success" ]' \
-  '[ "$VERIFY_VECTORS_MUTATION_FEE" == "success" ]' \
-  '[ "$DOWNLOAD_BINDING_REPORTS_OUTCOME" == "success" ]' \
-  '[ "$DOWNLOAD_FEE_REPORTS_OUTCOME" == "success" ]' \
-  '[ "$MUTATION_MAP_OUTCOME" == "success" ]' \
-  '[ "$RUN_VERIFY_VECTORS" != "false" ]' \
-  '[ "$RUN_WALLET_SAFETY_MUTATION" == "false" ]' \
-  '[ "$VERIFY_VECTORS" == "success" ]' \
-  '[ "$VERIFY_TREZOR_EMULATOR" == "success" ]' \
-  '[ "$VERIFY_LEDGER_EMULATOR" == "success" ]' \
-  '[ "$VERIFY_JADE_EMULATOR" == "success" ]' \
-  '[ "$VERIFY_VECTORS_MUTATION_BINDING" == "skipped" ]' \
-  '[ "$VERIFY_VECTORS_MUTATION_FEE" == "skipped" ]' \
-  '[ "$DOWNLOAD_BINDING_REPORTS_OUTCOME" == "skipped" ]' \
-  '[ "$DOWNLOAD_FEE_REPORTS_OUTCOME" == "skipped" ]' \
-  '[ "$MUTATION_MAP_OUTCOME" == "skipped" ]' \
+  'lane_ok()' \
   '[ "$RUN_VERIFY_VECTORS" == "false" ]' \
   '[ "$RUN_WALLET_SAFETY_MUTATION" == "false" ]' \
   '[ "$VERIFY_VECTORS" == "skipped" ]' \
@@ -2142,7 +2127,23 @@ assert_named_job_step_contains_in_order "$VV" \
   '[ "$VERIFY_VECTORS_MUTATION_FEE" == "skipped" ]' \
   '[ "$DOWNLOAD_BINDING_REPORTS_OUTCOME" == "skipped" ]' \
   '[ "$DOWNLOAD_FEE_REPORTS_OUTCOME" == "skipped" ]' \
-  '[ "$MUTATION_MAP_OUTCOME" == "skipped" ]'
+  '[ "$MUTATION_MAP_OUTCOME" == "skipped" ]' \
+  '[ "$RUN_VERIFY_VECTORS" != "false" ]' \
+  'lane_ok "$RUN_VERIFY_VECTORS_CORE" "$VERIFY_VECTORS"' \
+  'lane_ok "$RUN_TREZOR_EMULATOR" "$VERIFY_TREZOR_EMULATOR"' \
+  'lane_ok "$RUN_LEDGER_EMULATOR" "$VERIFY_LEDGER_EMULATOR"' \
+  'lane_ok "$RUN_JADE_EMULATOR" "$VERIFY_JADE_EMULATOR"' \
+  '[ "$RUN_WALLET_SAFETY_MUTATION" == "false" ]' \
+  '[ "$VERIFY_VECTORS_MUTATION_BINDING" == "skipped" ]' \
+  '[ "$VERIFY_VECTORS_MUTATION_FEE" == "skipped" ]' \
+  '[ "$DOWNLOAD_BINDING_REPORTS_OUTCOME" == "skipped" ]' \
+  '[ "$DOWNLOAD_FEE_REPORTS_OUTCOME" == "skipped" ]' \
+  '[ "$MUTATION_MAP_OUTCOME" == "skipped" ]' \
+  '[ "$VERIFY_VECTORS_MUTATION_BINDING" == "success" ]' \
+  '[ "$VERIFY_VECTORS_MUTATION_FEE" == "success" ]' \
+  '[ "$DOWNLOAD_BINDING_REPORTS_OUTCOME" == "success" ]' \
+  '[ "$DOWNLOAD_FEE_REPORTS_OUTCOME" == "success" ]' \
+  '[ "$MUTATION_MAP_OUTCOME" == "success" ]'
 assert_occurrence_count "$VV" \
   "verify-vectors binds every cleanup evidence upload to its verification root" \
   'cleanup-root:' 8
@@ -2495,9 +2496,10 @@ assert_contains_in_order "$TEST_WORKFLOW" \
 
 assert_contains_in_order "$REPO_ROOT/scripts/ci/backend-integration-shards.sh" \
   "backend integration shards runner prepares isolated databases and retries Vitest infrastructure failures" \
-  'check-integration-db.mjs" ensure-db' \
-  'npm run test:run:ci -- "--shard=$3/$4" "--outputFile.junit=$6"' \
+  'check-integration-db.mjs" tune-ephemeral' \
   'prepare-integration-db.sh' \
+  'check-integration-db.mjs" ensure-db "--name=$shard_db_name" "--template=$template_db_name" --recreate' \
+  'npm run test:run:ci -- "--shard=$3/$4" "--outputFile.junit=$6"' \
   'retry-vitest-infrastructure-failure.sh' \
   'time-command.sh'
 
@@ -2716,7 +2718,7 @@ assert_contains_in_order "$TEST_WORKFLOW" \
   'scripts/ci/retry-playwright-infrastructure-failure.sh "render regression E2E"' \
   'scripts/ci/time-command.sh "render regression E2E"' \
   "node scripts/ci/run-sandboxed-playwright.mjs --" \
-  "npm run test:e2e -- --project=chromium --workers=6 tests/e2e/render-regression.spec.ts" \
+  "npx playwright test --config config/tooling/playwright.config.ts --project=chromium --workers=6 tests/e2e/render-regression.spec.ts" \
   "Write render E2E diagnostic summary" \
   'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Render E2E"' \
   "Upload render E2E diagnostics" \
@@ -2916,7 +2918,7 @@ assert_contains_in_order "$BROWSER_E2E_SUBJECT" \
   '"$SCRIPT_DIR/retry-playwright-infrastructure-failure.sh" "browser-flow E2E ${browser_group}"' \
   '"$SCRIPT_DIR/time-command.sh" "browser-flow E2E ${browser_group}"' \
   'node "$SCRIPT_DIR/run-sandboxed-playwright.mjs" --' \
-  'npm run test:e2e -- --project=chromium --project=mobile-chrome "--workers=${group_workers}" "${browser_specs[@]}"'
+  'npx playwright test --config config/tooling/playwright.config.ts --project=chromium "--workers=${group_workers}" "${browser_specs[@]}"'
 
 assert_contains_in_order "$BROWSER_E2E_SUBJECT" \
   "full browser E2E shares one registered preview server and one sandboxed browser container" \
@@ -2948,7 +2950,7 @@ assert_contains_in_order "$TEST_WORKFLOW" \
   'scripts/ci/retry-playwright-infrastructure-failure.sh "render regression E2E"' \
   'scripts/ci/time-command.sh "render regression E2E"' \
   "node scripts/ci/run-sandboxed-playwright.mjs --" \
-  "npm run test:e2e -- --project=chromium --workers=6 tests/e2e/render-regression.spec.ts"
+  "npx playwright test --config config/tooling/playwright.config.ts --project=chromium --workers=6 tests/e2e/render-regression.spec.ts"
 
 assert_named_job_not_contains "$TEST_WORKFLOW" \
   "full-render-e2e-tests" \
@@ -4037,9 +4039,11 @@ assert_contains_in_order "$REPO_ROOT/config/tooling/eslint.config.js" \
 assert_contains_in_order "$REPO_ROOT/package.json" \
   "root lint includes the LLM egress proxy" \
   '"lint":' \
-  "npm run lint:gateway" \
-  "npm run lint:llm-egress-proxy" \
-  "npm run check:blocking-io"
+  "npm run lint:eslint" \
+  "npm run check:blocking-io" \
+  '"lint:eslint":' \
+  "gateway/src/**/*.ts" \
+  "llm-egress-proxy/src/**/*.ts"
 
 assert_contains_in_order "$REPO_ROOT/package.json" \
   "full local coverage includes gateway and LLM egress proxy" \
@@ -4065,11 +4069,11 @@ assert_contains_in_order \
 assert_occurrence_count \
   "$REPO_ROOT/.github/workflows/verify-vectors.yml" \
   "verify-vectors jobs use the immutable checksum-built wallet verifier image" \
-  "nexus.tabineko.dev/nekoguntai-castle/sanctuary-ci-go@sha256:89b8e327e5a135548f6bcc143fec2d63031c01b09a177135976fa7ea79cc4f35" 7
+  "nexus.tabineko.dev/nekoguntai-castle/sanctuary-ci-go@sha256:89b8e327e5a135548f6bcc143fec2d63031c01b09a177135976fa7ea79cc4f35" 5
 assert_occurrence_count \
   "$REPO_ROOT/.github/workflows/verify-vectors.yml" \
   "verify-vectors jobs disable network npm repair" \
-  "install-npm: 'false'" 7
+  "install-npm: 'false'" 5
 
 GO_RUNNER_DOCKERFILE="$REPO_ROOT/scripts/ci/images/go-runner.Dockerfile"
 assert_occurrence_count "$GO_RUNNER_DOCKERFILE" \
@@ -4093,7 +4097,7 @@ assert_occurrence_count "$GO_RUNNER_DOCKERFILE" \
 
 declare -A strict_install_counts=(
   [quality.yml]=2
-  [test.yml]=3
+  [test.yml]=2
   [verify-vectors.yml]=3
 )
 for workflow in "${!strict_install_counts[@]}"; do

@@ -3,6 +3,7 @@ import { configDefaults, defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import { coverageReporters } from './coverageReporters';
 import { nodePolyfillsWithoutDeprecatedEsbuild } from './vite.nodePolyfills';
+import { classifyFrontendTestProjects } from './vitestProjects';
 
 const repoRoot = path.resolve(__dirname, '../..');
 const isStrykerSandbox = __dirname.includes('.stryker-tmp');
@@ -10,6 +11,68 @@ const isStrykerSandbox = __dirname.includes('.stryker-tmp');
 // Stryker processes never race on shared node_modules/.vite writes.
 const strykerSandboxCacheDir = isStrykerSandbox
   ? path.join(repoRoot, '.vite-cache')
+  : undefined;
+
+const frontendProjects = isStrykerSandbox ? null : classifyFrontendTestProjects(repoRoot);
+const projectConfigs = frontendProjects
+  ? [
+      ...(frontendProjects.nodeShared.length > 0
+        ? [
+            {
+              extends: true as const,
+              test: {
+                name: 'node-shared',
+                environment: 'node' as const,
+                isolate: false,
+                setupFiles: [],
+                include: frontendProjects.nodeShared,
+              },
+            },
+          ]
+        : []),
+      ...(frontendProjects.nodeIsolated.length > 0
+        ? [
+            {
+              extends: true as const,
+              test: {
+                name: 'node-isolated',
+                environment: 'node' as const,
+                isolate: true,
+                setupFiles: [],
+                include: frontendProjects.nodeIsolated,
+              },
+            },
+          ]
+        : []),
+      ...(frontendProjects.domShared.length > 0
+        ? [
+            {
+              extends: true as const,
+              test: {
+                name: 'dom-shared',
+                environment: 'jsdom' as const,
+                isolate: false,
+                setupFiles: ['./tests/setup.ts'],
+                include: frontendProjects.domShared,
+              },
+            },
+          ]
+        : []),
+      ...(frontendProjects.domIsolated.length > 0
+        ? [
+            {
+              extends: true as const,
+              test: {
+                name: 'dom-isolated',
+                environment: 'jsdom' as const,
+                isolate: true,
+                setupFiles: ['./tests/setup.ts'],
+                include: frontendProjects.domIsolated,
+              },
+            },
+          ]
+        : []),
+    ]
   : undefined;
 
 export default defineConfig({
@@ -43,10 +106,12 @@ export default defineConfig({
     // This executable runs in Node in the browser sibling; preserve its native
     // imports and dynamic contract-module resolution when testing readiness.
     server: { deps: { external: [/scripts\/ci\/browser-server\.mjs$/] } },
-    setupFiles: ['./tests/setup.ts'],
-    // verify-jade-junit.test.mjs is a vitest suite written as .mjs because it
-    // imports the plain-JS verifier the Jade emulator proof runs.
-    include: ['tests/**/*.test.{ts,tsx}', 'tests/ci/verify-jade-junit.test.mjs'],
+    ...(projectConfigs && projectConfigs.length > 0
+      ? { projects: projectConfigs }
+      : {
+          setupFiles: ['./tests/setup.ts'],
+          include: ['tests/**/*.test.{ts,tsx}', 'tests/ci/verify-jade-junit.test.mjs'],
+        }),
     coverage: {
       provider: 'v8',
       reporter: coverageReporters(Boolean(process.env.CI)),

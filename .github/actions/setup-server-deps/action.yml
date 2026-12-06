@@ -36,9 +36,17 @@ runs:
         path: server/src/generated/prisma
         key: ${{ runner.os }}-${{ runner.arch }}-server-prisma-v4-${{ hashFiles('server/prisma/schema.prisma', 'package-lock.json') }}
 
+    - name: Restore shared workspace build cache
+      id: cache-shared-dist
+      uses: ./.github/actions/cache
+      with:
+        path: shared/dist
+        key: ${{ runner.os }}-${{ runner.arch }}-shared-dist-v1-node-${{ hashFiles('.nvmrc') }}-${{ hashFiles('package-lock.json', 'shared/package.json', 'shared/tsconfig.json', 'shared/**/*.ts') }}
+
     - name: Setup server dependencies
       shell: bash
       env:
         SERVER_NODE_MODULES_CACHE_HIT: ${{ steps.cache-server-node-modules.outputs.cache-hit }}
         SERVER_PRISMA_CACHE_HIT: ${{ steps.cache-server-prisma.outputs.cache-hit }}
+        SERVER_SHARED_DIST_CACHE_HIT: ${{ steps.cache-shared-dist.outputs.cache-hit }}
       run: ${{ github.workspace }}/scripts/ci/setup-server-dependencies.sh

@@ -106,6 +106,21 @@ output="$(tail -n +2 <<< "$result")"
 grep -q 'unexpected positional argument' <<< "$output" \
   || fail "expected unexpected positional argument error for --name foo, got: $output"
 
+result="$(run_status_and_output node "$CHECK" ensure-db --name=sanctuary_test_shard_1 --template='bad;DROP')"
+status="$(head -1 <<< "$result")"
+output="$(tail -n +2 <<< "$result")"
+[ "$status" = "2" ] || fail "check-integration-db ensure-db expected exit 2 for invalid template name, got $status"
+grep -q 'invalid template database name' <<< "$output" \
+  || fail "expected invalid template database name error from ensure-db, got: $output"
+
+export DATABASE_URL='postgresql://u:p@prod-db.internal:5432/wallet'
+result="$(run_status_and_output node "$CHECK" tune-ephemeral)"
+status="$(head -1 <<< "$result")"
+output="$(tail -n +2 <<< "$result")"
+[ "$status" != "0" ] || fail "check-integration-db tune-ephemeral accepted a production host"
+grep -q 'refusing to target integration database host "prod-db.internal"' <<< "$output" \
+  || fail "expected the guard message for tune-ephemeral on a production host, got: $output"
+
 # --- prepare-integration-db.sh -------------------------------------------
 
 # The migrate wrapper refuses before touching `prisma migrate deploy` or the

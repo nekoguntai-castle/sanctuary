@@ -71,7 +71,8 @@ test('scopes single-shard mutated files on pull_request', () => {
   const cases = [
     ['server/src/services/bitcoin/psbtValidation.ts', [1]],
     ['server/src/services/bitcoin/psbtInfo.ts', [1]],
-    ['server/src/middleware/auth.ts', [3]],
+    ['server/src/middleware/auth.ts', [1, 3]],
+    ['server/src/services/accessControl.ts', [1, 3, 4]],
     ['server/src/api/transactions/broadcasting.ts', [3]],
     ['server/src/services/bitcoin/transactions/broadcasting.ts', [3]],
     ['server/src/services/bitcoin/transactions/broadcastContracts.ts', [3]],
@@ -155,11 +156,11 @@ test('unions impacted shards across multi-file pull_request diffs', () => {
         'src/components/Dashboard/Dashboard.tsx',
         'docs/README.md',
         'server/src/services/bitcoin/psbtValidation.ts',
-        'server/src/middleware/auth.ts',
+        'server/src/api/transactions/broadcasting.ts',
       ],
       criticalFiles: [
         'server/src/services/bitcoin/psbtValidation.ts',
-        'server/src/middleware/auth.ts',
+        'server/src/api/transactions/broadcasting.ts',
       ],
     }),
     [1, 3],
@@ -516,7 +517,7 @@ test('check-critical-mutation-gate reports scoped vs full mode and enforces per-
   const scopedPass = evaluateCriticalMutationGate({
     report: {
       files: {
-        'src/middleware/auth.ts': {
+        'src/api/transactions/broadcasting.ts': {
           mutants: [{ status: 'Killed' }, { status: 'Killed' }, { status: 'Survived' }],
         },
       },
@@ -536,7 +537,7 @@ test('check-critical-mutation-gate reports scoped vs full mode and enforces per-
   const missingShard = evaluateCriticalMutationGate({
     report: {
       files: {
-        'src/middleware/auth.ts': { mutants: [{ status: 'Killed' }] },
+        'src/api/transactions/broadcasting.ts': { mutants: [{ status: 'Killed' }] },
       },
     },
     baselineRoot,
@@ -555,7 +556,7 @@ test('check-critical-mutation-gate reports scoped vs full mode and enforces per-
         'src/services/bitcoin/psbtValidation.ts': {
           mutants: Array.from({ length: 10 }, () => ({ status: 'Killed' })),
         },
-        'src/middleware/auth.ts': {
+        'src/api/transactions/broadcasting.ts': {
           mutants: [{ status: 'Killed' }, { status: 'Survived' }, { status: 'Survived' }],
         },
       },
@@ -574,7 +575,7 @@ test('check-critical-mutation-gate reports scoped vs full mode and enforces per-
   assert.throws(
     () =>
       evaluateCriticalMutationGate({
-        report: { files: { 'src/middleware/auth.ts': { mutants: [{ status: 'Killed' }] } } },
+        report: { files: { 'src/api/transactions/broadcasting.ts': { mutants: [{ status: 'Killed' }] } } },
         baselineRoot,
         expectedShardsRaw: '[3]',
         eventName: 'push',

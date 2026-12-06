@@ -24,6 +24,22 @@ const STRYKER_TEST_RUNNER =
   process.env.STRYKER_TEST_RUNNER ?? process.env.STRYKER_RUNNER ?? 'vitest';
 const SHARED_DIST_PATH = path.resolve('../shared/dist');
 
+function resolveMutatePatterns(defaultPatterns) {
+  const rawOverride = process.env.SANCTUARY_STRYKER_MUTATE_OVERRIDE?.trim();
+  if (!rawOverride) return defaultPatterns;
+  const parsed = JSON.parse(rawOverride);
+  if (
+    !Array.isArray(parsed) ||
+    parsed.length === 0 ||
+    !parsed.every((item) => typeof item === 'string' && /^src\/.+:\d+-\d+$/.test(item))
+  ) {
+    throw new Error(
+      'SANCTUARY_STRYKER_MUTATE_OVERRIDE must be a non-empty JSON array of "src/...:start-end" patterns',
+    );
+  }
+  return [...parsed, '!src/**/*.d.ts'];
+}
+
 if (!['vitest', 'command'].includes(STRYKER_TEST_RUNNER)) {
   throw new Error(
     `Unsupported STRYKER_TEST_RUNNER value: ${STRYKER_TEST_RUNNER}. Expected 'vitest' or 'command'.`,
@@ -117,7 +133,7 @@ export default {
   ...RUNNER_CONFIG,
   checkers: [],
 
-  mutate: SHARD.mutate,
+  mutate: resolveMutatePatterns(SHARD.mutate),
   testFiles: SHARD.testFiles,
 
   reporters: criticalMutationReporters(SHARD.id),

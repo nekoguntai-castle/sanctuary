@@ -20,7 +20,16 @@ class WeightedShardSequencer extends BaseSequencer {
       } catch {
         size = 1;
       }
-      return { spec, size, key: spec.moduleId };
+      // Weight isolated jsdom specs higher than shared/node specs so all 6
+      // shards finish together without an isolated-DOM tail straggler.
+      const projectName = spec.project.name;
+      const projectOverhead =
+        projectName === 'dom-isolated'
+          ? 12_000
+          : projectName === 'dom-shared' || projectName === 'node-isolated'
+            ? 2_500
+            : 500;
+      return { spec, size: size + projectOverhead, key: spec.moduleId };
     });
     weighted.sort((a, b) => b.size - a.size || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
     const binWeights = new Array<number>(count).fill(0);

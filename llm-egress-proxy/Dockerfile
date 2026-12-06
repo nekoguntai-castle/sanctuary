@@ -26,6 +26,18 @@ FROM node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 # Apply the supported Alpine OpenSSL security patches without moving the base tag.
 RUN apk add --no-cache --upgrade libcrypto3 libssl3
+
+WORKDIR /app
+
+# Security: run as non-root user
+RUN addgroup --system --gid 1001 nodejs && \
+    adduser --system --uid 1001 llmproxy
+
+# Copy built files
+COPY --chown=llmproxy:nodejs --from=builder /app/dist ./dist
+COPY --chown=llmproxy:nodejs --from=builder /app/node_modules ./node_modules
+COPY --chown=llmproxy:nodejs --from=builder /app/package*.json ./
+
 ARG SANCTUARY_SOURCE_COMMIT
 ARG SANCTUARY_IMAGE_LOCK_SHA256
 ARG SANCTUARY_BUILD_VERSION
@@ -43,17 +55,6 @@ LABEL org.opencontainers.image.source="https://github.com/nekoguntai-castle/sanc
       org.opencontainers.image.revision="$SANCTUARY_SOURCE_COMMIT" \
       io.sanctuary.build-id="$SANCTUARY_BUILD_ID" \
       dev.sanctuary.image-lock-sha256="$SANCTUARY_IMAGE_LOCK_SHA256"
-
-WORKDIR /app
-
-# Security: run as non-root user
-RUN addgroup --system --gid 1001 nodejs && \
-    adduser --system --uid 1001 llmproxy
-
-# Copy built files
-COPY --chown=llmproxy:nodejs --from=builder /app/dist ./dist
-COPY --chown=llmproxy:nodejs --from=builder /app/node_modules ./node_modules
-COPY --chown=llmproxy:nodejs --from=builder /app/package*.json ./
 
 # Set ownership
 USER llmproxy

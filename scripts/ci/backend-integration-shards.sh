@@ -56,10 +56,49 @@ base_redis_url="${REDIS_URL:-}"
 # Guard the base URL before touching Postgres or deriving shard URLs.
 node "$SCRIPT_DIR/integration-db-guard.mjs" "$base_database_url" >/dev/null
 
-# Wait once for the shared Postgres container before creating shard databases.
+# Wait once for the shared Postgres container, tune ephemeral durability off
+# (fsync=off, synchronous_commit=off, full_page_writes=off), migrate ONE
+# template database, and clone each shard DB via CREATE DATABASE ... TEMPLATE
+# (~50ms per shard instead of running Prisma migrations N times).
 DATABASE_URL="$base_database_url" \
   TEST_DATABASE_URL="$base_database_url" \
   node "$SCRIPT_DIR/check-integration-db.mjs" wait "--timeout=$wait_seconds"
+
+DATABASE_URL="$base_database_url" \
+  TEST_DATABASE_URL="$base_database_url" \
+  node "$SCRIPT_DIR/check-integration-db.mjs" tune-ephemeral
+
+derive_template_db() {
+  SANCTUARY_SHARD_BASE_DB_URL="$base_database_url" \
+    node -e '
+      const dbUrl = new URL(process.env.SANCTUARY_SHARD_BASE_DB_URL);
+      const baseDb = dbUrl.pathname.replace(/^\/+|\/+$/g, "");
+      if (!/^[a-z][a-z0-9_]{0,62}$/.test(baseDb)) {
+        console.error(`backend-integration-shards: invalid base database name "${baseDb}"`);
+        process.exit(2);
+      }
+      const templateDb = `${baseDb}_template`;
+      if (!/^[a-z][a-z0-9_]{0,62}$/.test(templateDb)) {
+        console.error(`backend-integration-shards: derived template database name "${templateDb}" exceeds identifier rules`);
+        process.exit(2);
+      }
+      dbUrl.pathname = `/${templateDb}`;
+      process.stdout.write(`${templateDb}\t${dbUrl.toString()}\n`);
+    '
+}
+
+template_info="$(derive_template_db)"
+IFS=$'\t' read -r template_db_name template_db_url <<< "$template_info"
+[ -n "$template_db_name" ] && [ -n "$template_db_url" ] \
+  || fail 'could not derive template database endpoint'
+
+DATABASE_URL="$base_database_url" \
+  TEST_DATABASE_URL="$base_database_url" \
+  node "$SCRIPT_DIR/check-integration-db.mjs" ensure-db "--name=$template_db_name"
+
+DATABASE_URL="$template_db_url" \
+  TEST_DATABASE_URL="$template_db_url" \
+  "$SCRIPT_DIR/prepare-integration-db.sh"
 
 derive_shard_endpoints() {
   local shard="$1"
@@ -101,7 +140,7 @@ for shard in $(seq 1 "$SHARD_TOTAL"); do
     || fail "could not derive endpoints for shard ${shard}/${SHARD_TOTAL}"
   DATABASE_URL="$base_database_url" \
     TEST_DATABASE_URL="$base_database_url" \
-    node "$SCRIPT_DIR/check-integration-db.mjs" ensure-db "--name=$shard_db_name"
+    node "$SCRIPT_DIR/check-integration-db.mjs" ensure-db "--name=$shard_db_name" "--template=$template_db_name" --recreate
   shard_db_names+=("$shard_db_name")
   shard_db_urls+=("$shard_db_url")
   shard_redis_urls+=("$shard_redis_url")
@@ -128,12 +167,12 @@ for index in "${!shard_db_urls[@]}"; do
     export SANCTUARY_VITEST_INFRA_LOG_DIR="${base_vitest_log_dir}/${attempt_prefix}shard-${shard}-${SHARD_TOTAL}"
     exec "$SCRIPT_DIR/run-with-log.sh" "$shard_log" \
       bash -euo pipefail -c '
-        "$1" \
+        node "$1" assert --table=users \
           && "$2" "backend integration shard $3/$4" \
                "$5" "backend integration shard $3/$4" \
                npm run test:run:ci -- "--shard=$3/$4" "--outputFile.junit=$6" "${@:7}"
       ' _ \
-        "$SCRIPT_DIR/prepare-integration-db.sh" \
+        "$SCRIPT_DIR/check-integration-db.mjs" \
         "$SCRIPT_DIR/retry-vitest-infrastructure-failure.sh" \
         "$shard" "$SHARD_TOTAL" \
         "$SCRIPT_DIR/time-command.sh" \

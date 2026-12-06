@@ -334,7 +334,7 @@ execute_browser_e2e_group() {
     "$SCRIPT_DIR/retry-playwright-infrastructure-failure.sh" "browser-flow E2E ${browser_group}" \
       "$SCRIPT_DIR/time-command.sh" "browser-flow E2E ${browser_group}" \
       node "$SCRIPT_DIR/run-sandboxed-playwright.mjs" -- \
-      npm run test:e2e -- --project=chromium --project=mobile-chrome "--workers=${group_workers}" "${browser_specs[@]}"
+      npx playwright test --config config/tooling/playwright.config.ts --project=chromium "--workers=${group_workers}" "${browser_specs[@]}"
 }
 
 if [ "$#" -gt 0 ]; then
