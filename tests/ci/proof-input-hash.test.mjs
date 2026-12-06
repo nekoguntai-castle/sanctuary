@@ -16,6 +16,8 @@ const ALL_LANES = [
   'verify-trezor-emulator',
   'verify-ledger-emulator',
   'verify-jade-emulator',
+  'wallet-safety-mutation-binding',
+  'wallet-safety-mutation-fee',
   'critical-mutation-shard-1',
   'critical-mutation-shard-2',
   'critical-mutation-shard-3',

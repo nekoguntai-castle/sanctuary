@@ -163,34 +163,57 @@ jobs:
   # ============================================
   # Full Lane (pull requests, merge queue, main, nightly, manual)
   # ============================================
-  full-backend-typecheck:
-    name: Full Backend Typecheck
+  # Packs the five fast Node/TypeScript checks (backend typecheck, frontend
+  # typechecks, gateway tests, LLM egress proxy tests, and build check) into a
+  # single runner slot with one checkout and one setup-server-deps restore,
+  # while keeping per-lane fail-closed outputs and coverage artifacts for
+  # Full Test Summary.
+  full-fast-checks:
+    name: Full Fast Checks
     if: >-
       always() &&
       needs.detect-changes.result == 'success' &&
       (needs.detect-changes.outputs.full_scan == 'true' ||
        needs.detect-changes.outputs.test_suite_changed == 'true' ||
-       needs.detect-changes.outputs.backend_changed == 'true')
+       needs.detect-changes.outputs.backend_changed == 'true' ||
+       needs.detect-changes.outputs.frontend_changed == 'true' ||
+       needs.detect-changes.outputs.gateway_changed == 'true' ||
+       needs.detect-changes.outputs.llm_egress_proxy_changed == 'true' ||
+       needs.detect-changes.outputs.build_changed == 'true')
     runs-on: ubuntu-22.04
-    timeout-minutes: 30
+    timeout-minutes: 35
     needs: [detect-changes]
+    outputs:
+      backend_typecheck: ${{ steps.resolve.outputs.backend_typecheck }}
+      frontend_typechecks: ${{ steps.resolve.outputs.frontend_typechecks }}
+      gateway_tests: ${{ steps.resolve.outputs.gateway_tests }}
+      llm_egress_proxy_tests: ${{ steps.resolve.outputs.llm_egress_proxy_tests }}
+      build_check: ${{ steps.resolve.outputs.build_check }}
     env:
-      DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/backend-typecheck
-    defaults:
-      run:
-        working-directory: server
+      DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/fast-checks
 
     steps:
       - name: Checkout repository
+        id: checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
 
       - name: Verify Node.js toolchain
+        id: node_toolchain
         uses: ./.github/actions/setup-node-toolchain
 
-      - name: Setup server dependencies
+      - name: Setup workspace dependencies
+        id: install-dependencies
         uses: ./.github/actions/setup-server-deps
 
       - name: Run server test typecheck
+        id: backend_typecheck
+        if: >-
+          steps.install-dependencies.outcome == 'success' &&
+          (needs.detect-changes.outputs.full_scan == 'true' ||
+           needs.detect-changes.outputs.test_suite_changed == 'true' ||
+           needs.detect-changes.outputs.backend_changed == 'true')
+        continue-on-error: true
+        working-directory: server
         env:
           NODE_OPTIONS: '--max-old-space-size=4096'
           SANCTUARY_RETRY_ATTEMPTS: '5'
@@ -201,18 +224,330 @@ jobs:
           ${{ github.workspace }}/scripts/ci/time-command.sh "server test typecheck"
           npm run typecheck:tests
 
-      - name: Write backend typecheck diagnostic summary
+      - name: Run strict app typecheck
+        id: frontend_app_typecheck
+        if: >-
+          always() &&
+          steps.install-dependencies.outcome == 'success' &&
+          (needs.detect-changes.outputs.full_scan == 'true' ||
+           needs.detect-changes.outputs.test_suite_changed == 'true' ||
+           needs.detect-changes.outputs.frontend_changed == 'true')
+        continue-on-error: true
+        run: >
+          scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/app-typecheck.log"
+          scripts/ci/with-runner-lock.sh node-toolchain
+          scripts/ci/retry-command.sh "frontend app typecheck"
+          scripts/ci/time-command.sh "frontend app typecheck"
+          npm run typecheck:app
+
+      - name: Run strict test typecheck
+        id: frontend_test_typecheck
+        if: >-
+          always() &&
+          steps.install-dependencies.outcome == 'success' &&
+          (needs.detect-changes.outputs.full_scan == 'true' ||
+           needs.detect-changes.outputs.test_suite_changed == 'true' ||
+           needs.detect-changes.outputs.frontend_changed == 'true')
+        continue-on-error: true
+        run: >
+          scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/test-typecheck.log"
+          scripts/ci/with-runner-lock.sh node-toolchain
+          scripts/ci/retry-command.sh "frontend test typecheck"
+          scripts/ci/time-command.sh "frontend test typecheck"
+          npm run typecheck:tests
+
+      - name: Run catch-all frontend workspace typecheck
+        id: frontend_all_typecheck
+        if: >-
+          always() &&
+          steps.install-dependencies.outcome == 'success' &&
+          (needs.detect-changes.outputs.full_scan == 'true' ||
+           needs.detect-changes.outputs.test_suite_changed == 'true' ||
+           needs.detect-changes.outputs.frontend_changed == 'true')
+        continue-on-error: true
+        run: >
+          scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/all-typecheck.log"
+          scripts/ci/with-runner-lock.sh node-toolchain
+          scripts/ci/retry-command.sh "frontend catch-all typecheck"
+          scripts/ci/time-command.sh "frontend catch-all typecheck"
+          npm run typecheck:all
+
+      # CI-script tests that need the root dependency tree (bitcoinjs-lib via
+      # the server workspace), so they cannot run in Code Quality's classifier
+      # job. The replay driver they cover otherwise runs only in the release
+      # candidate lane.
+      - name: Run dependency-backed CI script tests
+        id: frontend_ci_script_tests
+        if: >-
+          always() &&
+          steps.install-dependencies.outcome == 'success' &&
+          (needs.detect-changes.outputs.full_scan == 'true' ||
+           needs.detect-changes.outputs.test_suite_changed == 'true' ||
+           needs.detect-changes.outputs.frontend_changed == 'true')
+        continue-on-error: true
+        run: >
+          scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/ci-script-tests.log"
+          node --test tests/ci/wallet-sync-persistence-replay-controller.test.mjs
+
+      - name: Build shared and gateway production path
+        id: gateway_build
+        if: >-
+          always() &&
+          steps.install-dependencies.outcome == 'success' &&
+          (needs.detect-changes.outputs.full_scan == 'true' ||
+           needs.detect-changes.outputs.test_suite_changed == 'true' ||
+           needs.detect-changes.outputs.gateway_changed == 'true')
+        continue-on-error: true
+        run: |
+          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/gateway-build.log" \
+            ${{ github.workspace }}/scripts/ci/with-runner-lock.sh node-toolchain \
+            bash -euo pipefail <<'GATEWAY_BUILD'
+          if [ ! -d shared/dist ]; then
+            npm --workspace shared run build
+          fi
+          npm --workspace gateway run build
+          GATEWAY_BUILD
+
+      - name: Run gateway coverage
+        id: gateway_coverage
+        if: >-
+          always() &&
+          steps.install-dependencies.outcome == 'success' &&
+          steps.gateway_build.outcome == 'success' &&
+          (needs.detect-changes.outputs.full_scan == 'true' ||
+           needs.detect-changes.outputs.test_suite_changed == 'true' ||
+           needs.detect-changes.outputs.gateway_changed == 'true')
+        continue-on-error: true
+        working-directory: gateway
+        env:
+          NODE_ENV: test
+          JWT_SECRET: test-jwt-secret-for-ci-minimum-32-chars
+        run: >
+          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/gateway-coverage.log"
+          ${{ github.workspace }}/scripts/ci/with-runner-lock.sh node-toolchain
+          ${{ github.workspace }}/scripts/ci/time-command.sh "gateway coverage"
+          npm run test:coverage
+
+      - name: Upload gateway coverage
+        if: >-
+          always() &&
+          (needs.detect-changes.outputs.full_scan == 'true' ||
+           needs.detect-changes.outputs.test_suite_changed == 'true' ||
+           needs.detect-changes.outputs.gateway_changed == 'true')
+        continue-on-error: true
+        uses: ./.github/actions/upload-artifact
+        with:
+          name: gateway-coverage
+          path: gateway/coverage/coverage-summary.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Restore LLM egress proxy node_modules cache
+        id: cache-llm-egress-proxy-node-modules
+        if: >-
+          always() &&
+          steps.install-dependencies.outcome == 'success' &&
+          (needs.detect-changes.outputs.full_scan == 'true' ||
+           needs.detect-changes.outputs.test_suite_changed == 'true' ||
+           needs.detect-changes.outputs.llm_egress_proxy_changed == 'true')
+        continue-on-error: true
+        uses: ./.github/actions/cache
+        with:
+          path: llm-egress-proxy/node_modules
+          key: ${{ runner.os }}-${{ runner.arch }}-llm-egress-proxy-node-modules-v1-node-${{ hashFiles('.nvmrc') }}-${{ hashFiles('llm-egress-proxy/package-lock.json') }}
+
+      - name: Install LLM egress proxy dependencies
+        id: llm_proxy_install
+        if: >-
+          always() &&
+          steps.install-dependencies.outcome == 'success' &&
+          (needs.detect-changes.outputs.full_scan == 'true' ||
+           needs.detect-changes.outputs.test_suite_changed == 'true' ||
+           needs.detect-changes.outputs.llm_egress_proxy_changed == 'true')
+        continue-on-error: true
+        env:
+          PROXY_NODE_MODULES_CACHE_HIT: ${{ steps.cache-llm-egress-proxy-node-modules.outputs.cache-hit }}
+        run: |
+          if [ "${PROXY_NODE_MODULES_CACHE_HIT:-}" = "true" ] && [ -d llm-egress-proxy/node_modules ] && node scripts/ci/check-workspace-dep-sync.mjs --require-stamp llm-egress-proxy; then
+            echo "LLM egress proxy: llm-egress-proxy node_modules cache hit; skipping npm ci"
+          else
+            scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/llm-egress-proxy-install-dependencies.log" \
+              scripts/ci/with-runner-lock.sh node-toolchain \
+              scripts/ci/retry-command.sh "LLM egress proxy npm ci" \
+              scripts/ci/time-command.sh "LLM egress proxy npm ci" \
+              npm --prefix llm-egress-proxy ci --strict-allow-scripts --audit=false --fund=false --cache .tmp/npm-cache-llm-egress-proxy
+            node scripts/ci/check-workspace-dep-sync.mjs --write-stamp llm-egress-proxy
+          fi
+
+      - name: Build LLM egress proxy
+        id: llm_proxy_build
+        if: >-
+          always() &&
+          steps.llm_proxy_install.outcome == 'success' &&
+          (needs.detect-changes.outputs.full_scan == 'true' ||
+           needs.detect-changes.outputs.test_suite_changed == 'true' ||
+           needs.detect-changes.outputs.llm_egress_proxy_changed == 'true')
+        continue-on-error: true
+        run: >
+          scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/llm-egress-proxy-build.log"
+          scripts/ci/with-runner-lock.sh node-toolchain
+          scripts/ci/time-command.sh "LLM egress proxy build"
+          npm --prefix llm-egress-proxy run build
+
+      - name: Run LLM egress proxy tests with coverage
+        id: llm_proxy_coverage
+        if: >-
+          always() &&
+          steps.llm_proxy_build.outcome == 'success' &&
+          (needs.detect-changes.outputs.full_scan == 'true' ||
+           needs.detect-changes.outputs.test_suite_changed == 'true' ||
+           needs.detect-changes.outputs.llm_egress_proxy_changed == 'true')
+        continue-on-error: true
+        run: >
+          scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/llm-egress-proxy-coverage.log"
+          scripts/ci/with-runner-lock.sh node-toolchain
+          scripts/ci/retry-vitest-infrastructure-failure.sh "LLM egress proxy coverage"
+          scripts/ci/time-command.sh "LLM egress proxy coverage"
+          npm --prefix llm-egress-proxy run test:coverage -- --pool threads --maxWorkers=1 --no-file-parallelism
+
+      - name: Upload LLM egress proxy coverage
+        if: >-
+          always() &&
+          (needs.detect-changes.outputs.full_scan == 'true' ||
+           needs.detect-changes.outputs.test_suite_changed == 'true' ||
+           needs.detect-changes.outputs.llm_egress_proxy_changed == 'true')
+        continue-on-error: true
+        uses: ./.github/actions/upload-artifact
+        with:
+          name: llm-egress-proxy-coverage
+          path: |
+            llm-egress-proxy/coverage/coverage-summary.json
+            llm-egress-proxy/junit.xml
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Build frontend
+        id: build_frontend
+        if: >-
+          always() &&
+          steps.install-dependencies.outcome == 'success' &&
+          (needs.detect-changes.outputs.full_scan == 'true' ||
+           needs.detect-changes.outputs.test_suite_changed == 'true' ||
+           needs.detect-changes.outputs.build_changed == 'true')
+        continue-on-error: true
+        run: |
+          scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/frontend-build.log" \
+            scripts/ci/with-runner-lock.sh node-toolchain \
+            scripts/ci/retry-command.sh "build check frontend build" \
+            scripts/ci/time-command.sh "build check frontend build" \
+            npm run build
+
+      - name: Build backend
+        id: build_backend
+        if: >-
+          always() &&
+          steps.install-dependencies.outcome == 'success' &&
+          (needs.detect-changes.outputs.full_scan == 'true' ||
+           needs.detect-changes.outputs.test_suite_changed == 'true' ||
+           needs.detect-changes.outputs.build_changed == 'true')
+        continue-on-error: true
+        env:
+          SANCTUARY_RETRY_ATTEMPTS: '5'
+        working-directory: server
+        run: |
+          "${{ github.workspace }}/scripts/ci/run-with-log.sh" "$DIAGNOSTIC_DIR/backend-build.log" \
+            "${{ github.workspace }}/scripts/ci/with-runner-lock.sh" node-toolchain \
+            "${{ github.workspace }}/scripts/ci/retry-command.sh" "build check backend build" \
+            "${{ github.workspace }}/scripts/ci/time-command.sh" "build check backend build" \
+            npm --ignore-scripts run build
+
+      - name: Resolve fast check results
+        id: resolve
+        if: always()
+        env:
+          FULL_SCAN: ${{ needs.detect-changes.outputs.full_scan }}
+          TEST_SUITE_CHANGED: ${{ needs.detect-changes.outputs.test_suite_changed }}
+          BACKEND_CHANGED: ${{ needs.detect-changes.outputs.backend_changed }}
+          FRONTEND_CHANGED: ${{ needs.detect-changes.outputs.frontend_changed }}
+          GATEWAY_CHANGED: ${{ needs.detect-changes.outputs.gateway_changed }}
+          LLM_EGRESS_PROXY_CHANGED: ${{ needs.detect-changes.outputs.llm_egress_proxy_changed }}
+          BUILD_CHANGED: ${{ needs.detect-changes.outputs.build_changed }}
+          DEPS_OUTCOME: ${{ steps.install-dependencies.outcome }}
+          BACKEND_TYPECHECK_OUTCOME: ${{ steps.backend_typecheck.outcome }}
+          FRONTEND_APP_OUTCOME: ${{ steps.frontend_app_typecheck.outcome }}
+          FRONTEND_TEST_OUTCOME: ${{ steps.frontend_test_typecheck.outcome }}
+          FRONTEND_ALL_OUTCOME: ${{ steps.frontend_all_typecheck.outcome }}
+          FRONTEND_CI_TESTS_OUTCOME: ${{ steps.frontend_ci_script_tests.outcome }}
+          GATEWAY_BUILD_OUTCOME: ${{ steps.gateway_build.outcome }}
+          GATEWAY_COV_OUTCOME: ${{ steps.gateway_coverage.outcome }}
+          LLM_INSTALL_OUTCOME: ${{ steps.llm_proxy_install.outcome }}
+          LLM_BUILD_OUTCOME: ${{ steps.llm_proxy_build.outcome }}
+          LLM_COV_OUTCOME: ${{ steps.llm_proxy_coverage.outcome }}
+          BUILD_FRONTEND_OUTCOME: ${{ steps.build_frontend.outcome }}
+          BUILD_BACKEND_OUTCOME: ${{ steps.build_backend.outcome }}
+        run: |
+          failed=false
+          base_req=false
+          if [ "$FULL_SCAN" = "true" ] || [ "$TEST_SUITE_CHANGED" = "true" ]; then
+            base_req=true
+          fi
+
+          resolve_lane() {
+            local flag="$1"; shift
+            if [ "$base_req" = "true" ] || [ "$flag" = "true" ]; then
+              if [ "$DEPS_OUTCOME" != "success" ]; then
+                echo "failure"
+                return 0
+              fi
+              for outcome in "$@"; do
+                if [ "$outcome" != "success" ]; then
+                  echo "failure"
+                  return 0
+                fi
+              done
+              echo "success"
+            else
+              echo "skipped"
+            fi
+          }
+
+          backend_typecheck="$(resolve_lane "$BACKEND_CHANGED" "$BACKEND_TYPECHECK_OUTCOME")"
+          frontend_typechecks="$(resolve_lane "$FRONTEND_CHANGED" "$FRONTEND_APP_OUTCOME" "$FRONTEND_TEST_OUTCOME" "$FRONTEND_ALL_OUTCOME" "$FRONTEND_CI_TESTS_OUTCOME")"
+          gateway_tests="$(resolve_lane "$GATEWAY_CHANGED" "$GATEWAY_BUILD_OUTCOME" "$GATEWAY_COV_OUTCOME")"
+          llm_egress_proxy_tests="$(resolve_lane "$LLM_EGRESS_PROXY_CHANGED" "$LLM_INSTALL_OUTCOME" "$LLM_BUILD_OUTCOME" "$LLM_COV_OUTCOME")"
+          build_check="$(resolve_lane "$BUILD_CHANGED" "$BUILD_FRONTEND_OUTCOME" "$BUILD_BACKEND_OUTCOME")"
+
+          {
+            echo "backend_typecheck=$backend_typecheck"
+            echo "frontend_typechecks=$frontend_typechecks"
+            echo "gateway_tests=$gateway_tests"
+            echo "llm_egress_proxy_tests=$llm_egress_proxy_tests"
+            echo "build_check=$build_check"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Fast checks: backend_typecheck=$backend_typecheck frontend_typechecks=$frontend_typechecks gateway_tests=$gateway_tests llm_egress_proxy_tests=$llm_egress_proxy_tests build_check=$build_check"
+
+          for result in "$backend_typecheck" "$frontend_typechecks" "$gateway_tests" "$llm_egress_proxy_tests" "$build_check"; do
+            if [ "$result" = "failure" ]; then
+              failed=true
+            fi
+          done
+          if [ "$failed" = "true" ]; then
+            exit 1
+          fi
+
+      - name: Write fast checks diagnostic summary
         if: always()
         continue-on-error: true
-        run: ${{ github.workspace }}/scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Backend Typecheck"
+        run: scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Fast Checks"
 
-      - name: Upload backend typecheck diagnostics
+      - name: Upload fast checks diagnostics
         if: failure()
         continue-on-error: true
         uses: ./.github/actions/upload-artifact
         with:
-          name: ci-diagnostics-backend-typecheck
-          path: .tmp/ci-diagnostics/backend-typecheck/
+          name: ci-diagnostics-fast-checks
+          path: .tmp/ci-diagnostics/fast-checks/
           if-no-files-found: ignore
           include-hidden-files: true
           retention-days: 14
@@ -367,9 +702,10 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
-          --memory 1g
+          --memory 1536m
           --memory-reservation 256m
           --shm-size 256m
+          --tmpfs /var/lib/postgresql/data:rw,size=512m
 
       redis:
         image: redis:7-alpine@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2
@@ -545,84 +881,6 @@ jobs:
           include-hidden-files: true
           retention-days: 14
 
-  full-frontend-typechecks:
-    name: Full Frontend Typechecks
-    if: >-
-      always() &&
-      needs.detect-changes.result == 'success' &&
-      (needs.detect-changes.outputs.full_scan == 'true' ||
-       needs.detect-changes.outputs.test_suite_changed == 'true' ||
-       needs.detect-changes.outputs.frontend_changed == 'true')
-    runs-on: ubuntu-22.04
-    timeout-minutes: 30
-    needs: [detect-changes]
-    env:
-      DIAGNOSTIC_DIR: .tmp/ci-diagnostics/frontend-typechecks
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-
-      - name: Verify Node.js toolchain
-        uses: ./.github/actions/setup-node-toolchain
-
-      - name: Setup workspace dependencies
-        id: install-dependencies
-        uses: ./.github/actions/setup-server-deps
-
-      - name: Run strict app typecheck
-        if: always() && steps.install-dependencies.outcome == 'success'
-        run: >
-          scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/app-typecheck.log"
-          scripts/ci/with-runner-lock.sh node-toolchain
-          scripts/ci/retry-command.sh "frontend app typecheck"
-          scripts/ci/time-command.sh "frontend app typecheck"
-          npm run typecheck:app
-
-      - name: Run strict test typecheck
-        if: always() && steps.install-dependencies.outcome == 'success'
-        run: >
-          scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/test-typecheck.log"
-          scripts/ci/with-runner-lock.sh node-toolchain
-          scripts/ci/retry-command.sh "frontend test typecheck"
-          scripts/ci/time-command.sh "frontend test typecheck"
-          npm run typecheck:tests
-
-      - name: Run catch-all frontend workspace typecheck
-        if: always() && steps.install-dependencies.outcome == 'success'
-        run: >
-          scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/all-typecheck.log"
-          scripts/ci/with-runner-lock.sh node-toolchain
-          scripts/ci/retry-command.sh "frontend catch-all typecheck"
-          scripts/ci/time-command.sh "frontend catch-all typecheck"
-          npm run typecheck:all
-
-      # CI-script tests that need the root dependency tree (bitcoinjs-lib via
-      # the server workspace), so they cannot run in Code Quality's classifier
-      # job. The replay driver they cover otherwise runs only in the release
-      # candidate lane.
-      - name: Run dependency-backed CI script tests
-        if: always() && steps.install-dependencies.outcome == 'success'
-        run: >
-          scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/ci-script-tests.log"
-          node --test tests/ci/wallet-sync-persistence-replay-controller.test.mjs
-
-      - name: Write frontend typecheck diagnostic summary
-        if: always()
-        continue-on-error: true
-        run: scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Frontend Typechecks"
-
-      - name: Upload frontend typecheck diagnostics
-        if: failure()
-        continue-on-error: true
-        uses: ./.github/actions/upload-artifact
-        with:
-          name: ci-diagnostics-frontend-typechecks
-          path: ${{ env.DIAGNOSTIC_DIR }}/
-          if-no-files-found: ignore
-          include-hidden-files: true
-          retention-days: 14
-
   full-frontend-coverage-merge:
     name: Full Frontend Coverage Merge
     if: >-
@@ -743,188 +1001,6 @@ jobs:
         with:
           name: ci-diagnostics-frontend-coverage-merge
           path: ${{ env.DIAGNOSTIC_DIR }}/
-          if-no-files-found: ignore
-          include-hidden-files: true
-          retention-days: 14
-
-  full-gateway-tests:
-    name: Full Gateway Tests
-    if: >-
-      always() &&
-      needs.detect-changes.result == 'success' &&
-      (needs.detect-changes.outputs.full_scan == 'true' ||
-       needs.detect-changes.outputs.test_suite_changed == 'true' ||
-       needs.detect-changes.outputs.gateway_changed == 'true')
-    runs-on: ubuntu-22.04
-    timeout-minutes: 25
-    needs: [detect-changes]
-    env:
-      DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/gateway
-    defaults:
-      run:
-        working-directory: gateway
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-
-      - name: Verify Node.js toolchain
-        uses: ./.github/actions/setup-node-toolchain
-
-      - name: Setup workspace dependencies
-        uses: ./.github/actions/setup-server-deps
-
-      - name: Build shared and gateway production path
-        working-directory: ${{ github.workspace }}
-        run: |
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/gateway-build.log" \
-            ${{ github.workspace }}/scripts/ci/with-runner-lock.sh node-toolchain \
-            bash -euo pipefail <<'GATEWAY_BUILD'
-          if [ ! -d shared/dist ]; then
-            npm --workspace shared run build
-          fi
-          npm --workspace gateway run build
-          GATEWAY_BUILD
-
-      - name: Run gateway coverage
-        env:
-          NODE_ENV: test
-          JWT_SECRET: test-jwt-secret-for-ci-minimum-32-chars
-        run: >
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/gateway-coverage.log"
-          ${{ github.workspace }}/scripts/ci/with-runner-lock.sh node-toolchain
-          ${{ github.workspace }}/scripts/ci/time-command.sh "gateway coverage"
-          npm run test:coverage
-
-      - name: Upload gateway coverage
-        if: always()
-        uses: ./.github/actions/upload-artifact
-        with:
-          name: gateway-coverage
-          path: gateway/coverage/coverage-summary.json
-          retention-days: 14
-
-      - name: Write gateway diagnostic summary
-        if: always()
-        continue-on-error: true
-        run: ${{ github.workspace }}/scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Gateway"
-
-      - name: Upload gateway diagnostics
-        if: failure()
-        continue-on-error: true
-        uses: ./.github/actions/upload-artifact
-        with:
-          name: ci-diagnostics-gateway
-          path: .tmp/ci-diagnostics/gateway/
-          if-no-files-found: ignore
-          include-hidden-files: true
-          retention-days: 14
-
-  full-llm-egress-proxy-tests:
-    name: Full LLM Egress Proxy Tests
-    if: >-
-      always() &&
-      needs.detect-changes.result == 'success' &&
-      (needs.detect-changes.outputs.full_scan == 'true' ||
-       needs.detect-changes.outputs.test_suite_changed == 'true' ||
-       needs.detect-changes.outputs.llm_egress_proxy_changed == 'true')
-    runs-on: ubuntu-22.04
-    timeout-minutes: 30
-    needs: [detect-changes]
-    env:
-      DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/llm-egress-proxy
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-
-      - name: Verify Node.js toolchain
-        uses: ./.github/actions/setup-node-toolchain
-
-      - name: Restore workspace node_modules cache
-        id: cache-workspace-node-modules
-        uses: ./.github/actions/cache
-        with:
-          path: |
-            node_modules
-            server/node_modules
-            gateway/node_modules
-          key: ${{ runner.os }}-${{ runner.arch }}-workspace-node-modules-v4-node-${{ hashFiles('.nvmrc') }}-${{ hashFiles('package-lock.json') }}
-
-      - name: Restore LLM egress proxy node_modules cache
-        id: cache-llm-egress-proxy-node-modules
-        uses: ./.github/actions/cache
-        with:
-          path: llm-egress-proxy/node_modules
-          key: ${{ runner.os }}-${{ runner.arch }}-llm-egress-proxy-node-modules-v1-node-${{ hashFiles('.nvmrc') }}-${{ hashFiles('llm-egress-proxy/package-lock.json') }}
-
-      - name: Install root test dependencies
-        env:
-          WORKSPACE_NODE_MODULES_CACHE_HIT: ${{ steps.cache-workspace-node-modules.outputs.cache-hit }}
-        run: |
-          if [ "${WORKSPACE_NODE_MODULES_CACHE_HIT:-}" = "true" ] && [ -d node_modules ] && node scripts/ci/check-workspace-dep-sync.mjs --require-stamp .; then
-            echo "LLM egress proxy: workspace node_modules cache hit; skipping root npm ci"
-          else
-            scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/root-install-dependencies.log" \
-              scripts/ci/with-runner-lock.sh node-toolchain \
-              scripts/ci/retry-command.sh "LLM egress proxy root npm ci" \
-              scripts/ci/time-command.sh "LLM egress proxy root npm ci" \
-              npm ci --strict-allow-scripts --audit=false --fund=false --cache .tmp/npm-cache
-            node scripts/ci/check-workspace-dep-sync.mjs --write-stamp .
-          fi
-
-      - name: Install LLM egress proxy dependencies
-        env:
-          PROXY_NODE_MODULES_CACHE_HIT: ${{ steps.cache-llm-egress-proxy-node-modules.outputs.cache-hit }}
-        run: |
-          if [ "${PROXY_NODE_MODULES_CACHE_HIT:-}" = "true" ] && [ -d llm-egress-proxy/node_modules ] && node scripts/ci/check-workspace-dep-sync.mjs --require-stamp llm-egress-proxy; then
-            echo "LLM egress proxy: llm-egress-proxy node_modules cache hit; skipping npm ci"
-          else
-            scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/llm-egress-proxy-install-dependencies.log" \
-              scripts/ci/with-runner-lock.sh node-toolchain \
-              scripts/ci/retry-command.sh "LLM egress proxy npm ci" \
-              scripts/ci/time-command.sh "LLM egress proxy npm ci" \
-              npm --prefix llm-egress-proxy ci --strict-allow-scripts --audit=false --fund=false --cache .tmp/npm-cache-llm-egress-proxy
-            node scripts/ci/check-workspace-dep-sync.mjs --write-stamp llm-egress-proxy
-          fi
-
-      - name: Build LLM egress proxy
-        run: >
-          scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/llm-egress-proxy-build.log"
-          scripts/ci/with-runner-lock.sh node-toolchain
-          scripts/ci/time-command.sh "LLM egress proxy build"
-          npm --prefix llm-egress-proxy run build
-
-      - name: Run LLM egress proxy tests with coverage
-        run: >
-          scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/llm-egress-proxy-coverage.log"
-          scripts/ci/with-runner-lock.sh node-toolchain
-          scripts/ci/retry-vitest-infrastructure-failure.sh "LLM egress proxy coverage"
-          scripts/ci/time-command.sh "LLM egress proxy coverage"
-          npm --prefix llm-egress-proxy run test:coverage -- --pool threads --maxWorkers=1 --no-file-parallelism
-
-      - name: Upload LLM egress proxy coverage
-        if: always()
-        uses: ./.github/actions/upload-artifact
-        with:
-          name: llm-egress-proxy-coverage
-          path: |
-            llm-egress-proxy/coverage/coverage-summary.json
-            llm-egress-proxy/junit.xml
-          retention-days: 14
-
-      - name: Write LLM egress proxy diagnostic summary
-        if: always()
-        continue-on-error: true
-        run: scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "LLM Egress Proxy"
-
-      - name: Upload LLM egress proxy diagnostics
-        if: failure()
-        continue-on-error: true
-        uses: ./.github/actions/upload-artifact
-        with:
-          name: ci-diagnostics-llm-egress-proxy
-          path: .tmp/ci-diagnostics/llm-egress-proxy/
           if-no-files-found: ignore
           include-hidden-files: true
           retention-days: 14
@@ -1159,9 +1235,10 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
-          --memory 1g
+          --memory 1536m
           --memory-reservation 256m
           --shm-size 256m
+          --tmpfs /var/lib/postgresql/data:rw,size=512m
 
       redis:
         image: redis:7-alpine@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2
@@ -1194,26 +1271,39 @@ jobs:
           scripts/ci/install-playwright-chromium.sh
 
       - name: Reserve browser API port
+        id: reserve_api_port
         run: |
           scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/reserve-api-port.log" bash -c '
             api_port="$(node <<'"'"'NODE'"'"'
             const net = require("net");
-            const server = net.createServer();
-            server.listen(0, "127.0.0.1", () => {
-              const address = server.address();
-              if (!address || typeof address === "string") {
-                throw new Error("Failed to reserve a TCP port");
-              }
-              console.log(address.port);
-              server.close();
-            });
+            function listen(port) {
+              return new Promise((resolve, reject) => {
+                const server = net.createServer();
+                server.once("error", reject);
+                server.listen(port, "127.0.0.1", () => {
+                  const address = server.address();
+                  server.close(() => resolve(address.port));
+                });
+              });
+            }
+            listen(3001).catch(() => listen(0)).then((p) => console.log(p));
           NODE
             )"
             echo "BROWSER_E2E_API_PORT=${api_port}" >> "$GITHUB_ENV"
             echo "BROWSER_E2E_API_URL=http://localhost:${api_port}/api/v1" >> "$GITHUB_ENV"
+            echo "port=${api_port}" >> "$GITHUB_OUTPUT"
           '
 
+      - name: Restore built frontend dist cache
+        id: cache-browser-frontend-dist
+        if: steps.reserve_api_port.outputs.port == '3001'
+        uses: ./.github/actions/cache
+        with:
+          path: dist
+          key: ${{ runner.os }}-${{ runner.arch }}-frontend-dist-v1-browser3001-${{ hashFiles('.nvmrc', 'package-lock.json', 'config/tooling/vite*', 'config/tooling/tsconfig*', 'src/**', 'shared/**') }}
+
       - name: Build frontend
+        if: steps.cache-browser-frontend-dist.outputs.cache-hit != 'true'
         run: |
           VITE_API_URL="${BROWSER_E2E_API_URL:?}" \
             scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/frontend-build.log" \
@@ -1288,6 +1378,8 @@ jobs:
           ELECTRUM_PORT: '1'
           ELECTRUM_PROTOCOL: tcp
           ELECTRUM_CONNECTION_TIMEOUT_MS: '1000'
+          SANCTUARY_BROWSER_E2E_SINGLE_MOCKED_PASS: '1'
+          SANCTUARY_BROWSER_E2E_MOCKED_TOTAL_WORKERS: '6'
           ELECTRUM_REQUEST_TIMEOUT_MS: '1000'
           ELECTRUM_POOL_ENABLED: 'false'
           PRICE_PROVIDERS_ENABLED: mempool
@@ -1460,65 +1552,6 @@ jobs:
           include-hidden-files: true
           retention-days: 14
 
-  full-build-check:
-    name: Full Build Check
-    if: >-
-      always() &&
-      needs.detect-changes.result == 'success' &&
-      (needs.detect-changes.outputs.full_scan == 'true' ||
-       needs.detect-changes.outputs.test_suite_changed == 'true' ||
-       needs.detect-changes.outputs.build_changed == 'true')
-    runs-on: ubuntu-22.04
-    timeout-minutes: 30
-    needs: [detect-changes]
-    env:
-      DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/build-check
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-
-      - name: Verify Node.js toolchain
-        uses: ./.github/actions/setup-node-toolchain
-
-      - name: Setup workspace dependencies
-        uses: ./.github/actions/setup-server-deps
-
-      - name: Build frontend
-        run: |
-          scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/frontend-build.log" \
-            scripts/ci/with-runner-lock.sh node-toolchain \
-            scripts/ci/retry-command.sh "build check frontend build" \
-            scripts/ci/time-command.sh "build check frontend build" \
-            npm run build
-
-      - name: Build backend
-        env:
-          SANCTUARY_RETRY_ATTEMPTS: '5'
-        working-directory: server
-        run: |
-          "${{ github.workspace }}/scripts/ci/run-with-log.sh" "$DIAGNOSTIC_DIR/backend-build.log" \
-            "${{ github.workspace }}/scripts/ci/with-runner-lock.sh" node-toolchain \
-            "${{ github.workspace }}/scripts/ci/retry-command.sh" "build check backend build" \
-            "${{ github.workspace }}/scripts/ci/time-command.sh" "build check backend build" \
-            npm --ignore-scripts run build
-
-      - name: Write build-check diagnostic summary
-        if: always()
-        continue-on-error: true
-        run: scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Build Check"
-
-      - name: Upload build-check diagnostics
-        if: failure()
-        continue-on-error: true
-        uses: ./.github/actions/upload-artifact
-        with:
-          name: ci-diagnostics-build-check
-          path: .tmp/ci-diagnostics/build-check/
-          if-no-files-found: ignore
-          include-hidden-files: true
-          retention-days: 14
-
   full-test-summary:
     name: Full Test Summary
     if: always()
@@ -1528,7 +1561,7 @@ jobs:
     # Tests, Full Frontend Tests, Full Critical Mutation Gate) were result
     # checks, or a seconds-long report merge, that each waited for a runner slot
     # in series; their logic now runs in the steps below, unchanged.
-    needs: [detect-changes, full-backend-typecheck, full-backend-unit-coverage, full-backend-integration-tests, full-frontend-typechecks, full-frontend-coverage-merge, full-gateway-tests, full-llm-egress-proxy-tests, full-critical-mutation-shards, full-browser-e2e-tests, full-render-e2e-tests, full-build-check]
+    needs: [detect-changes, full-fast-checks, full-backend-unit-coverage, full-backend-integration-tests, full-frontend-coverage-merge, full-critical-mutation-shards, full-browser-e2e-tests, full-render-e2e-tests]
 
     steps:
       - name: Checkout repository
@@ -1610,10 +1643,10 @@ jobs:
           FRONTEND_CHANGED: ${{ needs.detect-changes.outputs.frontend_changed }}
           BACKEND_CHANGED: ${{ needs.detect-changes.outputs.backend_changed }}
           BACKEND_INTEGRATION_CHANGED: ${{ needs.detect-changes.outputs.backend_integration_changed }}
-          BACKEND_TYPECHECK: ${{ needs.full-backend-typecheck.result }}
+          BACKEND_TYPECHECK: ${{ needs.full-fast-checks.outputs.backend_typecheck || needs.full-fast-checks.result }}
           BACKEND_UNIT_COVERAGE: ${{ needs.full-backend-unit-coverage.result }}
           BACKEND_INTEGRATION_TESTS: ${{ needs.full-backend-integration-tests.result }}
-          FRONTEND_TYPECHECKS: ${{ needs.full-frontend-typechecks.result }}
+          FRONTEND_TYPECHECKS: ${{ needs.full-fast-checks.outputs.frontend_typechecks || needs.full-fast-checks.result }}
           FRONTEND_COVERAGE: ${{ needs.full-frontend-coverage-merge.result }}
           CRITICAL_MUTATION_SHARDS: ${{ needs.full-critical-mutation-shards.result }}
           CRITICAL_MUTATION_TOOLCHAIN: ${{ steps.critical_mutation_toolchain.outcome }}
@@ -1728,7 +1761,7 @@ jobs:
           path: frontend-results/
 
       - name: Download gateway coverage
-        if: needs.full-gateway-tests.result == 'success' || needs.full-gateway-tests.result == 'failure'
+        if: (needs.full-fast-checks.outputs.gateway_tests || needs.full-fast-checks.result) == 'success' || (needs.full-fast-checks.outputs.gateway_tests || needs.full-fast-checks.result) == 'failure'
         continue-on-error: true
         uses: ./.github/actions/download-artifact
         with:
@@ -1736,7 +1769,7 @@ jobs:
           path: gateway-results/
 
       - name: Download LLM egress proxy coverage
-        if: needs.full-llm-egress-proxy-tests.result == 'success' || needs.full-llm-egress-proxy-tests.result == 'failure'
+        if: (needs.full-fast-checks.outputs.llm_egress_proxy_tests || needs.full-fast-checks.result) == 'success' || (needs.full-fast-checks.outputs.llm_egress_proxy_tests || needs.full-fast-checks.result) == 'failure'
         continue-on-error: true
         uses: ./.github/actions/download-artifact
         with:
@@ -1782,9 +1815,9 @@ jobs:
           fi
 
           echo "" >> $GITHUB_STEP_SUMMARY
-          if [ "${{ needs.full-gateway-tests.result }}" = "success" ]; then
+          if [ "${{ needs.full-fast-checks.outputs.gateway_tests || needs.full-fast-checks.result }}" = "success" ]; then
             echo "### Gateway: Passed" >> $GITHUB_STEP_SUMMARY
-          elif [ "${{ needs.full-gateway-tests.result }}" = "skipped" ]; then
+          elif [ "${{ needs.full-fast-checks.outputs.gateway_tests || needs.full-fast-checks.result }}" = "skipped" ]; then
             echo "### Gateway: Skipped" >> $GITHUB_STEP_SUMMARY
           else
             echo "### Gateway: Failed" >> $GITHUB_STEP_SUMMARY
@@ -1799,9 +1832,9 @@ jobs:
           fi
 
           echo "" >> $GITHUB_STEP_SUMMARY
-          if [ "${{ needs.full-llm-egress-proxy-tests.result }}" = "success" ]; then
+          if [ "${{ needs.full-fast-checks.outputs.llm_egress_proxy_tests || needs.full-fast-checks.result }}" = "success" ]; then
             echo "### LLM Egress Proxy: Passed" >> $GITHUB_STEP_SUMMARY
-          elif [ "${{ needs.full-llm-egress-proxy-tests.result }}" = "skipped" ]; then
+          elif [ "${{ needs.full-fast-checks.outputs.llm_egress_proxy_tests || needs.full-fast-checks.result }}" = "skipped" ]; then
             echo "### LLM Egress Proxy: Skipped" >> $GITHUB_STEP_SUMMARY
           else
             echo "### LLM Egress Proxy: Failed" >> $GITHUB_STEP_SUMMARY
@@ -1816,9 +1849,9 @@ jobs:
           fi
 
           echo "" >> $GITHUB_STEP_SUMMARY
-          if [ "${{ needs.full-build-check.result }}" = "success" ]; then
+          if [ "${{ needs.full-fast-checks.outputs.build_check || needs.full-fast-checks.result }}" = "success" ]; then
             echo "### Build Check: Passed" >> $GITHUB_STEP_SUMMARY
-          elif [ "${{ needs.full-build-check.result }}" = "skipped" ]; then
+          elif [ "${{ needs.full-fast-checks.outputs.build_check || needs.full-fast-checks.result }}" = "skipped" ]; then
             echo "### Build Check: Skipped" >> $GITHUB_STEP_SUMMARY
           else
             echo "### Build Check: Failed" >> $GITHUB_STEP_SUMMARY
@@ -1870,12 +1903,12 @@ jobs:
           BUILD_CHANGED: ${{ needs.detect-changes.outputs.build_changed }}
           FULL_BACKEND_TESTS: ${{ steps.lanes.outputs.backend }}
           FULL_FRONTEND_TESTS: ${{ steps.lanes.outputs.frontend }}
-          FULL_GATEWAY_TESTS: ${{ needs.full-gateway-tests.result }}
-          FULL_LLM_EGRESS_PROXY_TESTS: ${{ needs.full-llm-egress-proxy-tests.result }}
+          FULL_GATEWAY_TESTS: ${{ needs.full-fast-checks.outputs.gateway_tests || needs.full-fast-checks.result }}
+          FULL_LLM_EGRESS_PROXY_TESTS: ${{ needs.full-fast-checks.outputs.llm_egress_proxy_tests || needs.full-fast-checks.result }}
           FULL_CRITICAL_MUTATION: ${{ steps.lanes.outputs.critical_mutation }}
           FULL_BROWSER_E2E_TESTS: ${{ needs.full-browser-e2e-tests.result }}
           FULL_RENDER_E2E_TESTS: ${{ needs.full-render-e2e-tests.result }}
-          FULL_BUILD_CHECK: ${{ needs.full-build-check.result }}
+          FULL_BUILD_CHECK: ${{ needs.full-fast-checks.outputs.build_check || needs.full-fast-checks.result }}
         run: |
           failed=false
 

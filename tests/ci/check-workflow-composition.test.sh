@@ -2373,9 +2373,9 @@ done
 
 assert_contains_in_order "$TEST_WORKFLOW" \
   "full frontend app typecheck retry composition" \
-  "full-frontend-typechecks:" \
+  "full-fast-checks:" \
   "id: install-dependencies" \
-  "if: always() && steps.install-dependencies.outcome == 'success'" \
+  "steps.install-dependencies.outcome == 'success'" \
   'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/app-typecheck.log"' \
   "scripts/ci/with-runner-lock.sh node-toolchain" \
   'scripts/ci/retry-command.sh "frontend app typecheck"' \
@@ -2384,9 +2384,9 @@ assert_contains_in_order "$TEST_WORKFLOW" \
 
 assert_contains_in_order "$TEST_WORKFLOW" \
   "full frontend test typecheck retry composition" \
-  "full-frontend-typechecks:" \
+  "full-fast-checks:" \
   "id: install-dependencies" \
-  "if: always() && steps.install-dependencies.outcome == 'success'" \
+  "steps.install-dependencies.outcome == 'success'" \
   'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/test-typecheck.log"' \
   "scripts/ci/with-runner-lock.sh node-toolchain" \
   'scripts/ci/retry-command.sh "frontend test typecheck"' \
@@ -2395,9 +2395,9 @@ assert_contains_in_order "$TEST_WORKFLOW" \
 
 assert_contains_in_order "$TEST_WORKFLOW" \
   "full frontend catch-all typecheck retry composition" \
-  "full-frontend-typechecks:" \
+  "full-fast-checks:" \
   "id: install-dependencies" \
-  "if: always() && steps.install-dependencies.outcome == 'success'" \
+  "steps.install-dependencies.outcome == 'success'" \
   'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/all-typecheck.log"' \
   "scripts/ci/with-runner-lock.sh node-toolchain" \
   'scripts/ci/retry-command.sh "frontend catch-all typecheck"' \
@@ -2405,35 +2405,39 @@ assert_contains_in_order "$TEST_WORKFLOW" \
   "npm run typecheck:all"
 
 assert_contains_in_order "$TEST_WORKFLOW" \
-  "full frontend typecheck diagnostic upload" \
-  "Write frontend typecheck diagnostic summary" \
-  'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Frontend Typechecks"' \
-  "Upload frontend typecheck diagnostics" \
-  'ci-diagnostics-frontend-typechecks'
+  "full fast checks diagnostic upload" \
+  "full-fast-checks:" \
+  "Resolve fast check results" \
+  "Write fast checks diagnostic summary" \
+  'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Fast Checks"' \
+  "Upload fast checks diagnostics" \
+  'ci-diagnostics-fast-checks'
 
 assert_named_job_not_contains "$TEST_WORKFLOW" \
-  "full-frontend-typechecks" \
-  "full frontend typechecks must share one checkout and install" \
+  "full-fast-checks" \
+  "full fast checks must share one checkout and install" \
   'matrix.target'
 
-# Three typechecks plus the dependency-backed CI script tests, each running
-# independently once the shared install succeeded.
+# Independent diagnostic steps in full-fast-checks all gate on
+# steps.install-dependencies.outcome == 'success' (backend typecheck, 3 frontend
+# typechecks, CI script tests, gateway build+coverage, LLM proxy cache+install,
+# and frontend+backend builds = 11 steps).
 assert_occurrence_count "$TEST_WORKFLOW" \
-  "all consolidated frontend typechecks preserve independent diagnostics" \
-  "if: always() && steps.install-dependencies.outcome == 'success'" \
-  4
+  "all consolidated fast checks preserve independent diagnostics" \
+  "steps.install-dependencies.outcome == 'success'" \
+  11
 
 assert_contains_in_order "$TEST_WORKFLOW" \
-  "frontend typecheck job runs the dependency-backed CI script tests" \
-  "full-frontend-typechecks:" \
+  "fast checks job runs the dependency-backed CI script tests" \
+  "full-fast-checks:" \
   "npm run typecheck:all" \
   "Run dependency-backed CI script tests" \
   "node --test tests/ci/wallet-sync-persistence-replay-controller.test.mjs" \
-  "Write frontend typecheck diagnostic summary"
+  "Write fast checks diagnostic summary"
 
 assert_contains_in_order "$TEST_WORKFLOW" \
   "full backend typecheck diagnostics" \
-  "full-backend-typecheck:" \
+  "full-fast-checks:" \
   "Run server test typecheck" \
   "NODE_OPTIONS: '--max-old-space-size=4096'" \
   'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/server-test-typecheck.log"' \
@@ -2441,10 +2445,10 @@ assert_contains_in_order "$TEST_WORKFLOW" \
   'scripts/ci/retry-command.sh "server test typecheck"' \
   'scripts/ci/time-command.sh "server test typecheck"' \
   "npm run typecheck:tests" \
-  "Write backend typecheck diagnostic summary" \
-  'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Backend Typecheck"' \
-  "Upload backend typecheck diagnostics" \
-  "ci-diagnostics-backend-typecheck"
+  "Write fast checks diagnostic summary" \
+  'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Fast Checks"' \
+  "Upload fast checks diagnostics" \
+  "ci-diagnostics-fast-checks"
 
 assert_contains_in_order "$TEST_WORKFLOW" \
   "full backend unit coverage single-job chain" \
@@ -2588,7 +2592,7 @@ assert_not_contains "$TEST_WORKFLOW" \
 
 assert_contains_in_order "$TEST_WORKFLOW" \
   "full gateway diagnostics" \
-  "full-gateway-tests:" \
+  "full-fast-checks:" \
   "Build shared and gateway production path" \
   "npm --workspace shared run build" \
   "npm --workspace gateway run build" \
@@ -2596,23 +2600,23 @@ assert_contains_in_order "$TEST_WORKFLOW" \
   "scripts/ci/with-runner-lock.sh node-toolchain" \
   'scripts/ci/time-command.sh "gateway coverage"' \
   "npm run test:coverage" \
-  "Write gateway diagnostic summary" \
-  'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Gateway"' \
-  "Upload gateway diagnostics" \
-  "ci-diagnostics-gateway"
+  "Write fast checks diagnostic summary" \
+  'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Fast Checks"' \
+  "Upload fast checks diagnostics" \
+  "ci-diagnostics-fast-checks"
 
 assert_contains_in_order "$TEST_WORKFLOW" \
   "full LLM egress proxy diagnostics" \
-  "full-llm-egress-proxy-tests:" \
+  "full-fast-checks:" \
   'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/llm-egress-proxy-coverage.log"' \
   "scripts/ci/with-runner-lock.sh node-toolchain" \
   'scripts/ci/retry-vitest-infrastructure-failure.sh "LLM egress proxy coverage"' \
   'scripts/ci/time-command.sh "LLM egress proxy coverage"' \
   "npm --prefix llm-egress-proxy run test:coverage -- --pool threads --maxWorkers=1 --no-file-parallelism" \
-  "Write LLM egress proxy diagnostic summary" \
-  'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "LLM Egress Proxy"' \
-  "Upload LLM egress proxy diagnostics" \
-  "ci-diagnostics-llm-egress-proxy"
+  "Write fast checks diagnostic summary" \
+  'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Fast Checks"' \
+  "Upload fast checks diagnostics" \
+  "ci-diagnostics-fast-checks"
 
 assert_contains_in_order "$TEST_WORKFLOW" \
   "full critical mutation shards diagnostics" \
@@ -2736,16 +2740,16 @@ assert_occurrence_count "$TEST_WORKFLOW" \
 
 assert_contains_in_order "$TEST_WORKFLOW" \
   "full build-check diagnostics" \
-  "full-build-check:" \
+  "full-fast-checks:" \
   "scripts/ci/run-with-log.sh" \
   '$DIAGNOSTIC_DIR/backend-build.log' \
   "scripts/ci/with-runner-lock.sh" \
   "build check backend build" \
   "npm --ignore-scripts run build" \
-  "Write build-check diagnostic summary" \
-  'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Build Check"' \
-  "Upload build-check diagnostics" \
-  "ci-diagnostics-build-check"
+  "Write fast checks diagnostic summary" \
+  'scripts/ci/write-diagnostic-summary.sh "$DIAGNOSTIC_DIR" "Fast Checks"' \
+  "Upload fast checks diagnostics" \
+  "ci-diagnostics-fast-checks"
 
 assert_named_job_step_contains_in_order "$TEST_WORKFLOW" \
   "detect-changes" \
@@ -2777,17 +2781,13 @@ while IFS='|' read -r diagnostic_job diagnostic_step; do
     "$diagnostic_job uploads verbose diagnostics only on failure" \
     "if: failure()"
 done <<'DIAGNOSTIC_UPLOADS'
-full-backend-typecheck|Upload backend typecheck diagnostics
+full-fast-checks|Upload fast checks diagnostics
 full-backend-unit-coverage|Upload backend unit coverage diagnostics
 full-backend-integration-tests|Upload backend integration diagnostics
-full-frontend-typechecks|Upload frontend typecheck diagnostics
 full-frontend-coverage-merge|Upload frontend coverage merge diagnostics
-full-gateway-tests|Upload gateway diagnostics
-full-llm-egress-proxy-tests|Upload LLM egress proxy diagnostics
 full-critical-mutation-shards|Upload critical mutation shard diagnostics
 full-browser-e2e-tests|Upload browser E2E diagnostics
 full-render-e2e-tests|Upload render E2E diagnostics
-full-build-check|Upload build-check diagnostics
 DIAGNOSTIC_UPLOADS
 
 for e2e_job in full-browser-e2e-tests full-render-e2e-tests; do
@@ -2803,14 +2803,14 @@ while IFS='|' read -r evidence_job evidence_step; do
     "$evidence_job" \
     "$evidence_step" \
     "$evidence_job retains required evidence on every outcome" \
-    "if: always()"
+    "always()"
 done <<'REQUIRED_EVIDENCE_UPLOADS'
 full-backend-unit-coverage|Upload backend coverage shard evidence
 full-backend-unit-coverage|Upload merged backend coverage
 full-frontend-coverage-merge|Upload frontend coverage shard evidence
 full-frontend-coverage-merge|Upload frontend coverage
-full-gateway-tests|Upload gateway coverage
-full-llm-egress-proxy-tests|Upload LLM egress proxy coverage
+full-fast-checks|Upload gateway coverage
+full-fast-checks|Upload LLM egress proxy coverage
 full-critical-mutation-shards|Upload critical mutation shard report
 full-test-summary|Upload merged critical mutation report
 full-browser-e2e-tests|Upload test results
@@ -2826,7 +2826,12 @@ for retired_quick_job in \
   "quick-llm-egress-proxy-tests:" \
   "quick-browser-smoke:" \
   "quick-render-regression:" \
-  "full-backend-unit-coverage-shards:"; do
+  "full-backend-unit-coverage-shards:" \
+  "full-backend-typecheck:" \
+  "full-frontend-typechecks:" \
+  "full-gateway-tests:" \
+  "full-llm-egress-proxy-tests:" \
+  "full-build-check:"; do
   assert_not_contains "$TEST_WORKFLOW" \
     "retired duplicate job $retired_quick_job stays absent" \
     "$retired_quick_job"
@@ -2869,10 +2874,9 @@ assert_not_contains "$TEST_WORKFLOW" \
 
 # Full lanes start directly after classification and gate on its result; the
 # former full-lane-ready pass-through job cost one dispatch in front of each.
-for full_lane_job in full-backend-typecheck full-backend-unit-coverage \
-  full-backend-integration-tests full-frontend-typechecks full-frontend-coverage-merge \
-  full-gateway-tests full-llm-egress-proxy-tests full-critical-mutation-shards \
-  full-browser-e2e-tests full-render-e2e-tests full-build-check; do
+for full_lane_job in full-fast-checks full-backend-unit-coverage \
+  full-backend-integration-tests full-frontend-coverage-merge \
+  full-critical-mutation-shards full-browser-e2e-tests full-render-e2e-tests; do
   assert_named_job_contains "$TEST_WORKFLOW" \
     "$full_lane_job" \
     "$full_lane_job starts directly after classification" \
@@ -2888,7 +2892,7 @@ assert_not_contains "$TEST_WORKFLOW" \
 
 assert_contains_in_order "$TEST_WORKFLOW" \
   "full LLM egress proxy Vitest coverage retry composition" \
-  "full-llm-egress-proxy-tests:" \
+  "full-fast-checks:" \
   'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/llm-egress-proxy-coverage.log"' \
   "scripts/ci/with-runner-lock.sh node-toolchain" \
   'scripts/ci/retry-vitest-infrastructure-failure.sh "LLM egress proxy coverage"' \
@@ -2908,7 +2912,7 @@ assert_contains_in_order "$TEST_WORKFLOW" \
 
 assert_contains_in_order "$TEST_WORKFLOW" \
   "full build-check backend build retry budget" \
-  "full-build-check:" \
+  "full-fast-checks:" \
   "SANCTUARY_RETRY_ATTEMPTS: '5'" \
   'scripts/ci/retry-command.sh" "build check backend build"' \
   "npm --ignore-scripts run build"
@@ -2957,8 +2961,8 @@ assert_named_job_not_contains "$TEST_WORKFLOW" \
   "render E2E runs Desktop Chromium only without duplicating viewport-pinned suites on mobile-chrome" \
   "--project=mobile-chrome"
 
-for cached_setup_job in full-frontend-typechecks full-frontend-coverage-merge \
-  full-browser-e2e-tests full-render-e2e-tests full-build-check; do
+for cached_setup_job in full-fast-checks full-frontend-coverage-merge \
+  full-browser-e2e-tests full-render-e2e-tests; do
   assert_named_job_occurrence_count "$TEST_WORKFLOW" \
     "$cached_setup_job" \
     "$cached_setup_job uses cached setup-server-deps once" \
@@ -3038,9 +3042,9 @@ for coverage_contract in \
   'full-backend-unit-coverage|Upload merged backend coverage|server/coverage/coverage-summary.json' \
   'full-backend-unit-coverage|Upload merged backend coverage|server/junit.xml' \
   'full-frontend-coverage-merge|Upload frontend coverage|path: coverage/coverage-summary.json' \
-  'full-gateway-tests|Upload gateway coverage|path: gateway/coverage/coverage-summary.json' \
-  'full-llm-egress-proxy-tests|Upload LLM egress proxy coverage|llm-egress-proxy/coverage/coverage-summary.json' \
-  'full-llm-egress-proxy-tests|Upload LLM egress proxy coverage|llm-egress-proxy/junit.xml'; do
+  'full-fast-checks|Upload gateway coverage|path: gateway/coverage/coverage-summary.json' \
+  'full-fast-checks|Upload LLM egress proxy coverage|llm-egress-proxy/coverage/coverage-summary.json' \
+  'full-fast-checks|Upload LLM egress proxy coverage|llm-egress-proxy/junit.xml'; do
   IFS='|' read -r coverage_job coverage_step coverage_path <<<"$coverage_contract"
   assert_named_job_step_contains "$TEST_WORKFLOW" \
     "$coverage_job" \
@@ -3834,24 +3838,24 @@ assert_occurrence_count "$DOCKER_BUILD_WORKFLOW" \
   7
 
 for runtime_cleanup_upload in \
-  'build-frontend|Upload frontend cleanup evidence' \
-  'build-backend|Upload backend cleanup evidence' \
-  'build-gateway|Upload gateway cleanup evidence' \
-  'build-llm-egress-proxy|Upload LLM egress proxy cleanup evidence' \
-  'build-grafana-migration|Upload Grafana migration cleanup evidence' \
-  'build-prisma-migration|Upload Prisma migration cleanup evidence' \
-  'build-tor|Upload Tor cleanup evidence'; do
-  IFS='|' read -r runtime_job runtime_step <<< "$runtime_cleanup_upload"
+  'build-frontend|Upload frontend cleanup evidence|verify_cleanup_receipt' \
+  'build-backend|Upload backend cleanup evidence|verify_cleanup_receipt' \
+  'build-backend|Upload Prisma migration cleanup evidence|verify_prisma_cleanup_receipt' \
+  'build-gateway|Upload gateway cleanup evidence|verify_cleanup_receipt' \
+  'build-llm-egress-proxy|Upload LLM egress proxy cleanup evidence|verify_cleanup_receipt' \
+  'build-grafana-migration|Upload Grafana migration cleanup evidence|verify_cleanup_receipt' \
+  'build-tor|Upload Tor cleanup evidence|verify_cleanup_receipt'; do
+  IFS='|' read -r runtime_job runtime_step verify_step_id <<< "$runtime_cleanup_upload"
   assert_named_job_step_contains "$DOCKER_BUILD_WORKFLOW" \
     "$runtime_job" "$runtime_step" \
-    "docker-build $runtime_job uploads cleanup evidence on every subject exit" \
+    "docker-build $runtime_job ($runtime_step) uploads cleanup evidence on every subject exit" \
     'if: always()'
   assert_named_job_step_contains "$DOCKER_BUILD_WORKFLOW" \
     "$runtime_job" "$runtime_step" \
-    "docker-build $runtime_job suppresses unverified cleanup uploads" \
-    "steps.verify_cleanup_receipt.outcome == 'success'"
+    "docker-build $runtime_job ($runtime_step) suppresses unverified cleanup uploads" \
+    "steps.${verify_step_id}.outcome == 'success'"
   assert_named_job_step_config "$DOCKER_BUILD_WORKFLOW" \
-    "docker-build $runtime_job uploads complete signed cleanup evidence" \
+    "docker-build $runtime_job ($runtime_step) uploads complete signed cleanup evidence" \
     "$runtime_job" "$runtime_step" \
     'uses: ./.github/actions/upload-cleanup-evidence' \
     'if-no-files-found: error' \
@@ -3863,6 +3867,10 @@ assert_not_contains "$DOCKER_BUILD_WORKFLOW" \
   "docker-build never reuses a commit-only validation tag" \
   ':${{ github.sha }}'
 
+assert_not_contains "$DOCKER_BUILD_WORKFLOW" \
+  "docker-build packs prisma-migration into build-backend instead of a separate runner" \
+  'build-prisma-migration:'
+
 for docker_timeout_contract in \
   "detect-image-scope:|timeout-minutes: 10" \
   "build-frontend:|timeout-minutes: 45" \
@@ -3870,7 +3878,6 @@ for docker_timeout_contract in \
   "build-gateway:|timeout-minutes: 30" \
   "build-llm-egress-proxy:|timeout-minutes: 30" \
   "build-grafana-migration:|timeout-minutes: 30" \
-  "build-prisma-migration:|timeout-minutes: 45" \
   "build-tor:|timeout-minutes: 30" \
   "summary:|timeout-minutes: 10"; do
   IFS='|' read -r docker_job docker_timeout <<< "$docker_timeout_contract"
@@ -3883,7 +3890,7 @@ done
 assert_occurrence_count "$DOCKER_BUILD_WORKFLOW" \
   "every docker-build job has a timeout" \
   "timeout-minutes:" \
-  9
+  8
 assert_occurrence_count "$DOCKER_BUILD_WORKFLOW" \
   "docker-build classifier and summary use short timeouts" \
   "timeout-minutes: 10" \
@@ -3895,7 +3902,7 @@ assert_occurrence_count "$DOCKER_BUILD_WORKFLOW" \
 assert_occurrence_count "$DOCKER_BUILD_WORKFLOW" \
   "docker-build application images use long timeouts" \
   "timeout-minutes: 45" \
-  3
+  2
 
 for grafana_image_path in \
   "'scripts/ops/migrate-grafana-password.sh'" \
@@ -4097,7 +4104,7 @@ assert_occurrence_count "$GO_RUNNER_DOCKERFILE" \
 
 declare -A strict_install_counts=(
   [quality.yml]=2
-  [test.yml]=2
+  [test.yml]=1
   [verify-vectors.yml]=3
 )
 for workflow in "${!strict_install_counts[@]}"; do
@@ -4292,9 +4299,12 @@ assert_contains_in_order "$STATIC_ANALYSIS_RUNNER" \
   "npm run check:resource-ownership-contract"
 
 assert_contains_in_order "$QUALITY_WORKFLOW" \
-  "quality policy-and-audit packs lockfile, dependency audit, and workflow guards with full diagnostics" \
+  "quality policy-and-audit packs lockfile, dependency audit, and workflow guards in parallel with full diagnostics" \
   "policy-and-audit:" \
   'DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/quality-policy-and-audit' \
+  "Restore actionlint binary cache" \
+  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/install-actionlint-shellcheck.log"' \
+  "Run policy & audit checks in parallel" \
   'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/lockfile-peer-resolution.log"' \
   "check-lockfile-peer-resolution.sh" \
   'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/npm-deprecations.log"' \
@@ -4306,7 +4316,6 @@ assert_contains_in_order "$QUALITY_WORKFLOW" \
   "node scripts/ci/check-npm-deprecations.mjs" \
   'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/npm-audit.log"' \
   "node scripts/ci/npm-audit-gate.mjs" \
-  'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/install-actionlint-shellcheck.log"' \
   'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/actionlint.log"' \
   "scripts/ci/run-actionlint.sh" \
   'scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/action-runtime-guard.log"' \
@@ -4411,14 +4420,18 @@ assert_contains_in_order "$STATIC_ANALYSIS_RUNNER" \
   'if [ "$RUN_REPO_QUALITY" = "true" ] || [ "$RUN_LIFECYCLE_CALLSITES" = "true" ]; then' \
   "run_repo_fast_checks &"
 
-for quality_dep_step in "Check lockfile peer resolution" "Check npm deprecation inventory" "Run npm audit"; do
-  assert_named_job_step_contains "$QUALITY_WORKFLOW" "policy-and-audit" "$quality_dep_step" \
-    "quality $quality_dep_step is dependency-scoped" \
-    "if: needs.determine-scope.outputs.run_dependency_audit == 'true'"
-  assert_named_job_step_not_contains "$QUALITY_WORKFLOW" "policy-and-audit" "$quality_dep_step" \
-    "quality $quality_dep_step no longer uses coarse repo scope" \
-    "needs.determine-scope.outputs.run_repo_quality == 'true'"
-done
+assert_named_job_step_contains_in_order "$QUALITY_WORKFLOW" "policy-and-audit" \
+  "Run policy & audit checks in parallel" \
+  "quality policy-and-audit scopes lockfile peer, npm deprecations, and npm audit to dependency audit" \
+  'RUN_DEPENDENCY_AUDIT: ${{ needs.determine-scope.outputs.run_dependency_audit }}' \
+  'if [ "$RUN_DEPENDENCY_AUDIT" = "true" ]; then' \
+  "check-lockfile-peer-resolution.sh" \
+  "check-npm-deprecations.mjs" \
+  "npm-audit-gate.mjs"
+assert_named_job_step_not_contains "$QUALITY_WORKFLOW" "policy-and-audit" \
+  "Run policy & audit checks in parallel" \
+  "quality policy-and-audit no longer uses coarse repo scope" \
+  "needs.determine-scope.outputs.run_repo_quality == 'true'"
 
 assert_named_job_contains "$QUALITY_WORKFLOW" "policy-and-audit" \
   "policy-and-audit runs when dependency audit or workflow quality is scoped" \
@@ -4638,16 +4651,12 @@ assert_contains_in_order "$ARCHITECTURE_SUBJECT" \
   'check-workspace-dep-sync.mjs" --require-stamp' \
   'check-workspace-dep-sync.mjs" --write-stamp'
 assert_contains_in_order "$TEST_WORKFLOW" \
-  "full-llm-egress-proxy-tests caches both workspace and proxy node_modules via repository wrapper with stamp checks" \
-  "full-llm-egress-proxy-tests:" \
-  "Restore workspace node_modules cache" \
-  "uses: ./.github/actions/cache" \
-  "workspace-node-modules-v4-node-\${{ hashFiles('.nvmrc') }}-\${{ hashFiles('package-lock.json') }}" \
+  "full-fast-checks caches workspace via setup-server-deps and proxy node_modules via repository wrapper with stamp checks" \
+  "full-fast-checks:" \
+  "uses: ./.github/actions/setup-server-deps" \
   "Restore LLM egress proxy node_modules cache" \
   "uses: ./.github/actions/cache" \
   "llm-egress-proxy-node-modules-v1-node-\${{ hashFiles('.nvmrc') }}-\${{ hashFiles('llm-egress-proxy/package-lock.json') }}" \
-  "node scripts/ci/check-workspace-dep-sync.mjs --require-stamp ." \
-  "node scripts/ci/check-workspace-dep-sync.mjs --write-stamp ." \
   "node scripts/ci/check-workspace-dep-sync.mjs --require-stamp llm-egress-proxy" \
   "node scripts/ci/check-workspace-dep-sync.mjs --write-stamp llm-egress-proxy"
 assert_contains_in_order "$QUALITY_WORKFLOW" \
@@ -4657,7 +4666,7 @@ assert_contains_in_order "$QUALITY_WORKFLOW" \
 assert_jobs_use_node24_runners \
   "$REPO_ROOT/.github/workflows/test.yml" \
   "test jobs select Node 24-capable runners" \
-  15
+  11
 
 assert_runner_parser_rejects_post_comment_drift
 assert_cache_calls_use_wrapper

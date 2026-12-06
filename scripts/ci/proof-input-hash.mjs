@@ -171,6 +171,114 @@ function resolveServerImport(root, fromRelPath, specifier) {
   return null;
 }
 
+const WALLET_SAFETY_MUTATION_LANES = {
+  'wallet-safety-mutation-binding': {
+    configs: [
+      'config/tooling/stryker.config.mjs',
+      'config/tooling/stryker.psbt-account-binding.config.mjs',
+      'config/tooling/stryker.wallet-policy.config.mjs',
+      'config/tooling/vitest.stryker-node.config.ts',
+      'server/stryker.critical.config.mjs',
+      'server/stryker.psbt-account-binding.config.mjs',
+      'server/stryker.taproot-construction.config.mjs',
+      'server/stryker.taproot-artifact-finalization.config.mjs',
+    ],
+    entries: [
+      'src/services/hardwareWallet/psbtAccountBinding.ts',
+      'tests/services/hardwareWallet.psbtAccountBinding.test.ts',
+      'shared/constants/walletPolicy.ts',
+      'tests/shared/walletPolicy.test.ts',
+      'server/src/services/bitcoin/psbtAccountBinding.ts',
+      'server/src/services/bitcoin/psbtSigningContextValidation.ts',
+      'server/tests/unit/services/bitcoin/psbtAccountBinding.test.ts',
+      'server/tests/unit/services/bitcoin/psbtAccountBinding.taproot.test.ts',
+      'server/tests/unit/services/bitcoin/psbtSigningContextValidation.test.ts',
+      'server/src/services/bitcoin/transactions/psbtConstruction.ts',
+      'server/src/services/bitcoin/transactions/psbtInputConstruction.ts',
+      'server/tests/unit/services/bitcoin/psbtConstruction.signingInfo.test.ts',
+      'server/tests/unit/services/bitcoin/psbtInputConstruction.branches.test.ts',
+      'server/src/services/bitcoin/signingIntent/artifactValidation.ts',
+      'server/tests/unit/services/bitcoin/signingIntent/artifactValidation.test.ts',
+    ],
+  },
+  'wallet-safety-mutation-fee': {
+    configs: [
+      'server/stryker.critical.config.mjs',
+      'server/stryker.fee-policy.config.mjs',
+      'server/stryker.receive-evidence.config.mjs',
+    ],
+    entries: [
+      'server/src/services/bitcoin/signingIntent/feePolicy.ts',
+      'server/src/services/bitcoin/transactionWeight.ts',
+      'server/src/services/bitcoin/utxoSelection.ts',
+      'server/src/services/bitcoin/transactions/outputBuilder.ts',
+      'server/src/services/bitcoin/transactions/createBatchTransaction.ts',
+      'server/src/services/bitcoin/advancedTx/batch.ts',
+      'server/src/services/bitcoin/advancedTx/cpfp.ts',
+      'server/src/services/bitcoin/advancedTx/cpfpParent.ts',
+      'server/src/services/bitcoin/advancedTx/rbf.ts',
+      'server/tests/unit/services/bitcoin/signingIntent/feePolicy.test.ts',
+      'server/tests/unit/services/bitcoin/transactionWeight.test.ts',
+      'server/tests/unit/services/bitcoin/transactionSelection.boundaries.test.ts',
+      'server/tests/unit/services/bitcoin/transactionService.create.test.ts',
+      'server/tests/unit/services/bitcoin/canonicalChangeOutput.test.ts',
+      'server/tests/unit/services/bitcoin/transactionService.batch.test.ts',
+      'server/tests/unit/services/bitcoin/advancedTx.test.ts',
+      'server/tests/unit/services/bitcoin/advancedTx/cpfpParent.test.ts',
+      'server/src/services/bitcoin/rawTransactionEvidence.ts',
+      'server/tests/unit/services/bitcoin/rawTransactionEvidence.test.ts',
+    ],
+  },
+};
+
+function resolveWorkspaceImport(root, fromRelPath, specifier) {
+  if (fromRelPath.startsWith('server/')) {
+    return resolveServerImport(root, fromRelPath, specifier);
+  }
+  let targetBase;
+  if (specifier.startsWith('@shared/')) {
+    targetBase = `shared/${specifier.slice(8)}`;
+  } else if (specifier.startsWith('@sanctuary/shared/')) {
+    targetBase = `shared/${specifier.slice(18)}`;
+  } else if (specifier.startsWith('./') || specifier.startsWith('../')) {
+    targetBase = posix.normalize(posix.join(posix.dirname(fromRelPath), specifier));
+  } else {
+    return null;
+  }
+
+  const bases = [targetBase];
+  if (targetBase.endsWith('.js')) {
+    bases.push(`${targetBase.slice(0, -3)}.ts`);
+  }
+  for (const base of bases) {
+    for (const suffix of RESOLVE_SUFFIXES) {
+      const candidate = `${base}${suffix}`;
+      if (isRegularFile(root, candidate)) {
+        return candidate;
+      }
+    }
+  }
+  return null;
+}
+
+function walkTransitiveImports(root, entryFiles, files) {
+  const queue = [...entryFiles];
+  const walked = new Set();
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (!current || walked.has(current)) continue;
+    walked.add(current);
+    if (!/\.(?:[cm]?[jt]sx?)$/.test(current)) continue;
+    const source = readFileSync(resolve(root, current), 'utf8');
+    for (const specifier of extractImportSpecifiers(source)) {
+      const resolved = resolveWorkspaceImport(root, current, specifier);
+      if (!resolved) continue;
+      if (!files.has(resolved)) files.add(resolved);
+      if (!walked.has(resolved)) queue.push(resolved);
+    }
+  }
+}
+
 function collectCriticalMutationShardFiles(root, shardId) {
   const serverRoot = resolve(root, 'server');
   const shard = resolveShard(String(shardId));
@@ -181,29 +289,39 @@ function collectCriticalMutationShardFiles(root, shardId) {
   addRequiredFiles(root, MUTATION_SHARD_COMMON_FILES, files);
   addResolvedPatterns(root, MUTATION_SHARD_COMMON_GLOBS, files, ['/node_modules/']);
   addRequiredFiles(root, [...mutated, ...testEntries], files);
+  walkTransitiveImports(root, [...mutated, ...testEntries], files);
 
-  // Walk transitive static imports from mutated files and test files so any
-  // helper, fixture, or shared utility change busts the shard's CAS digest.
-  const queue = [...mutated, ...testEntries];
-  const walked = new Set();
-  while (queue.length > 0) {
-    const current = queue.shift();
-    if (!current || walked.has(current)) continue;
-    walked.add(current);
-    if (!/\.(?:[cm]?[jt]sx?)$/.test(current)) continue;
-    const source = readFileSync(resolve(root, current), 'utf8');
-    for (const specifier of extractImportSpecifiers(source)) {
-      const resolved = resolveServerImport(root, current, specifier);
-      if (!resolved) continue;
-      if (!files.has(resolved)) {
-        files.add(resolved);
-      }
-      if (!walked.has(resolved)) {
-        queue.push(resolved);
-      }
-    }
-  }
+  return [...files].sort();
+}
 
+function collectWalletSafetyMutationFiles(root, lane) {
+  const spec = WALLET_SAFETY_MUTATION_LANES[lane];
+  if (!spec) fail(`unknown wallet-safety mutation lane: ${lane}`);
+
+  const manifestPath = resolve(root, 'config/wallet-safety-critical-paths.json');
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  const twoPassHelpers = (manifest.paths ?? []).filter((p) =>
+    p.endsWith('run-two-pass-mutation-proof.mjs'),
+  );
+
+  const files = new Set();
+  addRequiredFiles(
+    root,
+    [
+      '.nvmrc',
+      'package-lock.json',
+      'config/wallet-safety-mutation-map.json',
+      'server/vitest.config.ts',
+      'server/tests/setup.ts',
+      'scripts/ci/proof-input-hash.mjs',
+      ...twoPassHelpers,
+      ...spec.configs,
+      ...spec.entries,
+    ],
+    files,
+  );
+  addResolvedPatterns(root, ['shared/**/*.ts'], files, ['/node_modules/']);
+  walkTransitiveImports(root, spec.entries, files);
   return [...files].sort();
 }
 
@@ -219,6 +337,9 @@ export function collectLaneInputFiles(lane, root = DEFAULT_REPO_ROOT) {
   }
   if (lane === 'verify-jade-emulator') {
     return collectEmulatorFiles(root, 'jade');
+  }
+  if (lane in WALLET_SAFETY_MUTATION_LANES) {
+    return collectWalletSafetyMutationFiles(root, lane);
   }
   const shardMatch = /^critical-mutation-shard-([1-9])$/.exec(lane);
   if (shardMatch) {

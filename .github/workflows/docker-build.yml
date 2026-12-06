@@ -168,33 +168,50 @@ jobs:
           include-hidden-files: true
           retention-days: 90
 
+  # Builds backend and prisma-migration in one job/BuildKit daemon so
+  # server/Dockerfile's shared node-toolchain, deps, and builder stages are
+  # compiled once instead of twice across separate runners.
   build-backend:
-    name: Validate backend image
-    if: needs.detect-image-scope.outputs.backend_image == 'true'
+    name: Validate backend & Prisma migration images
+    if: >-
+      always() &&
+      needs.detect-image-scope.result == 'success' &&
+      (needs.detect-image-scope.outputs.backend_image == 'true' ||
+       needs.detect-image-scope.outputs.prisma_migration_image == 'true')
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     needs: [detect-image-scope]
+    outputs:
+      backend_result: ${{ steps.resolve.outputs.backend_result }}
+      prisma_migration_result: ${{ steps.resolve.outputs.prisma_migration_result }}
     env:
       DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/docker-build-backend
 
     steps:
       - name: Checkout repository
+        id: checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
 
       - name: Generate platform-specific README
+        if: needs.detect-image-scope.outputs.backend_image == 'true'
         run: |
           chmod +x scripts/generate-readme.sh
           ./scripts/generate-readme.sh github
 
       - name: Resolve Docker host
+        id: docker_host
         run: >
           scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/wait-for-docker.log"
           scripts/ci/wait-for-docker.sh
 
       - name: Set up Docker Buildx
+        id: buildx
         uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd
 
       - name: Build, smoke, and attest backend
+        id: build_backend
+        if: needs.detect-image-scope.outputs.backend_image == 'true'
+        continue-on-error: true
         run: >
           scripts/ci/cleanup-ci-callsite.sh run
           --lane runtime-image-backend
@@ -203,7 +220,8 @@ jobs:
           -- scripts/ci/build-runtime-image.sh backend server/Dockerfile . sanctuary-ci/backend
 
       - name: Upload backend image evidence
-        if: always()
+        if: always() && needs.detect-image-scope.outputs.backend_image == 'true'
+        continue-on-error: true
         uses: ./.github/actions/upload-artifact
         with:
           name: runtime-image-evidence-backend
@@ -211,13 +229,16 @@ jobs:
 
       - name: Require backend final cleanup evidence
         id: verify_cleanup_receipt
-        if: always()
+        if: always() && needs.detect-image-scope.outputs.backend_image == 'true'
+        continue-on-error: true
         uses: ./.github/actions/verify-cleanup-receipt
         with:
           root: ${{ runner.temp }}/sanctuary-cleanup-artifacts/runtime-image-backend
 
       - name: Upload backend cleanup evidence
-        if: always() && steps.verify_cleanup_receipt.outcome == 'success'
+        id: upload_backend_cleanup
+        if: always() && needs.detect-image-scope.outputs.backend_image == 'true' && steps.verify_cleanup_receipt.outcome == 'success'
+        continue-on-error: true
         uses: ./.github/actions/upload-cleanup-evidence
         with:
           name: cleanup-runtime-image-backend-${{ github.run_id }}-${{ github.run_attempt }}
@@ -226,6 +247,91 @@ jobs:
           if-no-files-found: error
           include-hidden-files: true
           retention-days: 90
+
+      - name: Build, smoke, and attest Prisma migration helper
+        id: build_prisma_migration
+        if: always() && steps.buildx.outcome == 'success' && needs.detect-image-scope.outputs.prisma_migration_image == 'true'
+        continue-on-error: true
+        run: >
+          scripts/ci/cleanup-ci-callsite.sh run
+          --lane runtime-image-prisma-migration
+          --runtime "$RUNNER_TEMP/sanctuary-cleanup/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/runtime-image-prisma-migration"
+          --artifact-dir "$RUNNER_TEMP/sanctuary-cleanup-artifacts/runtime-image-prisma-migration"
+          -- scripts/ci/build-runtime-image.sh prisma-migration server/Dockerfile . sanctuary-ci/migrate migration
+
+      - name: Upload Prisma migration image evidence
+        if: always() && needs.detect-image-scope.outputs.prisma_migration_image == 'true'
+        continue-on-error: true
+        uses: ./.github/actions/upload-artifact
+        with:
+          name: runtime-image-evidence-prisma-migration
+          path: .tmp/runtime-image-evidence/prisma-migration/
+
+      - name: Require Prisma migration final cleanup evidence
+        id: verify_prisma_cleanup_receipt
+        if: always() && needs.detect-image-scope.outputs.prisma_migration_image == 'true'
+        continue-on-error: true
+        uses: ./.github/actions/verify-cleanup-receipt
+        with:
+          root: ${{ runner.temp }}/sanctuary-cleanup-artifacts/runtime-image-prisma-migration
+
+      - name: Upload Prisma migration cleanup evidence
+        id: upload_prisma_cleanup
+        if: always() && needs.detect-image-scope.outputs.prisma_migration_image == 'true' && steps.verify_prisma_cleanup_receipt.outcome == 'success'
+        continue-on-error: true
+        uses: ./.github/actions/upload-cleanup-evidence
+        with:
+          name: cleanup-runtime-image-prisma-migration-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sanctuary-cleanup-artifacts/runtime-image-prisma-migration/
+          cleanup-root: ${{ runner.temp }}/sanctuary-cleanup-artifacts/runtime-image-prisma-migration
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 90
+
+      - name: Resolve backend & Prisma migration results
+        id: resolve
+        if: always()
+        env:
+          BACKEND_REQUESTED: ${{ needs.detect-image-scope.outputs.backend_image }}
+          PRISMA_REQUESTED: ${{ needs.detect-image-scope.outputs.prisma_migration_image }}
+          BACKEND_BUILD: ${{ steps.build_backend.outcome }}
+          BACKEND_CLEANUP: ${{ steps.verify_cleanup_receipt.outcome }}
+          BACKEND_CLEANUP_UPLOAD: ${{ steps.upload_backend_cleanup.outcome }}
+          PRISMA_BUILD: ${{ steps.build_prisma_migration.outcome }}
+          PRISMA_CLEANUP: ${{ steps.verify_prisma_cleanup_receipt.outcome }}
+          PRISMA_CLEANUP_UPLOAD: ${{ steps.upload_prisma_cleanup.outcome }}
+        run: |
+          failed=false
+          if [ "$BACKEND_REQUESTED" = "true" ]; then
+            if [ "$BACKEND_BUILD" = "success" ] && [ "$BACKEND_CLEANUP" = "success" ] && [ "$BACKEND_CLEANUP_UPLOAD" = "success" ]; then
+              backend_result=success
+            else
+              backend_result=failure
+              failed=true
+            fi
+          else
+            backend_result=skipped
+          fi
+
+          if [ "$PRISMA_REQUESTED" = "true" ]; then
+            if [ "$PRISMA_BUILD" = "success" ] && [ "$PRISMA_CLEANUP" = "success" ] && [ "$PRISMA_CLEANUP_UPLOAD" = "success" ]; then
+              prisma_migration_result=success
+            else
+              prisma_migration_result=failure
+              failed=true
+            fi
+          else
+            prisma_migration_result=skipped
+          fi
+
+          {
+            echo "backend_result=$backend_result"
+            echo "prisma_migration_result=$prisma_migration_result"
+          } >> "$GITHUB_OUTPUT"
+
+          if [ "$failed" = "true" ]; then
+            exit 1
+          fi
 
   build-gateway:
     name: Validate gateway image
@@ -370,63 +476,6 @@ jobs:
           include-hidden-files: true
           retention-days: 90
 
-  build-prisma-migration:
-    name: Validate Prisma migration image
-    if: |
-      always() &&
-      needs.detect-image-scope.result == 'success' &&
-      needs.detect-image-scope.outputs.prisma_migration_image == 'true'
-    runs-on: ubuntu-22.04
-    timeout-minutes: 45
-    needs: [detect-image-scope]
-    env:
-      DIAGNOSTIC_DIR: ${{ github.workspace }}/.tmp/ci-diagnostics/docker-build-prisma-migration
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-
-      - name: Resolve Docker host
-        run: >
-          scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/wait-for-docker.log"
-          scripts/ci/wait-for-docker.sh
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd
-
-      - name: Build, smoke, and attest Prisma migration helper
-        run: >
-          scripts/ci/cleanup-ci-callsite.sh run
-          --lane runtime-image-prisma-migration
-          --runtime "$RUNNER_TEMP/sanctuary-cleanup/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/runtime-image-prisma-migration"
-          --artifact-dir "$RUNNER_TEMP/sanctuary-cleanup-artifacts/runtime-image-prisma-migration"
-          -- scripts/ci/build-runtime-image.sh prisma-migration server/Dockerfile . sanctuary-ci/migrate migration
-
-      - name: Upload Prisma migration image evidence
-        if: always()
-        uses: ./.github/actions/upload-artifact
-        with:
-          name: runtime-image-evidence-prisma-migration
-          path: .tmp/runtime-image-evidence/prisma-migration/
-
-      - name: Require Prisma migration final cleanup evidence
-        id: verify_cleanup_receipt
-        if: always()
-        uses: ./.github/actions/verify-cleanup-receipt
-        with:
-          root: ${{ runner.temp }}/sanctuary-cleanup-artifacts/runtime-image-prisma-migration
-
-      - name: Upload Prisma migration cleanup evidence
-        if: always() && steps.verify_cleanup_receipt.outcome == 'success'
-        uses: ./.github/actions/upload-cleanup-evidence
-        with:
-          name: cleanup-runtime-image-prisma-migration-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/sanctuary-cleanup-artifacts/runtime-image-prisma-migration/
-          cleanup-root: ${{ runner.temp }}/sanctuary-cleanup-artifacts/runtime-image-prisma-migration
-          if-no-files-found: error
-          include-hidden-files: true
-          retention-days: 90
-
   build-tor:
     name: Validate Tor image
     if: |
@@ -488,7 +537,7 @@ jobs:
     name: Docker image validation summary
     runs-on: ubuntu-22.04
     timeout-minutes: 10
-    needs: [detect-image-scope, build-frontend, build-backend, build-gateway, build-llm-egress-proxy, build-grafana-migration, build-prisma-migration, build-tor]
+    needs: [detect-image-scope, build-frontend, build-backend, build-gateway, build-llm-egress-proxy, build-grafana-migration, build-tor]
     if: always()
     steps:
       - name: Checkout repository
@@ -502,13 +551,13 @@ jobs:
           GRAFANA_MIGRATION_REQUESTED: ${{ needs.detect-image-scope.outputs.grafana_migration_image }}
           PRISMA_MIGRATION_REQUESTED: ${{ needs.detect-image-scope.outputs.prisma_migration_image }}
           FRONTEND_RESULT: ${{ needs.build-frontend.result }}
-          BACKEND_RESULT: ${{ needs.build-backend.result }}
+          BACKEND_RESULT: ${{ needs.build-backend.outputs.backend_result || needs.build-backend.result }}
           GATEWAY_REQUESTED: ${{ needs.detect-image-scope.outputs.gateway_image }}
           GATEWAY_RESULT: ${{ needs.build-gateway.result }}
           LLM_EGRESS_PROXY_REQUESTED: ${{ needs.detect-image-scope.outputs.llm_egress_proxy_image }}
           LLM_EGRESS_PROXY_RESULT: ${{ needs.build-llm-egress-proxy.result }}
           GRAFANA_MIGRATION_RESULT: ${{ needs.build-grafana-migration.result }}
-          PRISMA_MIGRATION_RESULT: ${{ needs.build-prisma-migration.result }}
+          PRISMA_MIGRATION_RESULT: ${{ needs.build-backend.outputs.prisma_migration_result || needs.build-backend.result }}
           TOR_REQUESTED: ${{ needs.detect-image-scope.outputs.tor_image }}
           TOR_RESULT: ${{ needs.build-tor.result }}
         run: |
@@ -518,11 +567,11 @@ jobs:
           echo "No image was pushed and no registry credentials were used." >> "$GITHUB_STEP_SUMMARY"
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "- Frontend image: ${{ needs.build-frontend.result }}" >> $GITHUB_STEP_SUMMARY
-          echo "- Backend image: ${{ needs.build-backend.result }}" >> $GITHUB_STEP_SUMMARY
+          echo "- Backend image: ${{ needs.build-backend.outputs.backend_result || needs.build-backend.result }}" >> $GITHUB_STEP_SUMMARY
           echo "- Gateway image: ${{ needs.build-gateway.result }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- LLM egress proxy image: ${{ needs.build-llm-egress-proxy.result }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- Grafana migration image: ${{ needs.build-grafana-migration.result }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Prisma migration image: ${{ needs.build-prisma-migration.result }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Prisma migration image: ${{ needs.build-backend.outputs.prisma_migration_result || needs.build-backend.result }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- Tor image: ${{ needs.build-tor.result }}" >> "$GITHUB_STEP_SUMMARY"
 
           scripts/ci/validate-docker-build-results.sh \

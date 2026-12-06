@@ -61,10 +61,10 @@ ci_suites=(
 )
 
 # The suites are independent (each keeps its fixtures, project locks and fake
-# endpoints under its own temp dirs), so they run four at a time with one log
-# each (R7 of tasks/ci-speedup-analysis-2026-09-29.md). Every suite still runs,
-# and the run fails, naming each failed suite and printing its log, if any of
-# them failed.
+# endpoints under its own temp dirs), so they run eight at a time with one log
+# each. Every suite still runs, and the run fails, naming each failed suite
+# and printing its log, if any of them failed.
+export SANCTUARY_PARALLEL_SUITES_JOBS="${SANCTUARY_PARALLEL_SUITES_JOBS:-8}"
 for suite in "${suites[@]}" "${ci_suites[@]}"; do
   printf 'scripts/ci/run-install-unit-suite.sh %q\n' "$suite"
 done | scripts/ci/run-parallel-suites.sh "${SANCTUARY_INSTALL_UNIT_LOG_DIR:-.tmp/install-unit-suites}"

@@ -555,11 +555,61 @@ jobs:
       - name: Verify Node.js toolchain
         uses: ./.github/actions/setup-node-toolchain
 
+      - name: Compute binding mutation proof input hash
+        id: binding_hash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          hash="$(node scripts/ci/proof-input-hash.mjs hash --lane wallet-safety-mutation-binding)"
+          allow_cas=true
+          if [ "$EVENT_NAME" = "schedule" ] || [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            allow_cas=false
+          fi
+          echo "hash=${hash}" >> "$GITHUB_OUTPUT"
+          echo "allow_cas=${allow_cas}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore binding mutation CAS proof cache
+        id: binding_cas_cache
+        if: steps.binding_hash.outputs.allow_cas == 'true'
+        continue-on-error: true
+        uses: ./.github/actions/cache
+        with:
+          path: |
+            .tmp/ci-proof-attestations/wallet-safety-mutation-binding.json
+            reports/mutation/psbt-account-binding-browser.json
+            reports/mutation/wallet-policy.json
+            server/reports/mutation/psbt-account-binding-server.json
+            server/reports/mutation/taproot-construction.json
+            server/reports/mutation/taproot-artifact-finalization.json
+          key: sanctuary-proof-v1-wallet-safety-mutation-binding-${{ steps.binding_hash.outputs.hash }}
+
+      - name: Verify binding mutation CAS attestation
+        id: binding_cas_verify
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.binding_hash.outputs.allow_cas }}" = "true" ] && \
+             [ -s reports/mutation/psbt-account-binding-browser.json ] && \
+             [ -s reports/mutation/wallet-policy.json ] && \
+             [ -s server/reports/mutation/psbt-account-binding-server.json ] && \
+             [ -s server/reports/mutation/taproot-construction.json ] && \
+             [ -s server/reports/mutation/taproot-artifact-finalization.json ] && \
+             node scripts/ci/proof-input-hash.mjs verify-attestation \
+               --lane wallet-safety-mutation-binding \
+               --hash "${{ steps.binding_hash.outputs.hash }}" \
+               --file .tmp/ci-proof-attestations/wallet-safety-mutation-binding.json; then
+            echo "hit=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "hit=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Install server dependencies
+        if: steps.binding_cas_verify.outputs.hit != 'true'
         timeout-minutes: 10
         uses: ./.github/actions/setup-server-deps
 
       - name: Prove PSBT account-binding invariants by mutation
+        if: steps.binding_cas_verify.outputs.hit != 'true'
         timeout-minutes: 15
         run: |
           ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/psbt-account-binding-mutation.log" \
@@ -613,6 +663,16 @@ jobs:
 
           exit "$status"
           BINDING_MUTATION_PROOFS
+
+      - name: Write binding mutation CAS attestation
+        if: success() && steps.binding_cas_verify.outputs.hit != 'true'
+        run: |
+          node scripts/ci/proof-input-hash.mjs write-attestation \
+            --lane wallet-safety-mutation-binding \
+            --hash "${{ steps.binding_hash.outputs.hash }}" \
+            --file .tmp/ci-proof-attestations/wallet-safety-mutation-binding.json \
+            --commit "${{ github.sha }}" \
+            --run-id "${{ github.run_id }}"
 
       - name: Upload PSBT account-binding mutation reports
         if: always()
@@ -675,11 +735,55 @@ jobs:
       - name: Verify Node.js toolchain
         uses: ./.github/actions/setup-node-toolchain
 
+      - name: Compute fee mutation proof input hash
+        id: fee_hash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          hash="$(node scripts/ci/proof-input-hash.mjs hash --lane wallet-safety-mutation-fee)"
+          allow_cas=true
+          if [ "$EVENT_NAME" = "schedule" ] || [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            allow_cas=false
+          fi
+          echo "hash=${hash}" >> "$GITHUB_OUTPUT"
+          echo "allow_cas=${allow_cas}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore fee mutation CAS proof cache
+        id: fee_cas_cache
+        if: steps.fee_hash.outputs.allow_cas == 'true'
+        continue-on-error: true
+        uses: ./.github/actions/cache
+        with:
+          path: |
+            .tmp/ci-proof-attestations/wallet-safety-mutation-fee.json
+            server/reports/mutation/fee-policy.json
+            server/reports/mutation/receive-evidence.json
+          key: sanctuary-proof-v1-wallet-safety-mutation-fee-${{ steps.fee_hash.outputs.hash }}
+
+      - name: Verify fee mutation CAS attestation
+        id: fee_cas_verify
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.fee_hash.outputs.allow_cas }}" = "true" ] && \
+             [ -s server/reports/mutation/fee-policy.json ] && \
+             [ -s server/reports/mutation/receive-evidence.json ] && \
+             node scripts/ci/proof-input-hash.mjs verify-attestation \
+               --lane wallet-safety-mutation-fee \
+               --hash "${{ steps.fee_hash.outputs.hash }}" \
+               --file .tmp/ci-proof-attestations/wallet-safety-mutation-fee.json; then
+            echo "hit=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "hit=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Install server dependencies
+        if: steps.fee_cas_verify.outputs.hit != 'true'
         timeout-minutes: 10
         uses: ./.github/actions/setup-server-deps
 
       - name: Prove exact transaction fee invariants by mutation
+        if: steps.fee_cas_verify.outputs.hit != 'true'
         # Run fee-policy (concurrency 6) and receive-evidence (concurrency 2)
         # concurrently inside the 8-CPU container quota. Each profile isolates
         # its own tempDirName (.stryker-tmp-*), report path, and diagnostic log,
@@ -716,6 +820,16 @@ jobs:
 
           exit "$status"
           FEE_MUTATION_PROOFS
+
+      - name: Write fee mutation CAS attestation
+        if: success() && steps.fee_cas_verify.outputs.hit != 'true'
+        run: |
+          node scripts/ci/proof-input-hash.mjs write-attestation \
+            --lane wallet-safety-mutation-fee \
+            --hash "${{ steps.fee_hash.outputs.hash }}" \
+            --file .tmp/ci-proof-attestations/wallet-safety-mutation-fee.json \
+            --commit "${{ github.sha }}" \
+            --run-id "${{ github.run_id }}"
 
       - name: Upload fee-policy mutation reports
         if: always()

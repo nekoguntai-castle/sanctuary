@@ -564,12 +564,12 @@ jobs:
           for g in $(scripts/ci/backend-integration-groups.sh --groups); do
             scripts/ci/backend-integration-groups.sh "$g"
           done
-  full-frontend-typechecks:
-    name: Full Frontend Typecheck
+  full-fast-checks:
+    name: Full Fast Checks
     runs-on: ubuntu-latest
     needs: [detect-changes]
     steps:
-      - run: echo typecheck
+      - run: echo fast checks
   full-frontend-coverage-merge:
     name: Full Frontend Coverage Merge
     runs-on: ubuntu-latest
@@ -584,18 +584,6 @@ jobs:
           test -s .vitest-reports/blob-5-6.json
           test -s .vitest-reports/blob-6-6.json
           npm run test:coverage:merge -- .vitest-reports
-  full-gateway-tests:
-    name: Full Gateway Tests
-    runs-on: ubuntu-latest
-    needs: [detect-changes]
-    steps:
-      - run: echo gateway
-  full-llm-egress-proxy-tests:
-    name: Full LLM Egress Proxy Tests
-    runs-on: ubuntu-latest
-    needs: [detect-changes]
-    steps:
-      - run: echo ai proxy
   full-browser-e2e-tests:
     name: Full Browser E2E Tests
     runs-on: ubuntu-latest
@@ -608,17 +596,11 @@ jobs:
     needs: [detect-changes]
     steps:
       - run: echo render
-  full-build-check:
-    name: Full Build Check
-    runs-on: ubuntu-latest
-    needs: [detect-changes]
-    steps:
-      - run: echo build
   full-test-summary:
     name: Full Test Summary
     if: always()
     runs-on: ubuntu-latest
-    needs: [detect-changes, full-backend-typecheck, full-backend-unit-coverage, full-backend-integration-tests, full-frontend-typechecks, full-frontend-coverage-merge, full-gateway-tests, full-llm-egress-proxy-tests, full-critical-mutation-shards, full-browser-e2e-tests, full-render-e2e-tests, full-build-check]
+    needs: [detect-changes, full-fast-checks, full-backend-unit-coverage, full-backend-integration-tests, full-frontend-coverage-merge, full-critical-mutation-shards, full-browser-e2e-tests, full-render-e2e-tests]
     steps:
       - name: Checkout repository
         continue-on-error: true
@@ -863,8 +845,8 @@ async function assertBlocksCoverageShardSelfDependency() {
 
 async function assertBlocksFalseFullLaneDependency() {
   const workflow = validTestSuiteWorkflow().replace(
-    /(  full-llm-egress-proxy-tests:[\s\S]*?    needs: )\[detect-changes\]/,
-    '$1[detect-changes, full-gateway-tests]',
+    /(  full-fast-checks:[\s\S]*?    needs: )\[detect-changes\]/,
+    '$1[detect-changes, full-render-e2e-tests]',
   );
   const result = await runFixture(EMPTY_WORKFLOW, (rootDir) => {
     writeFile(path.join(rootDir, '.github/workflows/test.yml'), workflow);
@@ -873,7 +855,7 @@ async function assertBlocksFalseFullLaneDependency() {
   assert.equal(result.findings.length, 0);
   assert.match(
     result.errors.join('\n'),
-    /workflow job "full-llm-egress-proxy-tests" must not need "full-gateway-tests"/,
+    /workflow job "full-fast-checks" must not need "full-render-e2e-tests"/,
   );
 }
 
@@ -884,8 +866,9 @@ async function assertBlocksSerializedFullLanes() {
     ['full-render-e2e-tests', 'full-browser-e2e-tests'],
     ['full-backend-integration-tests', 'full-backend-unit-coverage'],
     ['full-backend-integration-tests', 'full-browser-e2e-tests'],
-    ['full-backend-unit-coverage', 'full-backend-typecheck'],
-    ['full-gateway-tests', 'full-lane-ready'],
+    ['full-backend-unit-coverage', 'full-fast-checks'],
+    ['full-frontend-coverage-merge', 'full-fast-checks'],
+    ['full-fast-checks', 'full-lane-ready'],
   ];
   for (const [jobId, need] of edges) {
     workflow = workflow.replace(
@@ -906,12 +889,14 @@ async function assertBlocksSerializedFullLanes() {
 async function assertBlocksReintroducedAggregateJob() {
   const workflow = validTestSuiteWorkflow().replace(
     '  full-test-summary:\n',
-    '  full-backend-tests:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hop\n  full-test-summary:\n',
+    '  full-backend-tests:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hop\n  full-backend-typecheck:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hop\n  full-test-summary:\n',
   );
   const result = await runFixture(EMPTY_WORKFLOW, (rootDir) =>
     writeFile(path.join(rootDir, '.github/workflows/test.yml'), workflow));
   assert.equal(result.findings.length, 0);
-  assert.match(result.errors.join('\n'), /full-backend-tests is folded into full-test-summary/);
+  const errors = result.errors.join('\n');
+  assert.match(errors, /full-backend-tests is folded into full-test-summary/);
+  assert.match(errors, /full-backend-typecheck is packed into full-fast-checks/);
 }
 
 async function assertBlocksRenamedTestSuiteWorkflow() {

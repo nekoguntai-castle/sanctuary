@@ -422,68 +422,14 @@ jobs:
         id: node_toolchain
         uses: ./.github/actions/setup-node-toolchain
 
-      - name: Check lockfile peer resolution
-        id: lockfile_peer_resolution
-        if: needs.determine-scope.outputs.run_dependency_audit == 'true'
+      - name: Restore actionlint binary cache
+        id: cache-actionlint
+        if: needs.determine-scope.outputs.run_workflow_quality == 'true'
         continue-on-error: true
-        run: |
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/lockfile-peer-resolution.log" bash -euo pipefail <<'QUALITY_LOCKFILE_PEER'
-          scripts/ci/run-in-isolated-workspace.sh lockfile-peer-resolution bash -euo pipefail <<'PEER_SUBJECT'
-          mkdir -p .tmp/npm-cache
-          npm_config_cache="$PWD/.tmp/npm-cache" bash scripts/quality/check-lockfile-peer-resolution.sh
-          PEER_SUBJECT
-          QUALITY_LOCKFILE_PEER
-
-      - name: Check npm deprecation inventory
-        id: npm_deprecations
-        if: needs.determine-scope.outputs.run_dependency_audit == 'true'
-        continue-on-error: true
-        run: |
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/npm-deprecations.log" bash -euo pipefail <<'QUALITY_NPM_DEPRECATIONS'
-          scripts/ci/run-in-isolated-workspace.sh npm-deprecations bash -euo pipefail <<'DEPRECATION_SUBJECT'
-          source scripts/ci/redactor.sh
-          mkdir -p .tmp/npm-cache
-          install_log="$PWD/.tmp/npm-ci.log"
-          for attempt in 1 2 3; do
-            echo "npm deprecation clean install, attempt $attempt"
-            if npm ci --strict-allow-scripts --ignore-scripts --audit=false --fund=false --cache "$PWD/.tmp/npm-cache" >"$install_log" 2>&1; then
-              break
-            else
-              install_status="$?"
-            fi
-            cat "$install_log"
-            if [ "$attempt" -eq 3 ]; then
-              exit "$install_status"
-            fi
-            sleep $((attempt * 10))
-          done
-          redact_file "$install_log" "$DIAGNOSTIC_DIR/npm-deprecation-install.redacted.txt"
-          node scripts/ci/check-npm-install-scripts.mjs --verify-installed
-          node scripts/ci/check-npm-deprecations.mjs --install-log "$install_log"
-          DEPRECATION_SUBJECT
-          QUALITY_NPM_DEPRECATIONS
-
-      - name: Run npm audit
-        id: npm_audit
-        if: needs.determine-scope.outputs.run_dependency_audit == 'true'
-        continue-on-error: true
-        run: |
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/npm-audit.log" bash -euo pipefail <<'QUALITY_NPM_AUDIT'
-          scripts/ci/run-in-isolated-workspace.sh npm-audit bash -euo pipefail <<'AUDIT_SUBJECT'
-          # One fail-closed policy owns every workspace and standalone lockfile.
-          # Retrying the complete aggregate preserves global exception accounting.
-          for attempt in 1 2 3; do
-            echo "npm audit aggregate gate, attempt $attempt"
-            if node scripts/ci/npm-audit-gate.mjs; then
-              exit 0
-            fi
-            if [ "$attempt" -eq 3 ]; then
-              exit 1
-            fi
-            sleep $((attempt * 10))
-          done
-          AUDIT_SUBJECT
-          QUALITY_NPM_AUDIT
+        uses: ./.github/actions/cache
+        with:
+          path: /tmp/sanctuary-actionlint-bin
+          key: ${{ runner.os }}-${{ runner.arch }}-actionlint-v1-${{ env.ACTIONLINT_VERSION }}-${{ env.ACTIONLINT_LINUX_AMD64_SHA256 }}
 
       - name: Install actionlint + shellcheck
         id: install_actionlint
@@ -492,29 +438,150 @@ jobs:
         continue-on-error: true
         run: |
           ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/install-actionlint-shellcheck.log" bash -euo pipefail <<'QUALITY_INSTALL_ACTIONLINT'
-          curl -fsSL --connect-timeout 20 --max-time 120 --retry 5 --retry-all-errors --retry-delay 5 \
-            -o /tmp/actionlint.tar.gz \
-            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
-          printf '%s  /tmp/actionlint.tar.gz\n' "${ACTIONLINT_LINUX_AMD64_SHA256}" > /tmp/actionlint.sha256
-          sha256sum -c /tmp/actionlint.sha256
-          tar -xzf /tmp/actionlint.tar.gz -C /tmp actionlint
+          if [ -x /tmp/sanctuary-actionlint-bin/actionlint ]; then
+            cp /tmp/sanctuary-actionlint-bin/actionlint /tmp/actionlint
+            chmod +x /tmp/actionlint
+          else
+            curl -fsSL --connect-timeout 20 --max-time 120 --retry 5 --retry-all-errors --retry-delay 5 \
+              -o /tmp/actionlint.tar.gz \
+              "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+            printf '%s  /tmp/actionlint.tar.gz\n' "${ACTIONLINT_LINUX_AMD64_SHA256}" > /tmp/actionlint.sha256
+            sha256sum -c /tmp/actionlint.sha256
+            tar -xzf /tmp/actionlint.tar.gz -C /tmp actionlint
+            mkdir -p /tmp/sanctuary-actionlint-bin
+            cp /tmp/actionlint /tmp/sanctuary-actionlint-bin/actionlint
+          fi
           /tmp/actionlint -version
-          sudo apt-get -qq update
-          sudo apt-get -qq install -y shellcheck
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get -qq update
+            sudo apt-get -qq install -y shellcheck
+          fi
           shellcheck --version
           QUALITY_INSTALL_ACTIONLINT
 
-      - name: Run actionlint
-        id: actionlint
-        if: needs.determine-scope.outputs.run_workflow_quality == 'true' && steps.install_actionlint.outcome == 'success'
-        timeout-minutes: 3
+      - name: Run policy & audit checks in parallel
+        id: policy_checks
         continue-on-error: true
+        env:
+          RUN_DEPENDENCY_AUDIT: ${{ needs.determine-scope.outputs.run_dependency_audit }}
+          RUN_WORKFLOW_QUALITY: ${{ needs.determine-scope.outputs.run_workflow_quality }}
+          INSTALL_ACTIONLINT_OUTCOME: ${{ steps.install_actionlint.outcome }}
         run: |
-          ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/actionlint.log" bash -euo pipefail <<'QUALITY_ACTIONLINT'
-          # Keep ShellCheck error-level analysis while serializing actionlint's
-          # stdin consumers for the pinned Forgejo Podman runner.
-          scripts/ci/run-actionlint.sh
-          QUALITY_ACTIONLINT
+          set -euo pipefail
+          status_dir="$DIAGNOSTIC_DIR/status"
+          mkdir -p "$DIAGNOSTIC_DIR" "$status_dir"
+          for name in lockfile_peer_resolution npm_deprecations npm_audit actionlint; do
+            rm -f "$status_dir/$name.status"
+          done
+
+          pids=()
+
+          if [ "$RUN_DEPENDENCY_AUDIT" = "true" ]; then
+            (
+              rc=0
+              ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/lockfile-peer-resolution.log" bash -euo pipefail <<'QUALITY_LOCKFILE_PEER' || rc=$?
+              scripts/ci/run-in-isolated-workspace.sh lockfile-peer-resolution bash -euo pipefail <<'PEER_SUBJECT'
+              mkdir -p .tmp/npm-cache
+              npm_config_cache="$PWD/.tmp/npm-cache" bash scripts/quality/check-lockfile-peer-resolution.sh
+              PEER_SUBJECT
+              QUALITY_LOCKFILE_PEER
+              printf '%s\n' "$rc" > "$status_dir/lockfile_peer_resolution.status"
+            ) &
+            pids+=("$!")
+
+            (
+              rc=0
+              ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/npm-deprecations.log" bash -euo pipefail <<'QUALITY_NPM_DEPRECATIONS' || rc=$?
+              scripts/ci/run-in-isolated-workspace.sh npm-deprecations bash -euo pipefail <<'DEPRECATION_SUBJECT'
+              source scripts/ci/redactor.sh
+              mkdir -p .tmp/npm-cache
+              install_log="$PWD/.tmp/npm-ci.log"
+              for attempt in 1 2 3; do
+                echo "npm deprecation clean install, attempt $attempt"
+                if npm ci --strict-allow-scripts --ignore-scripts --audit=false --fund=false --cache "$PWD/.tmp/npm-cache" >"$install_log" 2>&1; then
+                  break
+                else
+                  install_status="$?"
+                fi
+                cat "$install_log"
+                if [ "$attempt" -eq 3 ]; then
+                  exit "$install_status"
+                fi
+                sleep $((attempt * 10))
+              done
+              redact_file "$install_log" "$DIAGNOSTIC_DIR/npm-deprecation-install.redacted.txt"
+              node scripts/ci/check-npm-install-scripts.mjs --verify-installed
+              node scripts/ci/check-npm-deprecations.mjs --install-log "$install_log"
+              DEPRECATION_SUBJECT
+              QUALITY_NPM_DEPRECATIONS
+              printf '%s\n' "$rc" > "$status_dir/npm_deprecations.status"
+            ) &
+            pids+=("$!")
+
+            (
+              rc=0
+              ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/npm-audit.log" bash -euo pipefail <<'QUALITY_NPM_AUDIT' || rc=$?
+              scripts/ci/run-in-isolated-workspace.sh npm-audit bash -euo pipefail <<'AUDIT_SUBJECT'
+              # One fail-closed policy owns every workspace and standalone lockfile.
+              # Retrying the complete aggregate preserves global exception accounting.
+              for attempt in 1 2 3; do
+                echo "npm audit aggregate gate, attempt $attempt"
+                if node scripts/ci/npm-audit-gate.mjs; then
+                  exit 0
+                fi
+                if [ "$attempt" -eq 3 ]; then
+                  exit 1
+                fi
+                sleep $((attempt * 10))
+              done
+              AUDIT_SUBJECT
+              QUALITY_NPM_AUDIT
+              printf '%s\n' "$rc" > "$status_dir/npm_audit.status"
+            ) &
+            pids+=("$!")
+          fi
+
+          if [ "$RUN_WORKFLOW_QUALITY" = "true" ] && [ "$INSTALL_ACTIONLINT_OUTCOME" = "success" ]; then
+            (
+              rc=0
+              ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/actionlint.log" bash -euo pipefail <<'QUALITY_ACTIONLINT' || rc=$?
+              # Keep ShellCheck error-level analysis while serializing actionlint's
+              # stdin consumers for the pinned Forgejo Podman runner.
+              scripts/ci/run-actionlint.sh
+              QUALITY_ACTIONLINT
+              printf '%s\n' "$rc" > "$status_dir/actionlint.status"
+            ) &
+            pids+=("$!")
+          fi
+
+          for pid in "${pids[@]}"; do
+            wait "$pid" || true
+          done
+
+          outcome_of() {
+            local name="$1" enabled="$2"
+            if [ "$enabled" != "true" ]; then
+              echo "skipped"
+              return 0
+            fi
+            if [ -f "$status_dir/$name.status" ] && [ "$(cat "$status_dir/$name.status")" = "0" ]; then
+              echo "success"
+            else
+              echo "failure"
+            fi
+          }
+
+          actionlint_enabled=false
+          if [ "$RUN_WORKFLOW_QUALITY" = "true" ] && [ "$INSTALL_ACTIONLINT_OUTCOME" = "success" ]; then
+            actionlint_enabled=true
+          fi
+
+          {
+            echo "lockfile_peer_resolution=$(outcome_of lockfile_peer_resolution "$RUN_DEPENDENCY_AUDIT")"
+            echo "npm_deprecations=$(outcome_of npm_deprecations "$RUN_DEPENDENCY_AUDIT")"
+            echo "npm_audit=$(outcome_of npm_audit "$RUN_DEPENDENCY_AUDIT")"
+            echo "actionlint=$(outcome_of actionlint "$actionlint_enabled")"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Check action runtimes
         id: action_runtime
@@ -534,11 +601,11 @@ jobs:
           RUN_WORKFLOW_QUALITY: ${{ needs.determine-scope.outputs.run_workflow_quality }}
           CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
           NODE_TOOLCHAIN_OUTCOME: ${{ steps.node_toolchain.outcome }}
-          LOCKFILE_PEER_OUTCOME: ${{ steps.lockfile_peer_resolution.outcome }}
-          NPM_DEPRECATIONS_OUTCOME: ${{ steps.npm_deprecations.outcome }}
-          NPM_AUDIT_OUTCOME: ${{ steps.npm_audit.outcome }}
+          LOCKFILE_PEER_OUTCOME: ${{ steps.policy_checks.outputs.lockfile_peer_resolution }}
+          NPM_DEPRECATIONS_OUTCOME: ${{ steps.policy_checks.outputs.npm_deprecations }}
+          NPM_AUDIT_OUTCOME: ${{ steps.policy_checks.outputs.npm_audit }}
           INSTALL_ACTIONLINT_OUTCOME: ${{ steps.install_actionlint.outcome }}
-          ACTIONLINT_OUTCOME: ${{ steps.actionlint.outcome }}
+          ACTIONLINT_OUTCOME: ${{ steps.policy_checks.outputs.actionlint }}
           ACTION_RUNTIME_OUTCOME: ${{ steps.action_runtime.outcome }}
         run: |
           failed=false

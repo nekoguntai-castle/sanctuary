@@ -277,10 +277,9 @@ function inspectFullLaneParallelization(workflow, relativePath, state) {
   // real lane (tasks/ci-speedup-analysis-2026-10-05.md).
   const summaryBody = requireJobBody(workflow, relativePath, state, 'full-test-summary');
   for (const leaf of [
-    'full-backend-typecheck',
+    'full-fast-checks',
     'full-backend-unit-coverage',
     'full-backend-integration-tests',
-    'full-frontend-typechecks',
     'full-frontend-coverage-merge',
     'full-critical-mutation-shards',
   ]) {
@@ -307,13 +306,29 @@ function inspectFullLaneParallelization(workflow, relativePath, state) {
       );
     }
   }
+  for (const unpackedFastJob of [
+    'full-backend-typecheck',
+    'full-frontend-typechecks',
+    'full-gateway-tests',
+    'full-llm-egress-proxy-tests',
+    'full-build-check',
+  ]) {
+    if (extractWorkflowJobBody(workflow, unpackedFastJob)) {
+      addUniqueError(
+        state,
+        `${relativePath}: ${unpackedFastJob} is packed into full-fast-checks; do not reintroduce it as a separate job`,
+      );
+    }
+  }
 }
 
 function inspectFalseFullLaneDependencies(workflow, relativePath, state) {
   const forbiddenNeeds = [
+    ['full-frontend-coverage-merge', 'full-fast-checks'],
     ['full-frontend-coverage-merge', 'full-frontend-typechecks'],
     ['full-llm-egress-proxy-tests', 'full-gateway-tests'],
     ['full-browser-e2e-tests', 'full-critical-mutation-shards'],
+    ['full-fast-checks', 'full-render-e2e-tests'],
     ['full-build-check', 'full-render-e2e-tests'],
     // DIND-era co-residence orderings. Each Playwright lane runs in its own
     // job container under rootless Podman and peaks at 3-5 GiB, so these
@@ -326,8 +341,9 @@ function inspectFalseFullLaneDependencies(workflow, relativePath, state) {
     // (tasks/ci-speedup-analysis-2026-10-05.md).
     ['full-backend-integration-tests', 'full-backend-unit-coverage'],
     ['full-backend-integration-tests', 'full-browser-e2e-tests'],
-    // Typecheck is a fail-fast gate. It still blocks the backend lane through
-    // Full Test Summary; gating coverage on it only delayed it.
+    // Fast checks are a fail-fast gate. They still block the full lane through
+    // Full Test Summary; gating coverage on them only delayed it.
+    ['full-backend-unit-coverage', 'full-fast-checks'],
     ['full-backend-unit-coverage', 'full-backend-typecheck'],
   ];
 

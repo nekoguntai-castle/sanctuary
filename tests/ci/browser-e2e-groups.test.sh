@@ -360,6 +360,31 @@ STUB
     fail "expected 6 remaining groups after skipping 2 completed groups"
   [ "$(wc -l < "$completed_file" | tr -d ' ')" = "8" ] ||
     fail "expected all 8 groups recorded in completed_groups_file after resume"
+
+  # Single work-stealing pass mode: auth-wallet-live runs first (--workers=1),
+  # followed by one mocked pass (--workers=6) covering all remaining mocked specs.
+  : > "$calls_file"
+  : > "$completed_file"
+  (
+    cd "$fixture_dir"
+    PATH="$fixture_dir/bin:$PATH" \
+      STUB_CALLS_FILE="$calls_file" \
+      SANCTUARY_CLEANUP_COORDINATED=1 \
+      BROWSER_E2E_API_URL='http://localhost:3001/api/v1' \
+      SANCTUARY_PLAYWRIGHT_WS_ENDPOINT='ws://127.0.0.1:43123/token' \
+      SANCTUARY_BROWSER_E2E_SINGLE_MOCKED_PASS=1 \
+      SANCTUARY_BROWSER_E2E_MOCKED_TOTAL_WORKERS=6 \
+      SANCTUARY_BROWSER_E2E_COMPLETED_GROUPS_FILE="$completed_file" \
+      bash scripts/ci/run-browser-e2e-subject.sh --run-groups
+  ) >/dev/null
+  [ "$(wc -l < "$calls_file" | tr -d ' ')" = "3" ] ||
+    fail "expected 3 invocations (2 fixture live groups + 1 single mocked pass), got: $(cat "$calls_file")"
+  grep -Eq '^LABEL=browser-flow E2E auth-wallet-live .*--workers=1 ' "$calls_file" ||
+    fail "single-pass mode did not isolate auth-wallet-live with --workers=1"
+  grep -Eq '^LABEL=browser-flow mocked E2E .*--workers=6 .*tests/e2e/admin-operations\.spec\.ts' "$calls_file" ||
+    fail "single-pass mode did not run consolidated mocked pass with --workers=6"
+  [ "$(wc -l < "$completed_file" | tr -d ' ')" = "8" ] ||
+    fail "single-pass mode must record all 8 completed groups"
 }
 
 main() {

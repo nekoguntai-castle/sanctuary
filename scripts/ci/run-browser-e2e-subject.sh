@@ -123,6 +123,42 @@ run_browser_e2e_groups() {
 
   mapfile -t mocked_groups < <(order_mocked_groups "${raw_mocked_groups[@]}")
 
+  # Single work-stealing pass for all route-mocked specs eliminates 6x
+  # Playwright cold starts and per-group straggler imbalance.
+  if [ "${SANCTUARY_BROWSER_E2E_SINGLE_MOCKED_PASS:-0}" = "1" ] && [ "${#mocked_groups[@]}" -gt 1 ]; then
+    local mocked_total_workers="${SANCTUARY_BROWSER_E2E_MOCKED_TOTAL_WORKERS:-6}"
+    if [[ ! "$mocked_total_workers" =~ ^[1-9][0-9]*$ ]]; then
+      echo "SANCTUARY_BROWSER_E2E_MOCKED_TOTAL_WORKERS must be a positive integer (got: $mocked_total_workers)" >&2
+      return 1
+    fi
+    local -a all_mocked_specs=()
+    local -a group_specs=()
+    for browser_group in "${mocked_groups[@]}"; do
+      mapfile -t group_specs < <("$SCRIPT_DIR/browser-e2e-groups.sh" "$browser_group")
+      all_mocked_specs+=("${group_specs[@]}")
+    done
+    echo "::group::Browser E2E mocked-all (${#all_mocked_specs[@]} specs, workers=${mocked_total_workers})"
+    printf 'Running %s route-mocked browser-flow E2E specs in a single work-stealing pass (workers=%s):\n' \
+      "${#all_mocked_specs[@]}" "$mocked_total_workers"
+    printf '  %s\n' "${all_mocked_specs[@]}"
+    VITE_API_URL="${BROWSER_E2E_API_URL:?}" \
+      PLAYWRIGHT_TIMING_OUTPUT_DIR="$timing_root/mocked-all" \
+      PLAYWRIGHT_OUTPUT_DIR="$PROJECT_ROOT/test-results/mocked-all" \
+      PLAYWRIGHT_HTML_REPORT="$PROJECT_ROOT/playwright-report/mocked-all" \
+      PLAYWRIGHT_JUNIT_OUTPUT_FILE="$PROJECT_ROOT/test-results/mocked-all/playwright-results.xml" \
+      "$SCRIPT_DIR/retry-playwright-infrastructure-failure.sh" "browser-flow mocked E2E" \
+        "$SCRIPT_DIR/time-command.sh" "browser-flow mocked E2E" \
+        node "$SCRIPT_DIR/run-sandboxed-playwright.mjs" -- \
+        npx playwright test --config config/tooling/playwright.config.ts --project=chromium "--workers=${mocked_total_workers}" "${all_mocked_specs[@]}"
+    if [ -n "$completed_groups_file" ]; then
+      for browser_group in "${mocked_groups[@]}"; do
+        printf '%s\n' "$browser_group" >> "$completed_groups_file"
+      done
+    fi
+    echo '::endgroup::'
+    return 0
+  fi
+
   if [ "$mocked_group_concurrency" -eq 1 ] || [ "${#mocked_groups[@]}" -eq 1 ]; then
     for browser_group in "${mocked_groups[@]}"; do
       echo "::group::Browser E2E ${browser_group}"

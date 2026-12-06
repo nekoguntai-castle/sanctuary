@@ -92,6 +92,29 @@ restore_docs_node_modules() {
   return 0
 }
 
+run_core_foreground_checks() {
+  run_logged lint-diagrams npm run arch:lint || return $?
+  run_logged runtime-boundaries npm run check:architecture-boundaries || return $?
+  run_logged wallet-sync-lifecycle-contract bash -euo pipefail -c \
+    'npm run check:wallet-sync-lifecycle-contract && node --test tests/ci/check-wallet-sync-lifecycle-contract.test.mjs' || return $?
+  run_logged wallet-sync-mutation-boundaries bash -euo pipefail -c \
+    'npm run check:wallet-sync-mutation-boundaries && node --test tests/ci/check-wallet-sync-mutation-boundaries.test.mjs' || return $?
+  run_logged prisma-imports npm --workspace server run check:prisma-imports || return $?
+  run_logged server-cycle-baseline npm run check:server-cycle-baseline || return $?
+  if [[ $(ci_event_name) == pull_request ]]; then
+    node scripts/architecture/detect-drift.mjs "${SANCTUARY_ARCHITECTURE_BASE_SHA:?base SHA is required}" || return $?
+  fi
+  run_locked_retry dependency-graphs 'architecture dependency graphs' npm run arch:graphs || return $?
+  run_locked_retry call-graphs 'architecture call graphs' npm run arch:calls || return $?
+  run_logged stale-generated-graphs bash -euo pipefail -c '
+    if ! git diff --exit-code -- docs/architecture/generated; then
+      echo "::error::Generated architecture graphs are stale. Run npm run arch:graphs and npm run arch:calls locally and commit the result."
+      git diff -- docs/architecture/generated/ | head -300
+      exit 1
+    fi
+  ' || return $?
+}
+
 run_core_checks() {
   if restore_core_node_modules; then
     run_logged install-dependencies echo "architecture: workspace node_modules cache hit; skipping root npm ci"
@@ -101,28 +124,21 @@ run_core_checks() {
     run_locked_retry install-dependencies 'root npm ci' npm ci --strict-allow-scripts \
       --audit=false --fund=false --cache "$WORKSPACE/.npm-cache/root"
   fi
-  run_logged lint-diagrams npm run arch:lint
-  run_logged runtime-boundaries npm run check:architecture-boundaries
-  run_logged wallet-sync-lifecycle-contract bash -euo pipefail -c \
-    'npm run check:wallet-sync-lifecycle-contract && node --test tests/ci/check-wallet-sync-lifecycle-contract.test.mjs'
-  run_logged wallet-sync-mutation-boundaries bash -euo pipefail -c \
-    'npm run check:wallet-sync-mutation-boundaries && node --test tests/ci/check-wallet-sync-mutation-boundaries.test.mjs'
+  # Run the slow read-only ownership suite (~40s) concurrently with the
+  # remaining read-only boundary, cycle, and graph generation checks.
   run_logged resource-ownership-contract bash -euo pipefail -c \
-    'npm run check:resource-ownership-contract && npm run test:ownership'
-  run_logged prisma-imports npm --workspace server run check:prisma-imports
-  run_logged server-cycle-baseline npm run check:server-cycle-baseline
-  if [[ $(ci_event_name) == pull_request ]]; then
-    node scripts/architecture/detect-drift.mjs "${SANCTUARY_ARCHITECTURE_BASE_SHA:?base SHA is required}"
+    'npm run check:resource-ownership-contract && npm run test:ownership' &
+  local ownership_pid=$!
+
+  local core_status=0
+  run_core_foreground_checks || core_status=$?
+
+  local ownership_status=0
+  wait "$ownership_pid" || ownership_status=$?
+  if [ "$core_status" -ne 0 ]; then
+    return "$core_status"
   fi
-  run_locked_retry dependency-graphs 'architecture dependency graphs' npm run arch:graphs
-  run_locked_retry call-graphs 'architecture call graphs' npm run arch:calls
-  run_logged stale-generated-graphs bash -euo pipefail -c '
-    if ! git diff --exit-code -- docs/architecture/generated; then
-      echo "::error::Generated architecture graphs are stale. Run npm run arch:graphs and npm run arch:calls locally and commit the result."
-      git diff -- docs/architecture/generated/ | head -300
-      exit 1
-    fi
-  '
+  return "$ownership_status"
 }
 
 run_docs_checks() {
