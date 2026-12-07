@@ -480,11 +480,11 @@ jobs:
             (
               rc=0
               ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/lockfile-peer-resolution.log" bash -euo pipefail <<'QUALITY_LOCKFILE_PEER' || rc=$?
-              scripts/ci/run-in-isolated-workspace.sh lockfile-peer-resolution bash -euo pipefail <<'PEER_SUBJECT'
-              mkdir -p .tmp/npm-cache
-              npm_config_cache="$PWD/.tmp/npm-cache" bash scripts/quality/check-lockfile-peer-resolution.sh
-              PEER_SUBJECT
-              QUALITY_LOCKFILE_PEER
+          scripts/ci/run-in-isolated-workspace.sh lockfile-peer-resolution bash -euo pipefail <<'PEER_SUBJECT'
+          mkdir -p .tmp/npm-cache
+          npm_config_cache="$PWD/.tmp/npm-cache" bash scripts/quality/check-lockfile-peer-resolution.sh
+          PEER_SUBJECT
+          QUALITY_LOCKFILE_PEER
               printf '%s\n' "$rc" > "$status_dir/lockfile_peer_resolution.status"
             ) &
             pids+=("$!")
@@ -492,28 +492,28 @@ jobs:
             (
               rc=0
               ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/npm-deprecations.log" bash -euo pipefail <<'QUALITY_NPM_DEPRECATIONS' || rc=$?
-              scripts/ci/run-in-isolated-workspace.sh npm-deprecations bash -euo pipefail <<'DEPRECATION_SUBJECT'
-              source scripts/ci/redactor.sh
-              mkdir -p .tmp/npm-cache
-              install_log="$PWD/.tmp/npm-ci.log"
-              for attempt in 1 2 3; do
-                echo "npm deprecation clean install, attempt $attempt"
-                if npm ci --strict-allow-scripts --ignore-scripts --audit=false --fund=false --cache "$PWD/.tmp/npm-cache" >"$install_log" 2>&1; then
-                  break
-                else
-                  install_status="$?"
-                fi
-                cat "$install_log"
-                if [ "$attempt" -eq 3 ]; then
-                  exit "$install_status"
-                fi
-                sleep $((attempt * 10))
-              done
-              redact_file "$install_log" "$DIAGNOSTIC_DIR/npm-deprecation-install.redacted.txt"
-              node scripts/ci/check-npm-install-scripts.mjs --verify-installed
-              node scripts/ci/check-npm-deprecations.mjs --install-log "$install_log"
-              DEPRECATION_SUBJECT
-              QUALITY_NPM_DEPRECATIONS
+          scripts/ci/run-in-isolated-workspace.sh npm-deprecations bash -euo pipefail <<'DEPRECATION_SUBJECT'
+          source scripts/ci/redactor.sh
+          mkdir -p .tmp/npm-cache
+          install_log="$PWD/.tmp/npm-ci.log"
+          for attempt in 1 2 3; do
+            echo "npm deprecation clean install, attempt $attempt"
+            if npm ci --strict-allow-scripts --ignore-scripts --audit=false --fund=false --cache "$PWD/.tmp/npm-cache" >"$install_log" 2>&1; then
+              break
+            else
+              install_status="$?"
+            fi
+            cat "$install_log"
+            if [ "$attempt" -eq 3 ]; then
+              exit "$install_status"
+            fi
+            sleep $((attempt * 10))
+          done
+          redact_file "$install_log" "$DIAGNOSTIC_DIR/npm-deprecation-install.redacted.txt"
+          node scripts/ci/check-npm-install-scripts.mjs --verify-installed
+          node scripts/ci/check-npm-deprecations.mjs --install-log "$install_log"
+          DEPRECATION_SUBJECT
+          QUALITY_NPM_DEPRECATIONS
               printf '%s\n' "$rc" > "$status_dir/npm_deprecations.status"
             ) &
             pids+=("$!")
@@ -521,21 +521,21 @@ jobs:
             (
               rc=0
               ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/npm-audit.log" bash -euo pipefail <<'QUALITY_NPM_AUDIT' || rc=$?
-              scripts/ci/run-in-isolated-workspace.sh npm-audit bash -euo pipefail <<'AUDIT_SUBJECT'
-              # One fail-closed policy owns every workspace and standalone lockfile.
-              # Retrying the complete aggregate preserves global exception accounting.
-              for attempt in 1 2 3; do
-                echo "npm audit aggregate gate, attempt $attempt"
-                if node scripts/ci/npm-audit-gate.mjs; then
-                  exit 0
-                fi
-                if [ "$attempt" -eq 3 ]; then
-                  exit 1
-                fi
-                sleep $((attempt * 10))
-              done
-              AUDIT_SUBJECT
-              QUALITY_NPM_AUDIT
+          scripts/ci/run-in-isolated-workspace.sh npm-audit bash -euo pipefail <<'AUDIT_SUBJECT'
+          # One fail-closed policy owns every workspace and standalone lockfile.
+          # Retrying the complete aggregate preserves global exception accounting.
+          for attempt in 1 2 3; do
+            echo "npm audit aggregate gate, attempt $attempt"
+            if node scripts/ci/npm-audit-gate.mjs; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            sleep $((attempt * 10))
+          done
+          AUDIT_SUBJECT
+          QUALITY_NPM_AUDIT
               printf '%s\n' "$rc" > "$status_dir/npm_audit.status"
             ) &
             pids+=("$!")
@@ -545,10 +545,10 @@ jobs:
             (
               rc=0
               ${{ github.workspace }}/scripts/ci/run-with-log.sh "$DIAGNOSTIC_DIR/actionlint.log" bash -euo pipefail <<'QUALITY_ACTIONLINT' || rc=$?
-              # Keep ShellCheck error-level analysis while serializing actionlint's
-              # stdin consumers for the pinned Forgejo Podman runner.
-              scripts/ci/run-actionlint.sh
-              QUALITY_ACTIONLINT
+          # Keep ShellCheck error-level analysis while serializing actionlint's
+          # stdin consumers for the pinned Forgejo Podman runner.
+          scripts/ci/run-actionlint.sh
+          QUALITY_ACTIONLINT
               printf '%s\n' "$rc" > "$status_dir/actionlint.status"
             ) &
             pids+=("$!")
