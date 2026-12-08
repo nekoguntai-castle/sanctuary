@@ -172,10 +172,16 @@ describe('README.md Links', () => {
 
   it('does not rebuild images for log-level or port-only reconfiguration', () => {
     const operatorCompose = './scripts/ownership/' + 'run-operator-compose.sh';
-    const logLevelRestart =
-      /^LOG_LEVEL=(?:debug|info|warn|error) \.\/scripts\/ownership\/run-operator-compose\.sh up --no-build$/gm;
+    // The wrapper and start.sh load the environment file after the shell, so a
+    // KEY=value prefix on the command line is replaced by the file's value. The
+    // README must send the operator to the file, never show a prefixed command.
+    const shellPrefixedSetting =
+      /^(?:LOG_LEVEL|HTTPS_PORT|HTTP_PORT|GATEWAY_PORT|BITCOIN_NETWORK)=\S+ .*\.\/(?:start\.sh|scripts\/ownership\/run-operator-compose\.sh)/gm;
 
-    expect(templateContent.match(logLevelRestart)).toHaveLength(4);
+    expect(templateContent.match(shellPrefixedSetting)).toBeNull();
+    expect(templateContent).toContain(
+      `#   LOG_LEVEL=error   errors only\n\n${operatorCompose} up -d --no-build\n`
+    );
     expect(templateContent).toContain(
       `${operatorCompose} up -d --no-build\n\`\`\`\n\n## Development`
     );
