@@ -13,6 +13,7 @@ import {
 } from '../ai/providerCredentials';
 import type { BackupRecord } from './types';
 import { redactWebhookDiagnosticHeaders } from '../webhooks/diagnostics';
+import { getTwoFactorState } from '../twoFactorState';
 import {
   isOperationalSystemSettingKey,
   STALE_WALLET_SCHEDULE_FORBIDDEN_KEY,
@@ -62,7 +63,8 @@ export function processUserRecords(
   return records.map(record => {
     const sessionInvalidated = invalidateUserSessions(record, currentSessionVersions);
     const telegramDisabled = disableTelegramCredentials(sessionInvalidated, warnings);
-    return disableUndecryptableTwoFactor(telegramDisabled, warnings);
+    const decryptableTwoFactor = disableUndecryptableTwoFactor(telegramDisabled, warnings);
+    return disableSecretlessTwoFactor(decryptableTwoFactor, warnings);
   });
 }
 
@@ -386,6 +388,28 @@ function disableUndecryptableTwoFactor(record: BackupRecord, warnings: string[])
       twoFactorBackupCodes: null,
     };
   }
+}
+
+/**
+ * A backup row with 2FA enabled but no secret claims a second factor that can
+ * never be checked. Restore it disabled, like an undecryptable secret, so the
+ * imported row is in a defined state and the operator is told.
+ */
+function disableSecretlessTwoFactor(record: BackupRecord, warnings: string[]): BackupRecord {
+  const state = getTwoFactorState({
+    twoFactorEnabled: record.twoFactorEnabled === true,
+    twoFactorSecret: typeof record.twoFactorSecret === 'string' ? record.twoFactorSecret : null,
+  });
+  if (state !== 'corrupt') return record;
+  warnings.push(
+    `2FA for user "${record.username}" could not be restored (enabled without a secret). User will need to re-setup 2FA.`
+  );
+  return {
+    ...record,
+    twoFactorEnabled: false,
+    twoFactorSecret: null,
+    twoFactorBackupCodes: null,
+  };
 }
 
 function disableAIProviderCredentialRecord(

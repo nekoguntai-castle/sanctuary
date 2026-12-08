@@ -614,6 +614,96 @@ export function registerAuthRegistrationLoginTests(): void {
       expect(response.body.tempToken).toBeDefined();
     });
 
+    it.each([
+      ['null', null],
+      ['missing', undefined],
+      ['empty', ''],
+    ])('fails closed when 2FA is enabled but the secret is %s', async (_label, twoFactorSecret) => {
+      const { auditService } = await import('../../../../src/services/auditService');
+      const { createRefreshToken } = await import('../../../../src/services/refreshTokenService');
+      vi.mocked(auditService.log).mockClear();
+      vi.mocked(createRefreshToken).mockClear();
+      const correctPassword = 'CorrectPassword123!';
+
+      mockPrismaClient.user.findUnique.mockResolvedValue({
+        id: 'user-id',
+        username: 'testuser',
+        email: 'test@example.com',
+        emailVerified: true,
+        password: await hashPassword(correctPassword),
+        isAdmin: true,
+        sessionVersion: 0,
+        twoFactorEnabled: true,
+        twoFactorSecret,
+        twoFactorBackupCodes: '[]',
+      });
+      mockPrismaClient.systemSetting.findUnique.mockResolvedValue(null);
+
+      const response = await request(app)
+        .post('/api/v1/auth/login')
+        .send({ username: 'testuser', password: correctPassword });
+
+      // No session, no 2FA challenge, and no session cookies.
+      expect(response.status).toBe(403);
+      expect(response.body).toEqual({
+        error: 'Two-Factor Authentication Unavailable',
+        message: 'Two-factor authentication for this account is in an invalid state. Ask an administrator to reset it.',
+      });
+      expect(response.body.requires2FA).toBeUndefined();
+      expect(response.body.tempToken).toBeUndefined();
+      expect(response.headers['set-cookie']).toBeUndefined();
+      expect(createRefreshToken).not.toHaveBeenCalled();
+      expect(auditService.log).toHaveBeenCalledTimes(1);
+      expect(auditService.log).toHaveBeenCalledWith(expect.objectContaining({
+        userId: 'user-id',
+        action: 'LOGIN_FAILED',
+        success: false,
+        errorMsg: 'Two-factor state invalid: enabled without a secret',
+      }));
+    });
+
+    it('does not reveal the invalid 2FA state to a caller with the wrong password', async () => {
+      mockPrismaClient.user.findUnique.mockResolvedValue({
+        id: 'user-id',
+        username: 'testuser',
+        password: await hashPassword('CorrectPassword123!'),
+        twoFactorEnabled: true,
+        twoFactorSecret: null,
+      });
+
+      const response = await request(app)
+        .post('/api/v1/auth/login')
+        .send({ username: 'testuser', password: 'WrongPassword123!' });
+
+      expect(response.status).toBe(401);
+      expect(response.body.message).toContain('Invalid username or password');
+    });
+
+    it('logs in with password alone while 2FA setup is pending (secret stored, not enabled)', async () => {
+      const correctPassword = 'CorrectPassword123!';
+      mockPrismaClient.user.findUnique.mockResolvedValue({
+        id: 'user-id',
+        username: 'testuser',
+        email: 'test@example.com',
+        emailVerified: true,
+        password: await hashPassword(correctPassword),
+        isAdmin: false,
+        sessionVersion: 0,
+        twoFactorEnabled: false,
+        twoFactorSecret: 'PENDINGSETUPSECRET',
+        preferences: null,
+      });
+      mockPrismaClient.systemSetting.findUnique.mockResolvedValue(null);
+
+      const response = await request(app)
+        .post('/api/v1/auth/login')
+        .send({ username: 'testuser', password: correctPassword });
+
+      expect(response.status).toBe(200);
+      expect(response.body.requires2FA).toBeUndefined();
+      expect(response.body.user).toMatchObject({ id: 'user-id', twoFactorEnabled: false });
+    });
+
     it('should return token on successful login', async () => {
       const correctPassword = 'CorrectPassword123!';
       const hashedPassword = await hashPassword(correctPassword);

@@ -13,6 +13,7 @@ import { normalizeEmail } from '../../utils/email';
 import { hashPassword, verifyPassword, validatePasswordStrength } from '../../utils/password';
 import { generate2FAToken } from '../../utils/jwt';
 import { auditService, AuditAction, AuditCategory, getClientInfo } from '../../services/auditService';
+import { getTwoFactorState } from '../../services/twoFactorState';
 import { SystemSettingSchemas } from '../../utils/safeJson';
 import { isUsingInitialPassword } from './password';
 import { isValidEmail } from '../../utils/validators';
@@ -274,8 +275,33 @@ export function createLoginRouter(
       });
     }
 
-    // Check if 2FA is enabled
-    if (user.twoFactorEnabled && user.twoFactorSecret) {
+    const twoFactorState = getTwoFactorState(user);
+
+    // 2FA is switched on but its secret is gone: the second factor cannot be
+    // checked, so fail closed instead of falling back to password-only login.
+    // Reached only with a correct password, like the email-verification block
+    // above, so it tells an unauthenticated caller nothing new.
+    if (twoFactorState === 'corrupt') {
+      log.error('Login blocked - 2FA enabled without a secret; reset with scripts/reset-user-2fa.sh', { userId: user.id });
+      const { ipAddress, userAgent } = getClientInfo(req);
+      await auditService.log({
+        userId: user.id,
+        username: user.username,
+        action: AuditAction.LOGIN_FAILED,
+        category: AuditCategory.AUTH,
+        ipAddress,
+        userAgent,
+        success: false,
+        errorMsg: 'Two-factor state invalid: enabled without a secret',
+      });
+
+      return res.status(403).json({
+        error: 'Two-Factor Authentication Unavailable',
+        message: 'Two-factor authentication for this account is in an invalid state. Ask an administrator to reset it.',
+      });
+    }
+
+    if (twoFactorState === 'on') {
       // Check if using initial password before creating temp token
       const usingDefaultPassword = await isUsingInitialPassword(user.id);
 

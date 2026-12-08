@@ -8,6 +8,7 @@ import { Router } from 'express';
 import { userRepository } from '../../../repositories';
 import { verifyPassword } from '../../../utils/password';
 import * as twoFactorService from '../../../services/twoFactorService';
+import { hasActiveTwoFactor, isTwoFactorSwitchedOn } from '../../../services/twoFactorState';
 import { verifyAndConsumeTotp } from './consumeVerifiedTotp';
 import { auditService, AuditAction, AuditCategory } from '../../../services/auditService';
 import { authenticate, requireAuthenticatedUser } from '../../../middleware/auth';
@@ -42,7 +43,7 @@ export function createManagementRouter(): Router {
       throw new NotFoundError('User not found');
     }
 
-    if (!user.twoFactorEnabled) {
+    if (!isTwoFactorSwitchedOn(user)) {
       throw new InvalidInputError('2FA is not enabled');
     }
 
@@ -103,7 +104,7 @@ export function createManagementRouter(): Router {
       throw new StepUpCredentialInvalidError();
     }
 
-    if (!user.twoFactorEnabled) {
+    if (!isTwoFactorSwitchedOn(user)) {
       throw new InvalidInputError('2FA is not enabled');
     }
 
@@ -125,7 +126,7 @@ export function createManagementRouter(): Router {
       throw new NotFoundError('User not found');
     }
 
-    if (!user.twoFactorEnabled || !user.twoFactorSecret) {
+    if (!hasActiveTwoFactor(user)) {
       throw new InvalidInputError('2FA is not enabled');
     }
 
