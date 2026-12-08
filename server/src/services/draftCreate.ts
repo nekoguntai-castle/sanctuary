@@ -177,7 +177,7 @@ const createDraftRecord = async (
     signedPsbtBase64: initialSigningState.signedPsbtBase64,
     signedDeviceIds: initialSigningState.signedDeviceIds,
     status: initialSigningState.status,
-    approvalStatus: requiresApproval(data) ? 'pending' : undefined,
+    approvalStatus: requiresApproval(data) ? 'pending' as const : undefined,
     inputPaths: data.inputPaths || [],
     signingIntentId: data.intentId,
     signingIntentDigest: data.intentDigest,

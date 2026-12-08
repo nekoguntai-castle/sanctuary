@@ -14,6 +14,7 @@ import {
   BROADCASTED_DRAFT_STATUS,
   type DraftLifecycleStatus,
   type DraftStatus,
+  type ApprovalStatus,
 } from '@sanctuary/shared/constants/drafts';
 import { buildWalletAccessWhere } from './accessControl';
 import { RESOLVED_APPROVAL_STATUSES } from './approvalStatuses';
@@ -50,7 +51,7 @@ export interface CreateDraftInput {
   signedPsbtBase64?: string | null;
   signedDeviceIds?: string[];
   status?: DraftStatus;
-  approvalStatus?: string;
+  approvalStatus?: ApprovalStatus;
   fee: bigint;
   totalInput: bigint;
   totalOutput: bigint;
@@ -82,7 +83,7 @@ export type DraftDbClient = Pick<typeof prisma, 'draftTransaction'>;
 
 export interface UpdateApprovalStatusOptions {
   /** Allowed current approvalStatus values for atomic compare-and-swap. */
-  allowedFrom?: readonly string[];
+  allowedFrom?: readonly ApprovalStatus[];
   /** Optional approver user ID recorded when transitioning to `'approved'`. */
   approvedBy?: string | null;
   /** Optional transaction client. */
@@ -461,7 +462,7 @@ function isDraftDbClient(
  */
 export async function updateApprovalStatus(
   draftId: string,
-  approvalStatus: string,
+  approvalStatus: ApprovalStatus,
   optionsOrClient?: DraftDbClient | UpdateApprovalStatusOptions
 ): Promise<boolean> {
   const options: UpdateApprovalStatusOptions = isDraftDbClient(optionsOrClient)

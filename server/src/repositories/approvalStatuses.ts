@@ -5,6 +5,6 @@
  * Lives in the
  * repository layer because repositories may not import service runtime code.
  */
-import type { ApprovalStatus } from '../services/vaultPolicy/types';
+import type { ApprovalStatus } from '@sanctuary/shared/constants/drafts';
 
 export const RESOLVED_APPROVAL_STATUSES: readonly ApprovalStatus[] = ['rejected', 'vetoed', 'expired'];
