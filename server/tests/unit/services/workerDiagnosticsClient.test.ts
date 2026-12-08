@@ -275,6 +275,7 @@ describe('worker diagnostics client', () => {
       .mockResolvedValueOnce(new Response('', { status: 400 }))
       .mockResolvedValueOnce(new Response('', { status: 400 }))
       .mockResolvedValueOnce(new Response('', { status: 400 }))
+      .mockResolvedValueOnce(new Response('', { status: 400 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({
         ...snapshot,
         privateDetail: 'must-not-accept',
@@ -283,6 +284,8 @@ describe('worker diagnostics client', () => {
     await expect(requestWorkerDiagnostics({ ...options, fetchImpl })).resolves.toEqual({
       status: 'unsupported',
     });
+    // Every richer attempt was refused, so the rejected body was the bare one.
+    expect(fetchImpl).toHaveBeenCalledTimes(5);
   });
 
   it('rejects an invalid success payload as unsupported', async () => {
