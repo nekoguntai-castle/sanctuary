@@ -576,7 +576,8 @@ describe('Health API', () => {
       const response = await request(app).get('/api/v1/health');
 
       expect(response.body.components.electrum.status).toBe('healthy');
-      expect(response.body.components.electrum.message).toBe('No circuit breaker registered');
+      expect(response.body.components.electrum.message).toBe('No circuit breaker registered in the API process');
+      expect(response.body.components.electrum.details).toEqual({ scope: 'api-process' });
     });
 
     it('should return unhealthy when electrum circuit is open', async () => {
@@ -595,6 +596,7 @@ describe('Health API', () => {
       expect(response.body.components.electrum.status).toBe('unhealthy');
       expect(response.body.components.electrum.message).toBe('Circuit open - service unavailable');
       expect(response.body.components.electrum.details.failures).toBe(5);
+      expect(response.body.components.electrum.details.scope).toBe('api-process');
     });
 
     it('should return degraded when electrum circuit is half-open', async () => {
@@ -611,6 +613,7 @@ describe('Health API', () => {
 
       expect(response.body.components.electrum.status).toBe('degraded');
       expect(response.body.components.electrum.message).toBe('Circuit half-open - recovering');
+      expect(response.body.components.electrum.details.scope).toBe('api-process');
     });
 
     it('reports the worst electrum breaker regardless of registration order', async () => {
@@ -659,6 +662,7 @@ describe('Health API', () => {
 
       expect(response.body.components.electrum.status).toBe('healthy');
       expect(response.body.components.electrum.details.totalRequests).toBe(200);
+      expect(response.body.components.electrum.details.scope).toBe('api-process');
     });
   });
 

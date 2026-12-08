@@ -67,9 +67,12 @@ export function registerOpenApiAdminOpsTests() {
       });
     expect(openApiSpec.components.schemas.AdminCacheMetricsResponse.required).toEqual([
       'timestamp',
+      'scope',
       'stats',
       'hitRate',
     ]);
+    expect(openApiSpec.components.schemas.AdminCacheMetricsResponse.properties.scope)
+      .toEqual({ type: 'string', enum: ['api-process'] });
     expect(openApiSpec.components.schemas.AdminCacheStats).toHaveProperty('additionalProperties', true);
 
     expect(openApiSpec.paths['/admin/websocket/stats'].get.responses[200].content['application/json'].schema)

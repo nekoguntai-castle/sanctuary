@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Gateway: `GET /status` reports each push provider as `absent`, `valid` or `invalid` (with a reason), the backend link as `disabled`, `connecting`, `authenticated` or `auth_failed`, and the time of the last backend event (to callers inside the container only). `/info` reports the real gateway version instead of `0.1.0`. `/health` is unchanged. A push credential file that is present but invalid (a directory, unreadable, or not a JSON object) is logged at error at startup; the gateway still starts.
+- Diagnostics read from the API process's memory say so. `GET /api/v1/health` `components.electrum.details.scope`, `GET /api/v1/admin/metrics/cache` `scope` and the support package's Telegram collector (`circuitBreakerScope`, `circuitBreakerNote`) are labelled `api-process`. The Electrum message when the API holds no breaker is now `No circuit breaker registered in the API process`.
 
 ## [0.9.2] - 2026-11-21
 

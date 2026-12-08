@@ -291,6 +291,7 @@ Alerts:
 Immediate triage:
 
 - Open Grafana Electrum Pool dashboard.
+- Do not read the API's `GET /api/v1/health` `components.electrum` as the worker's state. It reports the API process's Electrum breakers only (`details.scope: api-process`); `No circuit breaker registered in the API process` means the API has not opened a pool, not that sync is healthy. The worker's breakers are in the support package's `notificationWorker` collector (`value.circuitBreakers`).
 - Check worker logs for connection failures, timeout messages, subscription churn, and server-specific failures.
 - Identify whether all servers are failing or only a subset.
 
@@ -328,6 +329,7 @@ Alert:
 Immediate triage:
 
 - Open Grafana Cache Efficiency dashboard.
+- `GET /api/v1/admin/metrics/cache` returns the API process's counters only (`scope: api-process`). The worker keeps its own cache.
 - Check whether the drop started after deploy, restart, Redis issue, or a workload shift.
 - Confirm Redis is healthy.
 

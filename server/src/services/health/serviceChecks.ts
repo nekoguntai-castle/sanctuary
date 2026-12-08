@@ -11,12 +11,17 @@ import { createLogger } from '../../utils/logger';
 import { getErrorMessage } from '../../utils/errors';
 import { checkRedisHealth } from '../../infrastructure/redis';
 import { jobQueue } from '../../jobs';
+import { API_PROCESS_SCOPE } from '../../constants/processScope';
 import type { ComponentHealth } from './types';
 
 const log = createLogger('HEALTH:SERVICE');
 
 /**
- * Check Electrum/blockchain service status
+ * Check Electrum/blockchain service status as seen by the API process.
+ *
+ * Breakers are per process. Sync runs in the worker, whose Electrum breakers
+ * are separate, so every result carries `details.scope` and "healthy" here
+ * means only that this process's breakers (if any) are closed.
  */
 export function checkElectrum(): ComponentHealth {
   const breakers = circuitBreakerRegistry.getAllHealth().filter(b => b.name.includes('electrum'));
@@ -24,7 +29,8 @@ export function checkElectrum(): ComponentHealth {
   if (breakers.length === 0) {
     return {
       status: 'healthy',
-      message: 'No circuit breaker registered',
+      message: 'No circuit breaker registered in the API process',
+      details: { scope: API_PROCESS_SCOPE },
     };
   }
 
@@ -40,6 +46,7 @@ export function checkElectrum(): ComponentHealth {
       status: 'unhealthy',
       message: 'Circuit open - service unavailable',
       details: {
+        scope: API_PROCESS_SCOPE,
         failures: electrumBreaker.failures,
         lastFailure: electrumBreaker.lastFailure,
         breakers: breakerSummaries,
@@ -52,6 +59,7 @@ export function checkElectrum(): ComponentHealth {
       status: 'degraded',
       message: 'Circuit half-open - recovering',
       details: {
+        scope: API_PROCESS_SCOPE,
         successes: electrumBreaker.successes,
         breakers: breakerSummaries,
       },
@@ -61,6 +69,7 @@ export function checkElectrum(): ComponentHealth {
   return {
     status: 'healthy',
     details: {
+      scope: API_PROCESS_SCOPE,
       totalRequests: electrumBreaker.totalRequests,
       lastSuccess: electrumBreaker.lastSuccess,
       breakers: breakerSummaries,

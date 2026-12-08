@@ -7,6 +7,7 @@
  */
 
 import { userRepository, walletRepository } from "../../../repositories";
+import { API_PROCESS_SCOPE } from "../../../constants/processScope";
 import { circuitBreakerRegistry } from "../../circuitBreaker";
 import { deadLetterQueue, type DeadLetterEntry } from "../../deadLetterQueue";
 import { registerCollector } from "./registry";
@@ -171,7 +172,10 @@ registerCollector("telegram", async (context: CollectorContext) => {
     }),
   );
 
-  // 6. Circuit breaker status for telegram
+  // 6. Circuit breaker status for telegram, as registered in this (API)
+  // process. Delivery is worker-owned (workerDeliveryTopology), and the
+  // worker's breaker opens and closes independently; it is reported by the
+  // notificationWorker collector, not here.
   const allBreakers = circuitBreakerRegistry.getAllHealth();
   const telegramBreaker = allBreakers.find((b) =>
     b.name.toLowerCase().includes("telegram"),
@@ -179,7 +183,7 @@ registerCollector("telegram", async (context: CollectorContext) => {
 
   if (telegramBreaker?.state === "open") {
     commonIssues.push(
-      "Telegram circuit breaker is OPEN — all notifications are being blocked",
+      "Telegram circuit breaker is OPEN in the API process — Telegram sends made by the API are blocked; worker delivery has its own breaker (see notificationWorker)",
     );
   }
 
@@ -218,6 +222,9 @@ registerCollector("telegram", async (context: CollectorContext) => {
       state: "no-breaker-registered",
       failures: 0,
     },
+    circuitBreakerScope: API_PROCESS_SCOPE,
+    circuitBreakerNote:
+      "API-process breaker only. Telegram delivery runs in the worker; its breaker is in the notificationWorker collector (value.telegram).",
     dlqTelegramEntries: telegramDlqEntries.length,
     dlqNotificationEntries: notificationDlqEntries.length,
     transactionNotificationDlqEntries: transactionNotificationDlqEntries.length,

@@ -223,6 +223,19 @@ describe('telegram collector', () => {
     const result = await getTelegramCollector()(makeContext());
     const issues = (result.diagnostics as any).commonIssues as string[];
     expect(issues.some((i: string) => i.includes('circuit breaker is OPEN'))).toBe(true);
+    // Delivery is worker-owned: an open API breaker must not read as "all
+    // notifications blocked", and must name where it was observed.
+    expect(issues.some((i: string) => i.includes('in the API process'))).toBe(true);
+    expect(issues.some((i: string) => i.includes('all notifications'))).toBe(false);
+  });
+
+  it('labels the circuit breaker with the process it was read from', async () => {
+    mockFindAllWithSelectUsers.mockResolvedValue([]);
+
+    const result = await getTelegramCollector()(makeContext());
+
+    expect(result.circuitBreakerScope).toBe('api-process');
+    expect(result.circuitBreakerNote).toEqual(expect.stringContaining('notificationWorker'));
   });
 
   it('detects DLQ telegram entries', async () => {

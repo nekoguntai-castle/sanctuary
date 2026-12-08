@@ -100,6 +100,7 @@ n_src_agent__collapsed-->n_src_utils__collapsed
 n_src_api__collapsed-->n_src_agent__collapsed
 n_src_api__collapsed-->n_src_assistant__collapsed
 n_src_api__collapsed-->n_src_config__collapsed
+n_src_api__collapsed-->n_src_constants__collapsed
 n_src_api__collapsed-->n_src_constants_ts
 n_src_api__collapsed-->n_src_errors__collapsed
 n_src_api__collapsed-->n_src_mcp__collapsed

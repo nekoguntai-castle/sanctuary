@@ -195,7 +195,7 @@ export const adminOperationsPaths = {
     get: {
       tags: ['Admin'],
       summary: 'Get cache metrics',
-      description: 'Get cache counters and a calculated hit rate for administrative monitoring.',
+      description: 'Get the API process\'s cache counters and a calculated hit rate for administrative monitoring. The worker process keeps a separate cache that is not included.',
       security: bearerAuth,
       responses: {
         200: jsonResponse('Cache metrics', '#/components/schemas/AdminCacheMetricsResponse'),

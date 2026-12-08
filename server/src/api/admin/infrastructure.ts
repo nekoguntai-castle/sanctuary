@@ -20,6 +20,7 @@ import { retryDeadLetterSyncJob } from '../../services/sync/syncDeadLetterRetryA
 import { getWebSocketServer, getRateLimitEvents } from '../../websocket/server';
 import { getErrorMessage } from '../../utils/errors';
 import * as docker from '../../utils/docker';
+import { API_PROCESS_SCOPE } from '../../constants/processScope';
 
 const router = Router();
 const log = createLogger('ADMIN_INFRA:ROUTE');
@@ -92,7 +93,8 @@ router.post('/tor-container/stop', authenticate, requireAdmin, asyncHandler(asyn
 
 /**
  * GET /api/v1/admin/metrics/cache
- * Get cache statistics for monitoring
+ * Get cache statistics for monitoring. The cache counters are this (API)
+ * process's; the worker keeps its own, which `scope` makes explicit.
  */
 router.get('/metrics/cache', authenticate, requireAdmin, asyncHandler(async (_req, res) => {
   const stats = cache.getStats();
@@ -100,6 +102,7 @@ router.get('/metrics/cache', authenticate, requireAdmin, asyncHandler(async (_re
 
   res.json({
     timestamp: new Date().toISOString(),
+    scope: API_PROCESS_SCOPE,
     stats,
     hitRate: total > 0
       ? ((stats.hits / total) * 100).toFixed(1) + '%'

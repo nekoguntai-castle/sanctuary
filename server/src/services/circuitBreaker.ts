@@ -12,6 +12,7 @@
 
 import { createLogger } from '../utils/logger';
 import { getErrorMessage } from '../utils/errors';
+import { API_PROCESS_SCOPE } from '../constants/processScope';
 
 const log = createLogger('CIRCUIT_BREAKER:SVC');
 
@@ -286,7 +287,7 @@ export const circuitBreakerRegistry = new CircuitBreakerRegistry();
  * worker, whose breakers open and close independently. Outputs carry this
  * label so closed breakers here are not read as "the worker is healthy".
  */
-export const API_PROCESS_BREAKER_SCOPE = 'api-process';
+export const API_PROCESS_BREAKER_SCOPE = API_PROCESS_SCOPE;
 
 /**
  * Create and register a circuit breaker

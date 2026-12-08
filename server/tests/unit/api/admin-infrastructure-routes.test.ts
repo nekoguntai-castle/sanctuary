@@ -239,6 +239,8 @@ describe('Admin Infrastructure Routes', () => {
     expect(response.status).toBe(200);
     expect(response.body.stats).toEqual({ hits: 9, misses: 1, sets: 3, evictions: 0 });
     expect(response.body.hitRate).toBe('90.0%');
+    // The worker has its own cache instance; this is the API process's only.
+    expect(response.body.scope).toBe('api-process');
     expect(typeof response.body.timestamp).toBe('string');
   });
 

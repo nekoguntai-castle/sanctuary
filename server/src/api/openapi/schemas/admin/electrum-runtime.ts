@@ -146,10 +146,12 @@ export const adminElectrumRuntimeSchemas = {
     type: 'object',
     properties: {
       timestamp: { type: 'string', format: 'date-time' },
+      // Counters are per process; the worker's cache is not included.
+      scope: { type: 'string', enum: ['api-process'] },
       stats: { $ref: '#/components/schemas/AdminCacheStats' },
       hitRate: { type: 'string' },
     },
-    required: ['timestamp', 'stats', 'hitRate'],
+    required: ['timestamp', 'scope', 'stats', 'hitRate'],
   },
   AdminWebSocketRateLimits: {
     type: 'object',
