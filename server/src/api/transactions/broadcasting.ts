@@ -1,5 +1,5 @@
 import { Router, type Request } from 'express';
-import { ACTIONABLE_DRAFT_STATUS_VALUES, isBroadcastApproved } from '@sanctuary/shared/constants/drafts';
+import { ACTIONABLE_DRAFT_STATUS_VALUES, isBroadcastApproved, isDraftExpired } from '@sanctuary/shared/constants/drafts';
 import { canonicalSegwitAddressCase } from '@sanctuary/shared/utils/bitcoin';
 import {
   MobilePsbtBroadcastRequestSchema,
@@ -54,7 +54,7 @@ const assertDraftAllowsBroadcast = (draft: NonNullable<BroadcastDraft>): void =>
       draftId: draft.id,
     });
   }
-  if (draft.expiresAt && draft.expiresAt <= new Date()) {
+  if (isDraftExpired(draft)) {
     throw new ConflictError('Draft has expired and cannot be broadcast', undefined, {
       reason: 'draft_expired',
       draftId: draft.id,

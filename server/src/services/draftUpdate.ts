@@ -1,6 +1,6 @@
 import type { DraftTransaction } from '../generated/prisma/client';
 import * as bitcoin from 'bitcoinjs-lib';
-import { ACTIONABLE_DRAFT_STATUS_VALUES } from '@sanctuary/shared/constants/drafts';
+import { ACTIONABLE_DRAFT_STATUS_VALUES, isDraftExpired } from '@sanctuary/shared/constants/drafts';
 import { draftRepository, type DraftStatus } from '../repositories';
 import { RESOLVED_APPROVAL_STATUSES } from '../repositories/approvalStatuses';
 import { ConflictError, InvalidInputError, NotFoundError } from '../errors';
@@ -209,7 +209,7 @@ const assertDraftEditable = (draft: DraftTransaction): void => {
   if (draft.approvalStatus && RESOLVED_APPROVAL_STATUS_SET.has(draft.approvalStatus)) {
     throw new ConflictError(`Draft is already ${draft.approvalStatus} and cannot be updated`);
   }
-  if (draft.expiresAt && draft.expiresAt <= new Date()) {
+  if (isDraftExpired(draft)) {
     throw new ConflictError('Draft has expired and cannot be updated');
   }
 };

@@ -39,3 +39,16 @@ export const BROADCAST_APPROVED_STATUS_VALUES = [
 export function isBroadcastApproved(status: string | null | undefined): boolean {
   return (BROADCAST_APPROVED_STATUS_VALUES as readonly string[]).includes(status as string);
 }
+
+/**
+ * Whether a draft is past its expiry. The boundary is inclusive: a draft is
+ * expired from the exact instant of `expiresAt`, so spending and editing fail
+ * closed at that instant. A draft without an expiry never expires. The server's
+ * `liveDraftWhere` / `expiredDraftWhere` (draftRepository) are the query forms.
+ */
+export function isDraftExpired(
+  draft: { expiresAt?: Date | null },
+  now: Date = new Date(),
+): boolean {
+  return draft.expiresAt != null && draft.expiresAt.getTime() <= now.getTime();
+}

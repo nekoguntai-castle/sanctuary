@@ -114,7 +114,7 @@ describe('draftRepository', () => {
     expect(prisma.draftTransaction.findMany).toHaveBeenNthCalledWith(2, {
       where: {
         status: { in: ['unsigned', 'partial', 'signed'] },
-        expiresAt: { lt: expect.any(Date) },
+        expiresAt: { lte: expect.any(Date) },
       },
     });
   });
@@ -132,7 +132,7 @@ describe('draftRepository', () => {
         approvalStatus: { notIn: ['rejected', 'vetoed', 'expired'] },
         OR: [
           { expiresAt: null },
-          { expiresAt: { gte: expect.any(Date) } },
+          { expiresAt: { gt: expect.any(Date) } },
         ],
         wallet: {
           is: {
@@ -431,7 +431,7 @@ describe('draftRepository', () => {
     expect(prisma.draftTransaction.deleteMany).toHaveBeenCalledWith({
       where: {
         status: { in: ['unsigned', 'partial', 'signed'] },
-        expiresAt: { lt: expect.any(Date) },
+        expiresAt: { lte: expect.any(Date) },
       },
     });
     expect(prisma.draftTransaction.count).toHaveBeenNthCalledWith(1, {

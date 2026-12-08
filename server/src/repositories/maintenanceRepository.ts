@@ -10,6 +10,7 @@
 import prisma from '../models/prisma';
 import { runDedicatedMaintenance } from '../models/maintenanceConnection';
 import { ACTIONABLE_DRAFT_STATUS_VALUES } from '@sanctuary/shared/constants/drafts';
+import { expiredDraftWhere } from './draftRepository';
 
 // Transaction client type extracted from Prisma's $transaction callback signature
 type TxClient = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
@@ -44,7 +45,7 @@ export async function deleteFeeEstimatesBefore(cutoff: Date): Promise<number> {
 export async function deleteExpiredDrafts(): Promise<number> {
   const result = await prisma.draftTransaction.deleteMany({
     where: {
-      expiresAt: { lt: new Date() },
+      ...expiredDraftWhere(),
       status: { in: [...ACTIONABLE_DRAFT_STATUS_VALUES] },
     },
   });
