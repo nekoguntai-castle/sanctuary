@@ -330,6 +330,43 @@ describe('User Repository', () => {
     });
   });
 
+  describe('findAllWithWalletAssociations', () => {
+    it('should return users with wallet associations', async () => {
+      const users = [
+        {
+          id: 'u1',
+          preferences: {},
+          wallets: [{ wallet: { id: 'w1', name: 'Wallet 1' } }],
+        },
+      ];
+      (prisma.user.findMany as Mock).mockResolvedValue(users);
+
+      const result = await userRepository.findAllWithWalletAssociations();
+
+      expect(result).toEqual(users);
+      expect(prisma.user.findMany).toHaveBeenCalledWith({
+        select: {
+          id: true,
+          preferences: true,
+          wallets: {
+            select: {
+              wallet: { select: { id: true, name: true } },
+            },
+          },
+          groupMemberships: {
+            select: {
+              group: {
+                select: {
+                  wallets: { select: { id: true, name: true } },
+                },
+              },
+            },
+          },
+        },
+      });
+    });
+  });
+
   describe('updatePreferencesAtomically', () => {
     const p2034 = () => new Prisma.PrismaClientKnownRequestError('write conflict', {
       code: 'P2034',
