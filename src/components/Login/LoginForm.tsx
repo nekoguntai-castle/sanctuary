@@ -19,6 +19,9 @@ export const LoginForm: React.FC<LoginFormProps> = ({
   isBootLoading,
   error,
   notice,
+  signOutUnconfirmed,
+  isRetryingSignOut,
+  onRetrySignOut,
   showResendVerification,
   isResendingVerification,
   resendFeedback,
@@ -35,12 +38,13 @@ export const LoginForm: React.FC<LoginFormProps> = ({
     <LoginBackground darkMode={darkMode}>
       <LoginFormHeader isRegisterMode={isRegisterMode} />
 
-      <form className="mt-8 space-y-6 login-reveal-3" onSubmit={onSubmit}>
+      <form className="mt-8 space-y-6 login-reveal-3" onSubmit={onSubmit} aria-busy={isLoading}>
         <LoginFormFields
           cardRef={cardRef}
           onCardMouseMove={handleMouseMove}
           onCardMouseLeave={handleMouseLeave}
           isRegisterMode={isRegisterMode}
+          readOnly={isLoading}
           username={username}
           password={password}
           email={email}
@@ -55,6 +59,9 @@ export const LoginForm: React.FC<LoginFormProps> = ({
           isBootLoading={isBootLoading}
           error={error}
           notice={notice}
+          signOutUnconfirmed={signOutUnconfirmed}
+          isRetryingSignOut={isRetryingSignOut}
+          onRetrySignOut={onRetrySignOut}
           showResendVerification={showResendVerification}
           isResendingVerification={isResendingVerification}
           resendFeedback={resendFeedback}

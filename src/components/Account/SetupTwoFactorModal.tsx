@@ -5,6 +5,7 @@ import { BackupCodesGrid } from './BackupCodesGrid';
 import { SetupTwoFactorModalProps } from './types';
 
 export const SetupTwoFactorModal: React.FC<SetupTwoFactorModalProps> = ({
+  step,
   setupData,
   setupVerifyCode,
   backupCodes,
@@ -22,18 +23,23 @@ export const SetupTwoFactorModal: React.FC<SetupTwoFactorModalProps> = ({
       <div className="surface-elevated rounded-xl border border-sanctuary-200 dark:border-sanctuary-800 max-w-md w-full max-h-[90vh] overflow-y-auto">
         <div className="p-6 border-b border-sanctuary-100 dark:border-sanctuary-800 flex items-center justify-between">
           <h3 className="text-lg font-medium text-sanctuary-900 dark:text-sanctuary-100">
-            {backupCodes.length > 0 ? 'Save Backup Codes' : 'Set Up Two-Factor Authentication'}
+            {step === 'showingCodes' ? 'Save Backup Codes' : 'Set Up Two-Factor Authentication'}
           </h3>
+          {/* Not closable while verifying: a success enables 2FA and returns
+              backup codes that are shown only once, in this modal. */}
           <button
+            type="button"
+            aria-label="Close"
             onClick={onClose}
-            className="p-1 text-sanctuary-400 hover:text-sanctuary-600 dark:hover:text-sanctuary-300 rounded"
+            disabled={step === 'verifying'}
+            className="p-1 text-sanctuary-400 hover:text-sanctuary-600 dark:hover:text-sanctuary-300 rounded disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         <div className="p-6 space-y-6">
-          {backupCodes.length > 0 ? (
+          {step === 'showingCodes' ? (
             /* Show backup codes after successful setup */
             <>
               <div className="p-4 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
@@ -92,6 +98,7 @@ export const SetupTwoFactorModal: React.FC<SetupTwoFactorModalProps> = ({
                       placeholder="000000"
                       className="w-full px-4 py-3 surface-muted border border-sanctuary-200 dark:border-sanctuary-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 text-center text-2xl tracking-[0.5em] font-mono text-sanctuary-900 dark:text-sanctuary-100"
                       maxLength={6}
+                      readOnly={step === 'verifying'}
                     />
                   </div>
 

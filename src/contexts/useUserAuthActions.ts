@@ -27,8 +27,10 @@ interface UserAuthActionsArgs {
   resetPreferenceTracking: () => void;
   flushPreferenceWrites: () => Promise<PreferenceSaveResult>;
   setError: React.Dispatch<React.SetStateAction<string | null>>;
-  setIsLoading: React.Dispatch<React.SetStateAction<boolean>>;
+  /** A login, registration or 2FA verification is in flight. */
+  setIsSubmitting: React.Dispatch<React.SetStateAction<boolean>>;
   setNotice: React.Dispatch<React.SetStateAction<string | null>>;
+  setSignOutUnconfirmed: React.Dispatch<React.SetStateAction<boolean>>;
   setTwoFactorPending: React.Dispatch<React.SetStateAction<TwoFactorPending | null>>;
   setUser: React.Dispatch<React.SetStateAction<User | null>>;
   twoFactorPending: TwoFactorPending | null;
@@ -40,6 +42,7 @@ interface UserAuthActions {
   cancel2FA: () => void;
   register: (username: string, password: string, email: string) => Promise<RegistrationResult>;
   logout: () => void;
+  retryLogout: () => Promise<void>;
 }
 
 /** The login 403 for an unverified account carries `emailVerificationRequired: true`. */
@@ -54,8 +57,9 @@ export function useUserAuthActions({
   resetPreferenceTracking,
   flushPreferenceWrites,
   setError,
-  setIsLoading,
+  setIsSubmitting,
   setNotice,
+  setSignOutUnconfirmed,
   setTwoFactorPending,
   setUser,
   twoFactorPending,
@@ -64,27 +68,27 @@ export function useUserAuthActions({
   // `peerLoginSeqAtStart` is the peer-login count from before the request: if
   // another tab logged in meanwhile, both logins raced on the server and this
   // response does not prove whose session the shared cookie holds, so the
-  // session is re-read instead of trusted.
-  const establishSession = useCallback((apiUser: Parameters<typeof toContextUser>[0], peerLoginSeqAtStart: number): boolean => {
-    const resynced = peerLoginSeqRef.current !== peerLoginSeqAtStart;
-    if (resynced) {
+  // session is re-read instead of trusted. The re-read shows the boot skeleton
+  // on its own (`resyncing`), so the submit flag is cleared either way.
+  const establishSession = useCallback((apiUser: Parameters<typeof toContextUser>[0], peerLoginSeqAtStart: number): void => {
+    if (peerLoginSeqRef.current !== peerLoginSeqAtStart) {
       resyncSession();
     } else {
       invalidateAuthBootstrap();
       resetPreferenceTracking();
       applyHardwareWalletAttestationFromUser(apiUser);
       setUser(toContextUser(apiUser));
+      // A new session replaces the one an earlier sign-out could not confirm.
+      setSignOutUnconfirmed(false);
     }
     // Other tabs share the session cookie and must follow this login.
     announceLogin(apiUser.id);
-    return resynced;
-  }, [invalidateAuthBootstrap, peerLoginSeqRef, resetPreferenceTracking, resyncSession, setUser]);
+  }, [invalidateAuthBootstrap, peerLoginSeqRef, resetPreferenceTracking, resyncSession, setSignOutUnconfirmed, setUser]);
 
   const login = useCallback(async (username: string, password: string): Promise<LoginResult> => {
-    setIsLoading(true);
+    setIsSubmitting(true);
     setError(null);
     setNotice(null);
-    let resyncing = false;
 
     try {
       const peerLoginSeqAtStart = peerLoginSeqRef.current;
@@ -94,18 +98,16 @@ export function useUserAuthActions({
         return { success: false, requires2FA: true, tempToken: response.tempToken };
       }
 
-      resyncing = establishSession(response.user, peerLoginSeqAtStart);
+      establishSession(response.user, peerLoginSeqAtStart);
       setNotice(null);
       return { success: true };
     } catch (err) {
       setError(apiErrorMessageOr(err, 'Login failed'));
       return { success: false, emailVerificationRequired: isEmailVerificationRequired(err) };
     } finally {
-      if (!resyncing) {
-        setIsLoading(false);
-      }
+      setIsSubmitting(false);
     }
-  }, [establishSession, peerLoginSeqRef, setError, setIsLoading, setNotice, setTwoFactorPending]);
+  }, [establishSession, peerLoginSeqRef, setError, setIsSubmitting, setNotice, setTwoFactorPending]);
 
   const verify2FA = useCallback(async (code: string): Promise<boolean> => {
     if (!twoFactorPending) {
@@ -113,10 +115,9 @@ export function useUserAuthActions({
       return false;
     }
 
-    setIsLoading(true);
+    setIsSubmitting(true);
     setError(null);
     setNotice(null);
-    let resyncing = false;
 
     try {
       const peerLoginSeqAtStart = peerLoginSeqRef.current;
@@ -124,7 +125,7 @@ export function useUserAuthActions({
         tempToken: twoFactorPending.tempToken,
         code,
       });
-      resyncing = establishSession(response.user, peerLoginSeqAtStart);
+      establishSession(response.user, peerLoginSeqAtStart);
       setTwoFactorPending(null);
       setNotice(null);
       return true;
@@ -132,15 +133,13 @@ export function useUserAuthActions({
       setError(apiErrorMessageOr(err, 'Invalid verification code'));
       return false;
     } finally {
-      if (!resyncing) {
-        setIsLoading(false);
-      }
+      setIsSubmitting(false);
     }
   }, [
     establishSession,
     peerLoginSeqRef,
     setError,
-    setIsLoading,
+    setIsSubmitting,
     setNotice,
     setTwoFactorPending,
     twoFactorPending,
@@ -156,10 +155,9 @@ export function useUserAuthActions({
     password: string,
     email: string,
   ): Promise<RegistrationResult> => {
-    setIsLoading(true);
+    setIsSubmitting(true);
     setError(null);
     setNotice(null);
-    let resyncing = false;
 
     try {
       const peerLoginSeqAtStart = peerLoginSeqRef.current;
@@ -177,7 +175,7 @@ export function useUserAuthActions({
         };
       }
 
-      resyncing = establishSession(response.user, peerLoginSeqAtStart);
+      establishSession(response.user, peerLoginSeqAtStart);
       setNotice(null);
       return { success: true };
     } catch (err) {
@@ -186,11 +184,9 @@ export function useUserAuthActions({
       setNotice(null);
       return { success: false, message };
     } finally {
-      if (!resyncing) {
-        setIsLoading(false);
-      }
+      setIsSubmitting(false);
     }
-  }, [establishSession, invalidateAuthBootstrap, peerLoginSeqRef, resetPreferenceTracking, setError, setIsLoading, setNotice, setUser]);
+  }, [establishSession, invalidateAuthBootstrap, peerLoginSeqRef, resetPreferenceTracking, setError, setIsSubmitting, setNotice, setUser]);
 
   const logout = useCallback(async () => {
     // Dispatch a preference toggled within the debounce window BEFORE the
@@ -202,7 +198,10 @@ export function useUserAuthActions({
     // indefinitely. Calling it runs synchronously up to its own await, which is
     // enough to put the request on the wire while the cookie is still valid.
     void flushPreferenceWrites();
-    await authApi.logout();
+    // The outcome never gates the local cleanup: the user asked to leave, so
+    // this tab is always cleared. It only decides whether to say that the
+    // server did not confirm.
+    const outcome = await authApi.logout();
     invalidateAuthBootstrap();
     triggerLogout();
     resetPreferenceTracking();
@@ -211,11 +210,20 @@ export function useUserAuthActions({
     setTwoFactorPending(null);
     setError(null);
     setNotice(null);
-    setIsLoading(false);
+    // After triggerLogout: this tab's own terminal-logout listener resets it.
+    setSignOutUnconfirmed(!outcome.confirmed);
     // Runs after the user state is cleared above, so no authenticated query
     // can remount against the React Query cache before it is wiped.
     await clearQueryCacheForLogout();
-  }, [flushPreferenceWrites, invalidateAuthBootstrap, resetPreferenceTracking, setError, setIsLoading, setNotice, setTwoFactorPending, setUser]);
+  }, [flushPreferenceWrites, invalidateAuthBootstrap, resetPreferenceTracking, setError, setNotice, setSignOutUnconfirmed, setTwoFactorPending, setUser]);
+
+  // Second attempt at a sign-out the server did not confirm. This tab is
+  // already cleared; a confirmed outcome runs the terminal-logout listeners,
+  // which drop the notice here and tell the other tabs.
+  const retryLogout = useCallback(async () => {
+    const outcome = await authApi.logout();
+    if (outcome.confirmed) triggerLogout();
+  }, []);
 
   return {
     login,
@@ -223,5 +231,6 @@ export function useUserAuthActions({
     cancel2FA,
     register,
     logout,
+    retryLogout,
   };
 }

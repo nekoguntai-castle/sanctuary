@@ -309,6 +309,7 @@ n_src_contexts_CurrencyPreferencesContext_tsx["CurrencyPreferencesContext.tsx"]
 n_src_contexts_NotificationContext_tsx["NotificationContext.tsx"]
 n_src_contexts_PriceContext_tsx["PriceContext.tsx"]
 n_src_contexts_UserContext_tsx["UserContext.tsx"]
+n_src_contexts_authPhase_ts["authPhase.ts"]
 subgraph n_src_contexts_send["send"]
 n_src_contexts_send__collapsed[" "]
 end
@@ -1117,6 +1118,7 @@ n_src_contexts_NotificationContext_tsx-->n_src_contexts_UserContext_tsx
 n_src_contexts_PriceContext_tsx-->n_src_api_price_ts
 n_src_contexts_PriceContext_tsx-->n_src_contexts_CurrencyPreferencesContext_tsx
 n_src_contexts_PriceContext_tsx-->n_src_utils_logger_ts
+n_src_contexts_UserContext_tsx-->n_src_contexts_authPhase_ts
 n_src_contexts_UserContext_tsx-->n_src_contexts_useUserAuthActions_ts
 n_src_contexts_UserContext_tsx-->n_src_contexts_useUserAuthLifecycle_ts
 n_src_contexts_UserContext_tsx-->n_src_contexts_useUserPreferenceMutation_ts

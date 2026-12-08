@@ -39,7 +39,7 @@ vi.mock('../../src/utils/logger', () => ({
 // reject with 401 = not authenticated).
 vi.mock('../../src/api/auth', () => ({
   getCurrentUser: vi.fn(),
-  logout: vi.fn(),
+  logout: vi.fn(async () => ({ confirmed: true })),
   login: vi.fn(),
   register: vi.fn(),
   updatePreferences: vi.fn(),

@@ -13,9 +13,10 @@ import { useUserAuthActions } from '../../src/contexts/useUserAuthActions';
 import * as authApi from '../../src/api/auth';
 import * as twoFactorApi from '../../src/api/twoFactor';
 import { ApiError } from '../../src/api/client';
+import { triggerLogout } from '../../src/api/refresh';
 
 vi.mock('../../src/api/auth', () => ({
-  logout: vi.fn().mockResolvedValue(undefined),
+  logout: vi.fn(async () => ({ confirmed: true })),
   login: vi.fn(),
   register: vi.fn(),
   requires2FA: vi.fn().mockReturnValue(false),
@@ -41,6 +42,7 @@ describe('useUserAuthActions logout', () => {
 
   function setup() {
     const setUser = vi.fn();
+    const setSignOutUnconfirmed = vi.fn();
     const { result } = renderHook(() => useUserAuthActions({
       invalidateAuthBootstrap: vi.fn(),
       peerLoginSeqRef: { current: 0 },
@@ -48,14 +50,53 @@ describe('useUserAuthActions logout', () => {
       resetPreferenceTracking: vi.fn(),
       flushPreferenceWrites: vi.fn().mockResolvedValue(undefined),
       setError: vi.fn(),
-      setIsLoading: vi.fn(),
+      setIsSubmitting: vi.fn(),
       setNotice: vi.fn(),
+      setSignOutUnconfirmed,
       setTwoFactorPending: vi.fn(),
       setUser,
       twoFactorPending: null,
     }));
-    return { result, setUser };
+    return { result, setUser, setSignOutUnconfirmed };
   }
+
+  // Audit 2026-12-08, finding 14.
+  it.each([
+    ['a confirmed sign-out', { confirmed: true } as const, false],
+    ['an unconfirmed sign-out', { confirmed: false, reason: 'unreachable' } as const, true],
+  ])('always clears the session and records %s', async (_name, outcome, unconfirmed) => {
+    vi.mocked(authApi.logout).mockResolvedValueOnce(outcome);
+    const { result, setUser, setSignOutUnconfirmed } = setup();
+
+    await act(async () => {
+      await result.current.logout();
+    });
+
+    expect(setUser).toHaveBeenCalledWith(null);
+    expect(triggerLogout).toHaveBeenCalledTimes(1);
+    expect(mockClearQueryCacheForLogout).toHaveBeenCalledTimes(1);
+    expect(setSignOutUnconfirmed).toHaveBeenLastCalledWith(unconfirmed);
+    // The tab's own terminal-logout listener resets the flag, so it must be
+    // recorded after the broadcast.
+    expect(vi.mocked(triggerLogout).mock.invocationCallOrder[0])
+      .toBeLessThan(setSignOutUnconfirmed.mock.invocationCallOrder[0]);
+  });
+
+  it('retry ends the session everywhere only once the server confirms', async () => {
+    const { result } = setup();
+
+    vi.mocked(authApi.logout).mockResolvedValueOnce({ confirmed: false, reason: 'rejected' });
+    await act(async () => {
+      await result.current.retryLogout();
+    });
+    expect(triggerLogout).not.toHaveBeenCalled();
+
+    vi.mocked(authApi.logout).mockResolvedValueOnce({ confirmed: true });
+    await act(async () => {
+      await result.current.retryLogout();
+    });
+    expect(triggerLogout).toHaveBeenCalledTimes(1);
+  });
 
   it('clears the query cache on logout', async () => {
     const { result } = setup();
@@ -91,8 +132,9 @@ describe('useUserAuthActions login failures', () => {
       resetPreferenceTracking: vi.fn(),
       flushPreferenceWrites: vi.fn().mockResolvedValue(undefined),
       setError,
-      setIsLoading: vi.fn(),
+      setIsSubmitting: vi.fn(),
       setNotice: vi.fn(),
+      setSignOutUnconfirmed: vi.fn(),
       setTwoFactorPending: vi.fn(),
       setUser: vi.fn(),
       twoFactorPending: null,
@@ -134,9 +176,12 @@ describe('useUserAuthActions login failures', () => {
     expect(loginResult).toEqual({ success: false, emailVerificationRequired: false });
   });
 
-  it('keeps isLoading true during cross-tab resync on login, verify2FA, and register', async () => {
+  // The submit flag no longer doubles as the resync flag: resyncSession owns
+  // the skeleton (`resyncing`), so every submit path just ends its own submit.
+  it('hands off to resyncSession and ends the submit on login, verify2FA, and register', async () => {
     const peerLoginSeqRef = { current: 0 };
-    const setIsLoading = vi.fn();
+    const setIsSubmitting = vi.fn();
+    const setUser = vi.fn();
     const resyncSession = vi.fn();
     const { result } = renderHook(() => useUserAuthActions({
       invalidateAuthBootstrap: vi.fn(),
@@ -145,14 +190,21 @@ describe('useUserAuthActions login failures', () => {
       resetPreferenceTracking: vi.fn(),
       flushPreferenceWrites: vi.fn().mockResolvedValue(undefined),
       setError: vi.fn(),
-      setIsLoading,
+      setIsSubmitting,
       setNotice: vi.fn(),
+      setSignOutUnconfirmed: vi.fn(),
       setTwoFactorPending: vi.fn(),
-      setUser: vi.fn(),
+      setUser,
       twoFactorPending: { tempToken: 'temp-1' },
     }));
 
     const apiUser = { id: 'user-1', username: 'alice' };
+    const expectSubmitEnded = (resyncs: number) => {
+      expect(resyncSession).toHaveBeenCalledTimes(resyncs);
+      expect(setUser).not.toHaveBeenCalled();
+      expect(setIsSubmitting.mock.calls).toEqual([[true], [false]]);
+      setIsSubmitting.mockClear();
+    };
 
     vi.mocked(authApi.login).mockImplementationOnce(async () => {
       peerLoginSeqRef.current += 1;
@@ -161,10 +213,8 @@ describe('useUserAuthActions login failures', () => {
     await act(async () => {
       await result.current.login('alice', 'pw');
     });
-    expect(resyncSession).toHaveBeenCalledTimes(1);
-    expect(setIsLoading).not.toHaveBeenCalledWith(false);
+    expectSubmitEnded(1);
 
-    setIsLoading.mockClear();
     vi.mocked(twoFactorApi.verify2FA).mockImplementationOnce(async () => {
       peerLoginSeqRef.current += 1;
       return { user: apiUser } as never;
@@ -172,10 +222,8 @@ describe('useUserAuthActions login failures', () => {
     await act(async () => {
       await result.current.verify2FA('123456');
     });
-    expect(resyncSession).toHaveBeenCalledTimes(2);
-    expect(setIsLoading).not.toHaveBeenCalledWith(false);
+    expectSubmitEnded(2);
 
-    setIsLoading.mockClear();
     vi.mocked(authApi.register).mockImplementationOnce(async () => {
       peerLoginSeqRef.current += 1;
       return { user: apiUser } as never;
@@ -183,7 +231,6 @@ describe('useUserAuthActions login failures', () => {
     await act(async () => {
       await result.current.register('alice', 'pw', 'alice@example.com');
     });
-    expect(resyncSession).toHaveBeenCalledTimes(3);
-    expect(setIsLoading).not.toHaveBeenCalledWith(false);
+    expectSubmitEnded(3);
   });
 });

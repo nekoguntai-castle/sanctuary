@@ -10,9 +10,11 @@ import { useUserAuthActions } from './useUserAuthActions';
 import { useUserPreferenceMutation } from './useUserPreferenceMutation';
 import { useUserTheme } from './useUserTheme';
 import type {
+  SessionProbe,
   TwoFactorPending,
   UserContextType,
 } from './userContextTypes';
+import { deriveAuthPhase, isSessionProbePhase } from './authPhase';
 import { getUserPreferenceRecord } from './userModel';
 import { clearQueryCacheForLogout } from '../providers/queryCacheReset';
 import { websocketClient } from '../services/websocket';
@@ -25,9 +27,14 @@ const UserContext = createContext<UserContextType | undefined>(undefined);
 
 export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  // The session probe and the credential submit are separate facts. One flag
+  // used to stand for both, so a submit replaced the login form with the boot
+  // skeleton and the form lost its state. `authPhase` below combines them.
+  const [sessionProbe, setSessionProbe] = useState<SessionProbe>('booting');
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [signOutUnconfirmed, setSignOutUnconfirmed] = useState(false);
   const [twoFactorPending, setTwoFactorPending] = useState<TwoFactorPending | null>(null);
   // Bumped to re-run the /auth/me bootstrap when another tab replaces the session.
   const [bootstrapRun, setBootstrapRun] = useState(0);
@@ -35,8 +42,11 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
   userIdRef.current = user?.id ?? null;
   const peerLoginSeqRef = useRef(0);
   const authEpochRef = useRef(0);
+  // Retires any in-flight session probe. Its result can no longer be applied,
+  // so the caller's own state is now the answer and the probe is settled.
   const invalidateAuthBootstrap = useCallback(() => {
     authEpochRef.current += 1;
+    setSessionProbe('settled');
   }, []);
   const { resetPreferenceTracking, updatePreferences, flushPreferenceWrites } = useUserPreferenceMutation({
     setError,
@@ -44,7 +54,7 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
     user,
   });
 
-  useAuthBootstrap({ authEpochRef, bootstrapRun, resetPreferenceTracking, setIsLoading, setUser });
+  useAuthBootstrap({ authEpochRef, bootstrapRun, resetPreferenceTracking, setSessionProbe, setUser });
 
   const clearSessionState = useCallback(() => {
     invalidateAuthBootstrap();
@@ -52,10 +62,12 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
     clearHardwareWalletAttestation();
     disconnectHardwareWalletIfLoaded();
     setUser(null);
-    setIsLoading(false);
     setTwoFactorPending(null);
     setError(null);
     setNotice(null);
+    // Whatever ended the session here (another tab's sign-out, a refused
+    // refresh, a confirmed retry) also settles an unconfirmed sign-out.
+    setSignOutUnconfirmed(false);
     // Every logout path (explicit, forced after a failed refresh, another tab)
     // runs this listener. Close the live-update socket and drop its
     // subscriptions, or it reconnect-loops while logged out and replays the
@@ -79,7 +91,7 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // load the session the cookie now holds.
   const resyncSession = useCallback(() => {
     clearSessionState();
-    setIsLoading(true);
+    setSessionProbe('resyncing');
     setBootstrapRun((run) => run + 1);
   }, [clearSessionState]);
   usePeerLoginSubscription(userIdRef, peerLoginSeqRef, resyncSession);
@@ -91,6 +103,7 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
     cancel2FA,
     register,
     logout,
+    retryLogout,
   } = useUserAuthActions({
     invalidateAuthBootstrap,
     peerLoginSeqRef,
@@ -98,8 +111,9 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
     resetPreferenceTracking,
     flushPreferenceWrites,
     setError,
-    setIsLoading,
+    setIsSubmitting,
     setNotice,
+    setSignOutUnconfirmed,
     setTwoFactorPending,
     setUser,
     twoFactorPending,
@@ -115,18 +129,23 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setNotice(null);
   }, []);
 
+  const authPhase = deriveAuthPhase({ sessionProbe, user, isSubmitting, twoFactorPending });
+
   const value = useMemo<UserContextType>(() => ({
     user,
     isAuthenticated: !!user,
-    isLoading,
+    authPhase,
+    isLoading: isSessionProbePhase(authPhase),
     error,
     notice,
+    signOutUnconfirmed,
     twoFactorPending,
     login,
     verify2FA,
     cancel2FA,
     register,
     logout,
+    retryLogout,
     updatePreferences,
     enableTwoFactor,
     disableTwoFactor,
@@ -134,15 +153,17 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
     clearNotice,
   }), [
     user,
-    isLoading,
+    authPhase,
     error,
     notice,
+    signOutUnconfirmed,
     twoFactorPending,
     login,
     verify2FA,
     cancel2FA,
     register,
     logout,
+    retryLogout,
     updatePreferences,
     enableTwoFactor,
     disableTwoFactor,

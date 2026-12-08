@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The login screen stays on screen while a sign-in, registration or two-factor check is in progress. It was replaced by the loading skeleton for the length of the request. The button shows progress and the fields cannot be edited until the request ends.
+
+### Fixed
+
+- A sign-in refused because the email address is not verified now shows the "Resend verification email" button, with the typed username and password kept. The button was lost when the login form was rebuilt after the request, so it never appeared.
+- A failed sign-in or registration keeps what was typed. The fields were emptied after every failed attempt, and a failed registration also switched the form back to sign-in.
+- A sign-out that the server did not confirm is no longer silent. The browser is still signed out locally, and the login screen says that the session may still be active on this device and offers to try again. Before, a failed request (for example, while offline) left the session cookies valid with no sign of it.
+- The two-factor setup window cannot be closed while the verification code is being checked, so the backup codes are always shown once two-factor authentication is on. Closing it at that moment enabled two-factor authentication without ever showing the codes. The backup-codes window has the same protection while new codes are generated.
+
 ## [0.9.2] - 2026-11-21
 
 ### Security

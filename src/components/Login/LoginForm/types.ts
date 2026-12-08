@@ -11,12 +11,17 @@ export interface LoginFormProps {
   email: string;
   apiStatus: LoginApiStatus;
   registrationEnabled: boolean;
+  /** A sign-in or registration is in flight; the form is read-only. */
   isLoading: boolean;
-  /** True while UserContext is running the boot `/auth/me` check. The
+  /** True while UserContext is reading the session from the server. The
    *  submit button is disabled but the label stays "Sign In". */
   isBootLoading: boolean;
   error: string | null;
   notice: string | null;
+  /** The last sign-out was not confirmed by the server. */
+  signOutUnconfirmed: boolean;
+  isRetryingSignOut: boolean;
+  onRetrySignOut: () => void;
   /** The last sign-in was refused because the email is unverified. */
   showResendVerification: boolean;
   isResendingVerification: boolean;

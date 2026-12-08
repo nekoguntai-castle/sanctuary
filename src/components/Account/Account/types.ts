@@ -1,10 +1,12 @@
 import type { User } from '../../../types';
-import type { PasswordFormProps } from '../types';
+import type { PasswordFormProps, TwoFactorSetupStep } from '../types';
 
 export type AccountUser = User | null | undefined;
 
 export interface TwoFactorController {
   twoFactorEnabled: boolean;
+  setupStep: TwoFactorSetupStep;
+  /** Derived: `setupStep !== 'idle'`. */
   showSetupModal: boolean;
   showDisableModal: boolean;
   showBackupCodesModal: boolean;

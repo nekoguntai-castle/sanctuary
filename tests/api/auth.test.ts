@@ -13,7 +13,8 @@ const mockGet = vi.fn();
 const mockPost = vi.fn();
 const mockPatch = vi.fn();
 
-vi.mock('../../src/api/client', () => ({
+vi.mock('../../src/api/client', async (importOriginal) => ({
+  ApiError: (await importOriginal<typeof import('../../src/api/client')>()).ApiError,
   default: {
     get: (...args: unknown[]) => mockGet(...args),
     post: (...args: unknown[]) => mockPost(...args),
@@ -22,6 +23,7 @@ vi.mock('../../src/api/client', () => ({
 }));
 
 import type { AuthResponse, PendingEmailVerificationResponse, TwoFactorRequiredResponse } from '../../src/api/auth';
+import { ApiError } from '../../src/api/client';
 import {
 changePassword,
 fetchTelegramChatId,
@@ -204,17 +206,36 @@ describe('Auth API', () => {
   describe('logout', () => {
     it('should POST /auth/logout through the mutation-safe client contract', async () => {
       mockPost.mockResolvedValue({ success: true });
-      await logout();
+      await expect(logout()).resolves.toEqual({ confirmed: true });
       expect(mockPost).toHaveBeenCalledWith('/auth/logout', {});
     });
 
-    it('should swallow backend errors so local cleanup still runs', async () => {
+    // Audit 2026-12-08, finding 14: every failure used to be swallowed, so a
+    // failed POST left the HttpOnly cookies valid behind a logged-out UI.
+    it('never throws, and reports an unanswered request as unconfirmed', async () => {
       // Logout is best-effort on the backend call: refresh-module cleanup
       // and React state reset in UserContext still run if the request fails
-      // (for example, while offline). authApi.logout() wraps the call in a
-      // try/catch to guarantee this.
+      // (for example, while offline), so the outcome is returned, not thrown.
       mockPost.mockRejectedValue(new Error('network down'));
-      await expect(logout()).resolves.toBeUndefined();
+      await expect(logout()).resolves.toEqual({ confirmed: false, reason: 'unreachable' });
+    });
+
+    // The real client wraps a network failure or its own timeout as status 0.
+    it.each([0, 408])('reports a status %i failure as unreachable', async (status) => {
+      mockPost.mockRejectedValue(new ApiError('Failed to fetch', status));
+      await expect(logout()).resolves.toEqual({ confirmed: false, reason: 'unreachable' });
+    });
+
+    it.each([403, 500, 503])('reports a %i answer as unconfirmed', async (status) => {
+      mockPost.mockRejectedValue(new ApiError('refused', status));
+      await expect(logout()).resolves.toEqual({ confirmed: false, reason: 'rejected' });
+    });
+
+    it('treats a 401 as confirmed: no session is left to revoke', async () => {
+      // The client has already refreshed and replayed once before a 401
+      // surfaces here (ADR 0002).
+      mockPost.mockRejectedValue(new ApiError('Unauthorized', 401));
+      await expect(logout()).resolves.toEqual({ confirmed: true });
     });
   });
 

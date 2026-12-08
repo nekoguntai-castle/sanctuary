@@ -4,7 +4,7 @@
  * API calls for user authentication and profile management
  */
 
-import apiClient from './client';
+import apiClient, { ApiError } from './client';
 import type {
   AuthResponse,
   AuthUser,
@@ -111,21 +111,40 @@ export async function resendPendingVerification(
 }
 
 /**
+ * Whether the server confirmed a sign-out.
+ *
+ * `rejected`: the server answered but refused the request.
+ * `unreachable`: no answer arrived (offline, aborted, or timed out: status 0 or 408).
+ */
+export type LogoutOutcome =
+  | { confirmed: true }
+  | { confirmed: false; reason: 'rejected' | 'unreachable' };
+
+/**
  * Logout user.
  *
- * Tells the backend to revoke the session and clear the browser cookies.
- * The UserContext calls this then invokes refresh.triggerLogout() to
- * clear local in-memory refresh state and broadcast the logout to other
- * tabs. Best-effort: even if the backend call fails (e.g. network
- * offline), the local cleanup still runs.
+ * Asks the backend to revoke the session and clear the browser cookies, and
+ * reports whether it did. It never throws: the caller always runs its local
+ * cleanup (UserContext + refresh.triggerLogout), and uses the outcome only to
+ * tell the user when the session cookies may have survived.
+ *
+ * A 401 counts as confirmed. The client has already tried a refresh and a
+ * replay by then (ADR 0002), so normally no session is left to revoke. One
+ * case is reported as confirmed without being so: the refresh itself failed
+ * for a transient reason, which the client does not pass on (see ADR 0002,
+ * 2026-12-08).
  */
-export async function logout(): Promise<void> {
+export async function logout(): Promise<LogoutOutcome> {
   try {
     await apiClient.post('/auth/logout', {});
+    return { confirmed: true };
   } catch (error) {
-    log.debug('Logout request failed before local cleanup', { error });
-    // Swallow: local cleanup (UserContext + refresh.triggerLogout) runs
-    // regardless so the user is always logged out client-side.
+    // The client reports a network failure or its own timeout as status 0.
+    const status = error instanceof ApiError ? error.status : 0;
+    if (status === 401) return { confirmed: true };
+    const reason = status === 0 || status === 408 ? 'unreachable' : 'rejected';
+    log.warn('Logout was not confirmed by the server', { reason, error });
+    return { confirmed: false, reason };
   }
 }
 
