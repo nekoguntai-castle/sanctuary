@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Startup now checks that `ENCRYPTION_KEY` and `ENCRYPTION_SALT` are the ones the database was encrypted with. The backend, worker and MCP server store a non-secret key check value on their first start and compare it on every later start. With a different key they log `FATAL: ENCRYPTION_KEY/ENCRYPTION_SALT do not match this database` and exit, instead of starting normally and failing at the next 2FA login or node connection. On the first start after upgrading, the check value is stored without operator action; if users with 2FA enabled or enabled webhook endpoints have stored secrets and none of them decrypt, that start is refused too. If the original key is lost, `SANCTUARY_ACCEPT_ENCRYPTION_KEY_CHANGE=<fingerprint from the log>` binds the database to the configured key for one start. See `docs/how-to/runtime-secrets.md`, "Encryption Key Check".
+- Backups record the key check value of the instance that made them. Validating or restoring a backup made under a different key now warns about it up front. Older backups produce no warning.
+- `GET /api/v1/health` reports `components.startup.details.encryptionKeyCheckOk`.
+
 ### Changed
 
 - The login screen stays on screen while a sign-in, registration or two-factor check is in progress. It was replaced by the loading skeleton for the length of the request. The button shows progress and the fields cannot be edited until the request ends.

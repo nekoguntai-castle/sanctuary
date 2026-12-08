@@ -70,4 +70,19 @@ describe('P3-1 operational config consolidation & Electrum subscription lock inv
       encryptionSalt: 'enc-salt',
     });
   });
+
+  it.each([
+    [undefined, null],
+    ['', null],
+    ['   ', null],
+    ['1a2b3c4d', '1a2b3c4d'],
+    ['  1A2B3C4D ', '1a2b3c4d'],
+    ['true', 'true'],
+  ])('reads the encryption key change acceptance %j as %j', async (raw, expected) => {
+    if (raw === undefined) delete process.env.SANCTUARY_ACCEPT_ENCRYPTION_KEY_CHANGE;
+    else process.env.SANCTUARY_ACCEPT_ENCRYPTION_KEY_CHANGE = raw;
+    const env = await import('../../../src/config/operationalEnv');
+    expect(env.ENCRYPTION_KEY_CHANGE_ACCEPTANCE_ENV).toBe('SANCTUARY_ACCEPT_ENCRYPTION_KEY_CHANGE');
+    expect(env.getEncryptionKeyChangeAcceptance()).toBe(expected);
+  });
 });

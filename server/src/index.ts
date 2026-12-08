@@ -33,6 +33,7 @@ import { getErrorMessage } from './utils/errors';
 import { exitNow } from './utils/processExit';
 import { registerFatalProcessHandlers } from './utils/fatalProcessHandlers';
 import { validateEncryptionKey } from './utils/encryption';
+import { verifyEncryptionKeyBinding } from './services/encryptionKeyBinding';
 import { requestLogger } from './middleware/requestLogger';
 import { requestTimeout } from './middleware/requestTimeout';
 import { defaultJsonParser, defaultUrlencodedParser } from './middleware/bodyParsing';
@@ -267,6 +268,10 @@ log.info('Worker-owned architecture: in-process maintenance fallback disabled');
 
     // Connect to database with retry logic (required first)
     await connectWithRetry();
+
+    // Refuse to serve a database that was encrypted under a different
+    // ENCRYPTION_KEY/ENCRYPTION_SALT (stores the check value on first boot).
+    await verifyEncryptionKeyBinding();
 
     // Phase 1: Initialize services that only need database (parallel)
     log.info('Initializing core services...');

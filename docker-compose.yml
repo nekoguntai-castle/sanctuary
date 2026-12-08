@@ -291,6 +291,9 @@ services:
       # Encryption (for sensitive data like node passwords)
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?ENCRYPTION_KEY is required (at least 32 chars)}
       ENCRYPTION_SALT: ${ENCRYPTION_SALT:?ENCRYPTION_SALT is required}
+      # One-start operator acceptance of a changed encryption key; leave unset.
+      # See docs/how-to/runtime-secrets.md, "Encryption Key Check".
+      SANCTUARY_ACCEPT_ENCRYPTION_KEY_CHANGE: ${SANCTUARY_ACCEPT_ENCRYPTION_KEY_CHANGE:-}
 
       # Gateway secret (for gateway WebSocket connection)
       GATEWAY_SECRET: ${GATEWAY_SECRET:-}
@@ -506,6 +509,9 @@ services:
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?ENCRYPTION_KEY is required (at least 32 chars)}
       ENCRYPTION_SALT: ${ENCRYPTION_SALT:?ENCRYPTION_SALT is required}
+      # One-start operator acceptance of a changed encryption key; leave unset.
+      # See docs/how-to/runtime-secrets.md, "Encryption Key Check".
+      SANCTUARY_ACCEPT_ENCRYPTION_KEY_CHANGE: ${SANCTUARY_ACCEPT_ENCRYPTION_KEY_CHANGE:-}
       GATEWAY_SECRET: ${GATEWAY_SECRET:-}
 
       # Treasury Intelligence analysis (intelligence:analyze) runs only here and
@@ -583,6 +589,9 @@ services:
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?ENCRYPTION_KEY is required (at least 32 chars)}
       ENCRYPTION_SALT: ${ENCRYPTION_SALT:?ENCRYPTION_SALT is required}
+      # One-start operator acceptance of a changed encryption key; leave unset.
+      # See docs/how-to/runtime-secrets.md, "Encryption Key Check".
+      SANCTUARY_ACCEPT_ENCRYPTION_KEY_CHANGE: ${SANCTUARY_ACCEPT_ENCRYPTION_KEY_CHANGE:-}
       GATEWAY_SECRET: ${GATEWAY_SECRET:-}
 
       BITCOIN_NETWORK: ${BITCOIN_NETWORK:-mainnet}

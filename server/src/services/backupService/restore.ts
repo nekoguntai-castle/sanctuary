@@ -19,6 +19,7 @@ import {
   getRestoreTables,
 } from './constants';
 import {
+  encryptionKeyMismatchWarnings,
   validateBackupForRestore,
   validateDescriptorPoliciesForRestore,
 } from './validation';
@@ -148,6 +149,8 @@ export async function restoreFromBackup(backup: SanctuaryBackup): Promise<Restor
   // (for example, optional legacy tables) are not emitted during a successful
   // restore, but funds-safety policy quarantine warnings must be surfaced.
   warnings.push(...validateDescriptorPoliciesForRestore(backup.data).warnings);
+  // So is a backup made under a different encryption key.
+  warnings.push(...encryptionKeyMismatchWarnings(backup.meta));
 
   // Get current schema version
   const currentSchemaVersion = await migrationService.getSchemaVersion();

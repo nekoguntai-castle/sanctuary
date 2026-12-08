@@ -11,6 +11,9 @@ export const WALLET_SYNC_ACTIVATION_STABILIZATION_KEY =
   `${OPERATIONAL_SYSTEM_SETTING_PREFIX}wallet-sync.activation-stabilization.v1`;
 export const WALLET_SYNC_ACTIVATION_CONTINUITY_KEY =
   `${OPERATIONAL_SYSTEM_SETTING_PREFIX}wallet-sync.activation-continuity.v1`;
+// Key check value binding this database to its ENCRYPTION_KEY/ENCRYPTION_SALT.
+export const ENCRYPTION_KEY_CHECK_KEY =
+  `${OPERATIONAL_SYSTEM_SETTING_PREFIX}encryption.key-check.v1`;
 
 export function isOperationalSystemSettingKey(key: string): boolean {
   return key.startsWith(OPERATIONAL_SYSTEM_SETTING_PREFIX);

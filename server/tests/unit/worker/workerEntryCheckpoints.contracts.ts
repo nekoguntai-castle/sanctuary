@@ -85,6 +85,48 @@ export function registerWorkerEntryCheckpointContracts() {
     expect(processExitSpy).toHaveBeenCalledWith(1);
   });
 
+  it('verifies the encryption key against the database after connecting and before any job handler is registered', async () => {
+    vi.spyOn(process, 'on').mockImplementation(((
+      _event: string,
+      _handler: (...args: any[]) => any,
+    ) => process) as any);
+    vi.spyOn(process, 'exit').mockImplementation((() => undefined) as any);
+
+    await import('../../../src/worker.ts');
+    await vi.dynamicImportSettled();
+
+    expect(mocks.verifyEncryptionKeyBinding).toHaveBeenCalledOnce();
+    const verified = mocks.verifyEncryptionKeyBinding.mock.invocationCallOrder[0];
+    expect(mocks.connectWithRetry.mock.invocationCallOrder[0]).toBeLessThan(verified);
+    expect(verified).toBeLessThan(mocks.initializeRedis.mock.invocationCallOrder[0]);
+    expect(verified).toBeLessThan(mocks.registerWorkerJobs.mock.invocationCallOrder[0]);
+  });
+
+  it('fails startup and never registers job handlers when the key does not match the database', async () => {
+    vi.spyOn(process, 'on').mockImplementation(((
+      _event: string,
+      _handler: (...args: any[]) => any,
+    ) => process) as any);
+    const processExitSpy = vi
+      .spyOn(process, 'exit')
+      .mockImplementation((() => undefined) as any);
+    mocks.verifyEncryptionKeyBinding.mockRejectedValueOnce(
+      new Error('The configured ENCRYPTION_KEY/ENCRYPTION_SALT are not the ones this database was encrypted with.'),
+    );
+
+    await import('../../../src/worker.ts');
+    await vi.dynamicImportSettled();
+
+    expect(mocks.logger.error).toHaveBeenCalledWith(
+      'Worker startup failed',
+      expect.objectContaining({ error: expect.stringContaining('not the ones this database was encrypted with') }),
+    );
+    expect(mocks.initializeRedis).not.toHaveBeenCalled();
+    expect(mocks.registerWorkerJobs).not.toHaveBeenCalled();
+    expect(mocks.queueInstance.initialize).not.toHaveBeenCalled();
+    expect(processExitSpy).toHaveBeenCalledWith(1);
+  });
+
   it('publishes the initial heartbeat before starting wallet-sync recovery', async () => {
     vi.spyOn(process, 'on').mockImplementation(((
       _event: string,

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import './backupServiceTestHarness';
+import { LIVE_ENCRYPTION_KEY_CHECK } from './backupServiceTestHarness';
 import { mockPrismaClient, resetPrismaMocks } from '../../../mocks/prisma';
 import { sampleUsers } from '../../../fixtures/bitcoin';
 import { BackupService } from '../../../../src/services/backupService';
@@ -14,6 +14,7 @@ import {
 } from '../../../../src/services/backupService/constants';
 import { migrationService } from '../../../../src/services/migrationService';
 import {
+  ENCRYPTION_KEY_CHECK_KEY,
   FEATURE_RUNTIME_GENERATION_KEY,
   STALE_WALLET_SCHEDULE_FORBIDDEN_KEY,
   WALLET_SYNC_ACTIVATION_KEY,
@@ -207,6 +208,32 @@ export function registerBackupSnapshotTests(): void {
         expect.objectContaining({ key: 'registrationEnabled' }),
       ]);
       expect(backup.meta.recordCounts.systemSetting).toBe(3);
+    });
+
+    it('records the instance key check value as metadata, never as a settings row', async () => {
+      mockPrismaClient.systemSetting.findMany.mockResolvedValue([
+        { id: 'kcv', key: ENCRYPTION_KEY_CHECK_KEY, value: LIVE_ENCRYPTION_KEY_CHECK },
+        { id: 'durable', key: 'registrationEnabled', value: 'true' },
+      ]);
+
+      const backup = await backupService.createBackup('admin');
+
+      expect(backup.data.systemSetting).toEqual([
+        expect.objectContaining({ key: 'registrationEnabled' }),
+      ]);
+      expect(backup.meta.recordCounts.systemSetting).toBe(1);
+      expect(backup.meta.encryptionKeyCheck).toBe(LIVE_ENCRYPTION_KEY_CHECK);
+    });
+
+    it('never restores a key check row carried by a backup', () => {
+      expect(processSystemSettingRecords([
+        { key: ENCRYPTION_KEY_CHECK_KEY, value: `v1:${'b'.repeat(64)}` },
+        { key: 'registrationEnabled', value: 'true' },
+      ], [])).toEqual([{ key: 'registrationEnabled', value: 'true' }]);
+      // Even when this database has no stored value yet.
+      expect(processSystemSettingRecords([
+        { key: ENCRYPTION_KEY_CHECK_KEY, value: `v1:${'b'.repeat(64)}` },
+      ], [], new Set())).toEqual([]);
     });
 
     it('fails backup creation when the durable scheduler floor is malformed', async () => {

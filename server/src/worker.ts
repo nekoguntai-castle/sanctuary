@@ -31,6 +31,7 @@ import { getErrorMessage } from './utils/errors';
 import { registerFatalProcessHandlers } from './utils/fatalProcessHandlers';
 import { exitNow } from './utils/processExit';
 import { validateEncryptionKey } from './utils/encryption';
+import { verifyEncryptionKeyBinding } from './services/encryptionKeyBinding';
 // Initialize Prometheus metrics collection for the worker process
 import { metricsService } from './observability/metrics/registry';
 import { updateJobQueueMetrics } from './observability/metrics/helpers';
@@ -402,6 +403,8 @@ async function startWorker(): Promise<void> {
   // Connect to database
   log.info('Connecting to database...');
   await connectWithRetry();
+  // Compose starts the worker before the backend, so it enforces the key check itself.
+  await verifyEncryptionKeyBinding();
   await startDatabaseHealthCheck();
   log.info('Database connected');
 

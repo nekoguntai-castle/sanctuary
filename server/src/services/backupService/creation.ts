@@ -7,6 +7,7 @@
 import prisma, { type PrismaTxClient } from '../../models/prisma';
 import { Prisma } from '../../generated/prisma/client';
 import { createLogger } from '../../utils/logger';
+import { getEncryptionKeyCheckValue } from '../../utils/encryption';
 import { version as appVersion } from '../../../package.json';
 import { migrationService } from '../migrationService';
 import { serializeRecord } from './serialization';
@@ -193,6 +194,7 @@ async function buildBackupMeta(
       version: COMPLETE_TABLE_POLICY_VERSION,
       hash: COMPLETE_TABLE_POLICY_HASH,
     },
+    encryptionKeyCheck: getEncryptionKeyCheckValue(),
   };
 }
 

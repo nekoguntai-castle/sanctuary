@@ -25,6 +25,12 @@ export interface BackupMeta {
   includesCache: boolean;    // Whether cache tables are included
   recordCounts: Record<string, number>; // Per-table record counts
   tablePolicy?: BackupTablePolicyRef; // Required for complete-format backups
+  /**
+   * Key check value of the instance that wrote the backup (non-secret; see
+   * utils/encryption). Lets restore report a different ENCRYPTION_KEY up front.
+   * Absent on backups written before it existed.
+   */
+  encryptionKeyCheck?: string;
 }
 
 /**

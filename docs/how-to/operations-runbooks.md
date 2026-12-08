@@ -406,6 +406,25 @@ Mitigation:
 - Preserve the failing backup file and backend logs for diagnosis.
 - Run a restore drill against a non-production database before retrying risky production restore paths.
 
+## Encryption Key Mismatch At Startup
+
+Signals:
+
+- Backend, worker or MCP containers restart in a loop.
+- Logs contain `FATAL: ENCRYPTION_KEY/ENCRYPTION_SALT do not match this database`.
+
+Immediate triage:
+
+- The configured `ENCRYPTION_KEY`/`ENCRYPTION_SALT` are not the ones the database was encrypted with. Typical causes are a restored host without its runtime env file, a regenerated env file, or a checkout pointed at another deployment's database.
+- Restore the original values. Do not set `SANCTUARY_ACCEPT_ENCRYPTION_KEY_CHANGE` unless the original key is lost and you accept that stored secrets are unreadable.
+
+Verification:
+
+- Logs contain `Encryption key check passed` for each process.
+- `GET /api/v1/health` reports `components.startup.details.encryptionKeyCheckOk: true`.
+
+Full procedure: [Runtime Secrets, "Encryption Key Check"](runtime-secrets.md#encryption-key-check).
+
 ## Agent Wallet Funding Incidents
 
 Signals:

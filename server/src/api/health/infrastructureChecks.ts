@@ -7,6 +7,7 @@
 import { circuitBreakerRegistry } from '../../services/circuitBreaker';
 import { getCacheInvalidationStatus } from '../../services/cacheInvalidation';
 import { getStartupStatus } from '../../services/startupManager';
+import { getEncryptionKeyBindingStatus } from '../../services/encryptionKeyBinding';
 import type { ComponentHealth } from './types';
 
 /**
@@ -83,12 +84,14 @@ export function checkCacheInvalidation(): ComponentHealth {
  */
 export function checkStartup(): ComponentHealth {
   const status = getStartupStatus();
+  // Only whether the startup key check passed; never the check value itself.
+  const details = { ...status, encryptionKeyCheckOk: getEncryptionKeyBindingStatus().ok };
 
   if (!status.started) {
     return {
       status: 'degraded',
       message: 'Startup not initiated',
-      details: status,
+      details,
     };
   }
 
@@ -96,7 +99,7 @@ export function checkStartup(): ComponentHealth {
     return {
       status: 'unhealthy',
       message: 'Startup failed for one or more services',
-      details: status,
+      details,
     };
   }
 
@@ -105,12 +108,12 @@ export function checkStartup(): ComponentHealth {
     return {
       status: 'degraded',
       message: 'One or more services running in degraded mode',
-      details: status,
+      details,
     };
   }
 
   return {
     status: 'healthy',
-    details: status,
+    details,
   };
 }
