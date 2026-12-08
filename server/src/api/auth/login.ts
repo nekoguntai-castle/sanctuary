@@ -7,14 +7,14 @@
 import { Router } from 'express';
 import type { RequestHandler } from 'express';
 import { z } from 'zod';
-import { userRepository, systemSettingRepository } from '../../repositories';
+import { userRepository } from '../../repositories';
 import { createLogger } from '../../utils/logger';
 import { normalizeEmail } from '../../utils/email';
 import { hashPassword, verifyPassword, validatePasswordStrength } from '../../utils/password';
 import { generate2FAToken } from '../../utils/jwt';
 import { auditService, AuditAction, AuditCategory, getClientInfo } from '../../services/auditService';
 import { getTwoFactorState } from '../../services/twoFactorState';
-import { SystemSettingSchemas } from '../../utils/safeJson';
+import { getSetting } from '../../services/systemSettingsRegistry';
 import { isUsingInitialPassword } from './password';
 import { isValidEmail } from '../../utils/validators';
 import { validate } from '../../middleware/validate';
@@ -63,7 +63,7 @@ export function createLoginRouter(
    * Check if public registration is enabled (public endpoint for login page)
    */
   router.get('/registration-status', asyncHandler(async (_req, res) => {
-    const enabled = await systemSettingRepository.getParsed('registrationEnabled', SystemSettingSchemas.boolean, false);
+    const enabled = await getSetting('registrationEnabled');
 
     res.json({ enabled });
   }));
@@ -77,7 +77,7 @@ export function createLoginRouter(
     { message: 'Username, password, and email are required', code: ErrorCodes.INVALID_INPUT }
   ), asyncHandler(async (req, res) => {
     // Check if registration is enabled (default: disabled / admin-only)
-    const registrationEnabled = await systemSettingRepository.getParsed('registrationEnabled', SystemSettingSchemas.boolean, false);
+    const registrationEnabled = await getSetting('registrationEnabled');
 
     if (!registrationEnabled) {
       throw new ForbiddenError('Public registration is disabled. Please contact an administrator.');

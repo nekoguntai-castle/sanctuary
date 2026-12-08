@@ -24,11 +24,6 @@ const log = createLogger('SYSTEM_SETTING:REPO');
 export const SystemSettingKeys = {
   // Server settings
   SERVER_NAME: 'server.name',
-  SERVER_DESCRIPTION: 'server.description',
-
-  // Feature flags
-  REGISTRATION_ENABLED: 'registration.enabled',
-  REGISTRATION_REQUIRE_APPROVAL: 'registration.requireApproval',
 
   // Email verification settings
   EMAIL_VERIFICATION_REQUIRED: 'email.verificationRequired',
@@ -43,25 +38,9 @@ export const SystemSettingKeys = {
   SMTP_FROM_ADDRESS: 'smtp.fromAddress',
   SMTP_FROM_NAME: 'smtp.fromName',
 
-  // Sync settings
-  SYNC_INTERVAL_MS: 'sync.intervalMs',
-  SYNC_BATCH_SIZE: 'sync.batchSize',
-
   // Price settings
   PRICE_CACHE_DURATION_MS: 'price.cacheDurationMs',
-  PRICE_DEFAULT_CURRENCY: 'price.defaultCurrency',
   PRICE_PROVIDER_CONFIG: 'price.providers.config',
-
-  // Maintenance settings
-  MAINTENANCE_MODE: 'maintenance.mode',
-  MAINTENANCE_MESSAGE: 'maintenance.message',
-
-  // Rate limiting
-  RATE_LIMIT_REQUESTS: 'rateLimit.requests',
-  RATE_LIMIT_WINDOW_MS: 'rateLimit.windowMs',
-
-  // Confirmation settings
-  DEEP_CONFIRMATION_THRESHOLD: 'deepConfirmationThreshold',
 
   // Monitoring URL overrides
   MONITORING_GRAFANA_URL: 'monitoring.grafanaUrl',

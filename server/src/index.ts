@@ -65,6 +65,7 @@ import { getPriceService } from './services/price';
 import { getPushService } from './services/push/pushService';
 import { cache } from './services/cache/cacheService';
 import { warmCaches } from './services/cache/cacheWarmer';
+import { warnInvalidStoredSettings } from './services/systemSettingsRegistry';
 import { walletLogBuffer } from './services/walletLogBuffer';
 import { deadLetterQueue } from './services/deadLetterQueue';
 import { initializeCacheInvalidation, shutdownCacheInvalidation } from './services/cacheInvalidation';
@@ -297,6 +298,9 @@ log.info('Worker-owned architecture: in-process maintenance fallback disabled');
     await Promise.all([
       i18nService.initialize(),
       featureFlagService.initialize(),
+      // One query, never throws: tells the operator about stored settings
+      // that fail validation and are therefore not read as stored.
+      warnInvalidStoredSettings(),
     ]);
 
     log.info(`Service initialization completed in ${Date.now() - startupTimer}ms`);

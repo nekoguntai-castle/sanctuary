@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The login screen stays on screen while a sign-in, registration or two-factor check is in progress. It was replaced by the loading skeleton for the length of the request. The button shows progress and the fields cannot be edited until the request ends.
+- An unrecognised `NODE_ENV`, `BITCOIN_NETWORK` or `ELECTRUM_PROTOCOL` now stops the backend, worker and MCP server at startup with an error that names the variable, the value and the accepted values. Before, `BITCOIN_NETWORK=Testnet4` ran as mainnet and `NODE_ENV=staging` ran as development. The gateway does the same for `NODE_ENV` and `TLS_MIN_VERSION` (`GATEWAY_TLS_MIN_VERSION` in compose). Values are case-sensitive; unset values keep their defaults, and `BITCOIN_NETWORK=testnet` still means `testnet3`.
+- `docker-compose.yml` sets `NODE_ENV=production` for the backend, worker, MCP server, gateway and LLM egress proxy as a fixed value. A `NODE_ENV` exported in the operator's shell no longer reaches the containers.
+- `PUT /api/v1/admin/settings` rejects unknown keys and wrong-typed values with a 400 before anything is stored, and no longer coerces values. Thresholds and ports must be JSON integers in range (confirmation thresholds 1 to 1000), and switches must be JSON booleans. Before, a string such as `"3"` was stored and every reader fell back to its default.
+- At startup the backend logs one warning that lists stored settings whose value fails validation and is therefore not read as stored (most are read as the default). Re-save those settings in the admin UI.
 
 ### Fixed
 

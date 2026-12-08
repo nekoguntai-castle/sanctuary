@@ -224,7 +224,7 @@ services:
       NODE_OPTIONS: "--max-old-space-size=1536"
 
       # Server
-      NODE_ENV: ${NODE_ENV:-production}
+      NODE_ENV: production
       PORT: 3001
       API_URL: ${API_URL:-http://localhost:3001}
       CLIENT_URL: ${CLIENT_URL:-http://localhost}
@@ -448,7 +448,7 @@ services:
       # Keep process-wide V8 heap flags unset: Node derives the main heap from
       # this service's cgroup while evidence threads retain their tighter limit.
       # Server
-      NODE_ENV: ${NODE_ENV:-production}
+      NODE_ENV: production
       LOG_LEVEL: ${LOG_LEVEL:-info}
 
       # Same operator attestation as the backend, so both processes reach one
@@ -574,7 +574,7 @@ services:
         condition: service_healthy
     environment:
       NODE_OPTIONS: "--max-old-space-size=512"
-      NODE_ENV: ${NODE_ENV:-production}
+      NODE_ENV: production
       LOG_LEVEL: ${LOG_LEVEL:-info}
 
       DATABASE_URL: postgresql://${POSTGRES_USER:-sanctuary}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:-sanctuary}?schema=public&connection_limit=${DB_MCP_POOL_SIZE:-5}&pool_timeout=30&connect_timeout=10&statement_timeout=30000
@@ -768,7 +768,7 @@ services:
       backend:
         condition: service_healthy
     environment:
-      NODE_ENV: ${NODE_ENV:-production}
+      NODE_ENV: production
       PORT: 4000
       LOG_LEVEL: ${LOG_LEVEL:-info}
 
@@ -903,7 +903,7 @@ services:
       backend:
         condition: service_healthy
     environment:
-      NODE_ENV: ${NODE_ENV:-production}
+      NODE_ENV: production
       PORT: 3100
       LOG_LEVEL: ${LOG_LEVEL:-info}
       # Backend URL for fetching sanitized data

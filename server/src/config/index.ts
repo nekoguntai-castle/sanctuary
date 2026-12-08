@@ -15,7 +15,7 @@ import './loadEnv';
 import type { CombinedConfig, LogLevel, NetworkType, ElectrumProtocol } from './types';
 import { getNodeNetworkDefaults } from '@sanctuary/shared/constants/nodeConfig';
 import { loadFeatureFlags } from './features';
-import { assertValidConfig } from './schema';
+import { assertValidConfig, ElectrumProtocolSchema, NetworkTypeSchema, NodeEnvSchema } from './schema';
 import {
   buildElectrumClientConfig,
   buildMaintenanceConfig,
@@ -256,32 +256,30 @@ const validateWorkerConfig = (config: CombinedConfig): void => {
 // Environment Parsing Helpers
 // =============================================================================
 
-const parseNodeEnv = (): 'development' | 'production' | 'test' => {
-  const env = process.env.NODE_ENV || 'development';
-  if (env === 'production' || env === 'test' || env === 'development') {
-    return env;
+/**
+ * Identity-style variables are never defaulted from an unrecognised value: a
+ * typo such as BITCOIN_NETWORK=Testnet4 must stop startup, not run as mainnet.
+ * Unset or empty keeps the documented default.
+ */
+const parseEnumEnv = <T extends string>(name: string, accepted: readonly T[], fallback: T): T => {
+  const value = process.env[name] || fallback;
+  if ((accepted as readonly string[]).includes(value)) {
+    return value as T;
   }
-  return 'development';
+  throw new Error(`Invalid ${name} "${value}": expected one of ${accepted.join(', ')}`);
 };
+
+const parseNodeEnv = (): 'development' | 'production' | 'test' =>
+  parseEnumEnv('NODE_ENV', NodeEnvSchema.options, 'development');
 
 const parseBitcoinNetwork = (): NetworkType => {
-  const network = process.env.BITCOIN_NETWORK || 'mainnet';
-  if (network === 'testnet') {
-    return 'testnet3';
-  }
-  if (network === 'mainnet' || network === 'testnet3' || network === 'testnet4' || network === 'signet' || network === 'regtest') {
-    return network;
-  }
-  return 'mainnet';
+  // `testnet` is the documented alias for testnet3.
+  const network = parseEnumEnv('BITCOIN_NETWORK', [...NetworkTypeSchema.options, 'testnet'], 'mainnet');
+  return network === 'testnet' ? 'testnet3' : network;
 };
 
-const parseElectrumProtocol = (): ElectrumProtocol => {
-  const protocol = process.env.ELECTRUM_PROTOCOL || 'ssl';
-  if (protocol === 'tcp' || protocol === 'ssl') {
-    return protocol;
-  }
-  return 'ssl';
-};
+const parseElectrumProtocol = (): ElectrumProtocol =>
+  parseEnumEnv('ELECTRUM_PROTOCOL', ElectrumProtocolSchema.options, 'ssl');
 
 const parseLogLevel = (): LogLevel => {
   const level = process.env.LOG_LEVEL?.toLowerCase();

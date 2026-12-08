@@ -131,6 +131,8 @@ export const AddGroupMemberSchema = z.object({
 // System Settings
 // =============================================================================
 
+// Shape only. Keys and value types are validated against the settings registry
+// (services/systemSettingsRegistry) by updateAdminSettings before any write.
 export const SystemSettingsUpdateSchema = z.record(z.string(), z.unknown()).refine(obj => Object.keys(obj).length > 0, {
   message: 'At least one setting is required',
 });

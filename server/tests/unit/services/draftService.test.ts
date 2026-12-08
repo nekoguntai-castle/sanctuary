@@ -85,10 +85,6 @@ vi.mock('../../../src/utils/logger', () => ({
   createLogger: () => loggerMocks,
 }));
 
-vi.mock('../../../src/constants', () => ({
-  DEFAULT_DRAFT_EXPIRATION_DAYS: 7,
-}));
-
 import prisma from '../../../src/models/prisma';
 import { draftRepository, systemSettingRepository, walletRepository } from '../../../src/repositories';
 import { lockUtxosForDraft, resolveUtxoIds } from '../../../src/services/draftLockService';

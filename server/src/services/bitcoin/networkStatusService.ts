@@ -1,12 +1,10 @@
 import { createHash } from 'node:crypto';
 import { getElectrumPoolForNetwork, type NetworkType } from './electrumPool';
 import type { PoolStats as ElectrumPoolStats } from './electrumPool/types';
-import { DEFAULT_CONFIRMATION_THRESHOLD, DEFAULT_DEEP_CONFIRMATION_THRESHOLD } from '../../constants';
-import { systemSettingRepository } from '../../repositories';
+import { getSetting } from '../systemSettingsRegistry';
 import { nodeConfigRepository } from '../../repositories/nodeConfigRepository';
 import { createLogger } from '../../utils/logger';
 import { getErrorMessage } from '../../utils/errors';
-import { SystemSettingSchemas } from '../../utils/safeJson';
 import { buildNetworkModeConfig, getDefaultNetworkModeConfig } from './nodeClientConfig';
 import type { NetworkModeConfig } from './nodeClient';
 import { dbConnectionConfig, envConnectionConfig, type ResolvedConnectionConfig } from './electrum/connectionConfigResolver';
@@ -181,8 +179,8 @@ function getExplorerUrl(nodeConfig: StatusNodeConfig | null, network: NetworkTyp
 
 async function loadConfirmationThresholds(): Promise<ConfirmationThresholds> {
   const [confirmationThreshold, deepConfirmationThreshold] = await Promise.all([
-    systemSettingRepository.getParsed('confirmationThreshold', SystemSettingSchemas.number, DEFAULT_CONFIRMATION_THRESHOLD),
-    systemSettingRepository.getParsed('deepConfirmationThreshold', SystemSettingSchemas.number, DEFAULT_DEEP_CONFIRMATION_THRESHOLD),
+    getSetting('confirmationThreshold'),
+    getSetting('deepConfirmationThreshold'),
   ]);
   return { confirmationThreshold, deepConfirmationThreshold };
 }

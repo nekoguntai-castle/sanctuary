@@ -89,10 +89,6 @@ vi.mock('../../../src/utils/logger', () => ({
   createLogger: () => loggerMocks,
 }));
 
-vi.mock('../../../src/constants', () => ({
-  DEFAULT_DRAFT_EXPIRATION_DAYS: 7,
-}));
-
 import { draftRepository, systemSettingRepository, transactionSigningIntentRepository } from '../../../src/repositories';
 import { lockUtxosForDraft, resolveUtxoIds } from '../../../src/services/draftLockService';
 import { dispatchDraftNotification } from '../../../src/services/notifications/dispatch';

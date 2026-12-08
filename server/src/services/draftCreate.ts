@@ -7,15 +7,14 @@ import {
   type DraftOutputRequest,
 } from '@sanctuary/shared/schemas/draftRequests';
 import { canonicalSegwitAddressCase } from '@sanctuary/shared/utils/bitcoin';
-import { draftRepository, systemSettingRepository, transactionSigningIntentRepository } from '../repositories';
+import { draftRepository, transactionSigningIntentRepository } from '../repositories';
 import type { DraftDbClient } from '../repositories/draftRepository';
 import type { DraftLockDbClient } from '../repositories/draftLockRepository';
 import type { SigningIntentDraftLockDbClient } from '../repositories/transactionSigningIntentRepository';
 import { ConflictError, ForbiddenError, InvalidInputError } from '../errors';
 import { createLogger } from '../utils/logger';
 import { getErrorMessage } from '../utils/errors';
-import { SystemSettingSchemas } from '../utils/safeJson';
-import { DEFAULT_DRAFT_EXPIRATION_DAYS } from '../constants';
+import { getSetting } from './systemSettingsRegistry';
 import { lockUtxosForDraft, resolveUtxoIds } from './draftLockService';
 import { dispatchDraftNotification } from './notifications/dispatch';
 import { approvalService, type ApprovalDbClient } from './vaultPolicy/approvalService';
@@ -105,11 +104,7 @@ const parseCreateDraftInput = (data: CreateDraftInput): CreateDraftRequest => {
 };
 
 const getDraftExpirationDays = async (): Promise<number> => {
-  return systemSettingRepository.getParsed(
-    'draftExpirationDays',
-    SystemSettingSchemas.number,
-    DEFAULT_DRAFT_EXPIRATION_DAYS
-  );
+  return getSetting('draftExpirationDays');
 };
 
 const calculateExpirationDate = async (): Promise<Date> => {

@@ -511,9 +511,10 @@ export function registerCpfpContracts() {
     });
 
     it('should throw when resulting child output would be dust', async () => {
+      // 10,000 sats is the largest dust threshold the settings registry accepts.
       mockPrismaClient.systemSetting.findUnique.mockResolvedValueOnce({
         key: 'dustThreshold',
-        value: '1000000000',
+        value: '10000',
       });
       mockPrismaClient.uTXO.findUnique.mockResolvedValueOnce({
         txid: parentTxid,
@@ -529,7 +530,8 @@ export function registerCpfpContracts() {
         .mockResolvedValueOnce(chain.parent)
         .mockResolvedValueOnce(chain.funding);
 
-      const result = createCPFPTransaction(parentTxid, parentVout, 5, recipientAddress, walletId, 'testnet3');
+      // The fee rate leaves a child output below that threshold but above zero.
+      const result = createCPFPTransaction(parentTxid, parentVout, 220, recipientAddress, walletId, 'testnet3');
       await expect(result).rejects.toThrow('Output would be dust');
       await expect(result).rejects.toBeInstanceOf(InvalidInputError);
     });

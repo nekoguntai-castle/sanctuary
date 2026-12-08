@@ -67,7 +67,7 @@ export const adminCorePaths = {
     put: {
       tags: ['Admin'],
       summary: 'Update system settings',
-      description: 'Update administrative system settings. SMTP password values are encrypted before storage and never returned.',
+      description: 'Update administrative system settings. Unknown keys and wrong-typed values are rejected with 400 before anything is stored; values are never coerced. SMTP password values are encrypted before storage and never returned.',
       security: bearerAuth,
       requestBody: jsonRequestBody('#/components/schemas/AdminSettingsUpdateRequest'),
       responses: {

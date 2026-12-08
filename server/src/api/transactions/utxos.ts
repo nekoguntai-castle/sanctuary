@@ -8,10 +8,9 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { requireWalletAccess } from '../../middleware/walletAccess';
 import { validate } from '../../middleware/validate';
-import { systemSettingRepository, utxoRepository, transactionRepository, isSpendableUtxo } from '../../repositories';
+import { utxoRepository, transactionRepository, isSpendableUtxo } from '../../repositories';
 import { checkWalletAccess } from '../../services/accessControl';
-import { SystemSettingSchemas } from '../../utils/safeJson';
-import { DEFAULT_CONFIRMATION_THRESHOLD } from '../../constants';
+import { getSetting } from '../../services/systemSettingsRegistry';
 import { bigIntToNumberOrZero } from '../../utils/errors';
 import { extractPagination, setTruncationHeaders } from '../../utils/pagination';
 import { asyncHandler } from '../../errors/errorHandler';
@@ -34,7 +33,7 @@ router.get('/wallets/:walletId/utxos', requireWalletAccess('view'), asyncHandler
   const { effectiveLimit, effectiveOffset } = pagination;
 
   // Get confirmation threshold setting
-  const confirmationThreshold = await systemSettingRepository.getParsed('confirmationThreshold', SystemSettingSchemas.number, DEFAULT_CONFIRMATION_THRESHOLD);
+  const confirmationThreshold = await getSetting('confirmationThreshold');
 
   const [summary, utxos] = await Promise.all([
     utxoRepository.aggregateUnspent(walletId),

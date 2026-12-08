@@ -35,6 +35,13 @@ import {
   NODE_POOL_LOAD_BALANCING_VALUES,
 } from '@sanctuary/shared/constants/nodeConfig';
 import { FEATURE_FLAG_KEYS } from '../../../../services/featureFlags/definitions';
+import {
+  MAX_CONFIRMATION_THRESHOLD,
+  MAX_DRAFT_EXPIRATION_DAYS,
+  MAX_DUST_THRESHOLD,
+  MAX_EMAIL_TOKEN_EXPIRY_HOURS,
+  MAX_PORT,
+} from '../../../../services/systemSettingsRegistry';
 import { ADMIN_GROUP_ROLE_VALUES } from '../../../admin/groupRoles';
 
 const aiProviderCapabilitiesSchema = {
@@ -96,10 +103,10 @@ const aiProviderCredentialUpdateSchema = {
 
 export const baseSettingsProperties = {
   registrationEnabled: { type: 'boolean', default: false },
-  confirmationThreshold: { type: 'integer', default: DEFAULT_CONFIRMATION_THRESHOLD },
-  deepConfirmationThreshold: { type: 'integer', default: DEFAULT_DEEP_CONFIRMATION_THRESHOLD },
-  dustThreshold: { type: 'integer', minimum: 1, maximum: 10_000, default: DEFAULT_DUST_THRESHOLD },
-  draftExpirationDays: { type: 'integer', default: DEFAULT_DRAFT_EXPIRATION_DAYS },
+  confirmationThreshold: { type: 'integer', minimum: 1, maximum: MAX_CONFIRMATION_THRESHOLD, default: DEFAULT_CONFIRMATION_THRESHOLD },
+  deepConfirmationThreshold: { type: 'integer', minimum: 1, maximum: MAX_CONFIRMATION_THRESHOLD, default: DEFAULT_DEEP_CONFIRMATION_THRESHOLD },
+  dustThreshold: { type: 'integer', minimum: 1, maximum: MAX_DUST_THRESHOLD, default: DEFAULT_DUST_THRESHOLD },
+  draftExpirationDays: { type: 'integer', minimum: 1, maximum: MAX_DRAFT_EXPIRATION_DAYS, default: DEFAULT_DRAFT_EXPIRATION_DAYS },
   aiEnabled: { type: 'boolean', default: DEFAULT_AI_ENABLED },
   aiEndpoint: { type: 'string', default: DEFAULT_AI_ENDPOINT },
   aiModel: { type: 'string', default: DEFAULT_AI_MODEL },
@@ -114,9 +121,10 @@ export const baseSettingsProperties = {
   },
   aiActiveProviderProfile: aiProviderProfileSchema,
   'email.verificationRequired': { type: 'boolean', default: DEFAULT_EMAIL_VERIFICATION_REQUIRED },
-  'email.tokenExpiryHours': { type: 'integer', default: DEFAULT_EMAIL_TOKEN_EXPIRY_HOURS },
+  'email.tokenExpiryHours': { type: 'integer', minimum: 1, maximum: MAX_EMAIL_TOKEN_EXPIRY_HOURS, default: DEFAULT_EMAIL_TOKEN_EXPIRY_HOURS },
+  'server.name': { type: 'string', maxLength: 100 },
   'smtp.host': { type: 'string', default: '' },
-  'smtp.port': { type: 'integer', default: DEFAULT_SMTP_PORT },
+  'smtp.port': { type: 'integer', minimum: 1, maximum: MAX_PORT, default: DEFAULT_SMTP_PORT },
   'smtp.secure': { type: 'boolean', default: false },
   'smtp.user': { type: 'string', default: '' },
   'smtp.fromAddress': { type: 'string', default: '' },
@@ -124,8 +132,11 @@ export const baseSettingsProperties = {
   'smtp.configured': { type: 'boolean', default: false },
 } as const;
 
+// Derived response fields are not settable.
+const RESPONSE_ONLY_SETTINGS = new Set(['aiActiveProviderProfile', 'smtp.configured']);
+
 const baseAdminSettingsUpdateProperties = Object.fromEntries(
-  Object.entries(baseSettingsProperties).filter(([key]) => key !== 'aiActiveProviderProfile'),
+  Object.entries(baseSettingsProperties).filter(([key]) => !RESPONSE_ONLY_SETTINGS.has(key)),
 ) as Record<string, unknown>;
 
 export const adminSettingsUpdateProperties = {

@@ -601,6 +601,40 @@ describe('Gateway Config', () => {
       expect(warnCalls).not.toContain('GATEWAY_SECRET');
     });
 
+    // Non-regression: NODE_ENV=prod used to pass as a non-production mode,
+    // which skipped the production TLS requirement below.
+    it.each([
+      ['NODE_ENV', 'prod', 'development, production, test'],
+      ['NODE_ENV', 'Production', 'development, production, test'],
+      ['TLS_MIN_VERSION', 'TLSv1.1', 'TLSv1.2, TLSv1.3'],
+    ])('should exit when %s=%s is not an accepted value', async (name, value, accepted) => {
+      process.env.JWT_SECRET = 'my-secret';
+      process.env.GATEWAY_SECRET = 'this-is-a-32-character-secret!!!';
+      process.env[name] = value;
+      const { validateConfig } = await import('../../src/config');
+
+      validateConfig();
+
+      expect(processExitSpy).toHaveBeenCalledWith(1);
+      const errorCall = consoleErrorSpy.mock.calls.flat().join(' ');
+      expect(errorCall).toContain(`Invalid ${name} "${value}": expected one of ${accepted}`);
+    });
+
+    it.each([
+      ['NODE_ENV', 'test'],
+      ['NODE_ENV', 'development'],
+      ['TLS_MIN_VERSION', 'TLSv1.3'],
+    ])('should accept %s=%s', async (name, value) => {
+      process.env.JWT_SECRET = 'my-secret';
+      process.env.GATEWAY_SECRET = 'this-is-a-32-character-secret!!!';
+      process.env[name] = value;
+      const { validateConfig } = await import('../../src/config');
+
+      validateConfig();
+
+      expect(processExitSpy).not.toHaveBeenCalled();
+    });
+
     it('should exit when TLS is disabled in production without the internal-only override', async () => {
       process.env.JWT_SECRET = 'my-secret';
       process.env.GATEWAY_SECRET = 'this-is-a-32-character-secret!!!';

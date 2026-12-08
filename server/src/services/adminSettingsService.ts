@@ -26,6 +26,7 @@ import { AI_PROVIDER_CREDENTIALS_KEY } from './ai/providerCredentials';
 import { AI_CONFIG_SETTING_KEYS, forceSyncConfig } from './ai/config';
 import { isOperationalSystemSettingKey } from '../repositories/operationalSystemSettings';
 import { createLogger } from '../utils/logger';
+import { assertValidAdminSettingsUpdate, type AdminSettingsUpdate } from './systemSettingsRegistry';
 
 const log = createLogger('ADMIN:SVC_SETTINGS');
 
@@ -35,7 +36,7 @@ type StoredSetting = {
 };
 
 export type AdminSettings = Record<string, unknown>;
-export type AdminSettingsUpdate = Record<string, unknown>;
+export type { AdminSettingsUpdate };
 
 const smtpKeys = [
   'smtp.host',
@@ -46,7 +47,6 @@ const smtpKeys = [
   'smtp.fromAddress',
   'smtp.fromName',
 ];
-const MAX_DUST_THRESHOLD = 10_000;
 
 export function buildAdminSettingsResponse(settings: StoredSetting[]): AdminSettings {
   const settingsObj: AdminSettings = {};
@@ -92,7 +92,8 @@ export async function updateAdminSettings(updates: AdminSettingsUpdate): Promise
   if (operationalKey) {
     throw new InvalidInputError(`System setting '${operationalKey}' is managed by the runtime`);
   }
-  validateDustThreshold(updates);
+  // Unknown keys and wrong-typed values are rejected here, before any write.
+  assertValidAdminSettingsUpdate(updates);
   let writtenKeys: string[] = [];
   const committed = await systemSettingRepository.updateAtomically(current => {
     validateConfirmationThresholds(updates, current);
@@ -115,14 +116,6 @@ export async function updateAdminSettings(updates: AdminSettingsUpdate): Promise
     }
   }
   return buildAdminSettingsResponse(committed);
-}
-
-function validateDustThreshold(updates: AdminSettingsUpdate): void {
-  if (updates.dustThreshold === undefined) return;
-  const value = Number(updates.dustThreshold);
-  if (!Number.isSafeInteger(value) || value < 1 || value > MAX_DUST_THRESHOLD) {
-    throw new InvalidInputError(`Dust threshold must be an integer between 1 and ${MAX_DUST_THRESHOLD}`);
-  }
 }
 
 function normalizeAdminSettingsUpdates(updates: AdminSettingsUpdate, currentSettings: StoredSetting[]): AdminSettingsUpdate {
