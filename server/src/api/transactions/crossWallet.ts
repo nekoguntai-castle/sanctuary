@@ -8,7 +8,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { TimeframeSchema as HistoryTimeframeSchema } from '../schemas/timeframe';
-import { walletRepository, transactionRepository, utxoRepository } from '../../repositories';
+import { walletRepository, transactionRepository, utxoRepository, PENDING_TRANSACTION_WHERE } from '../../repositories';
 import { buildWalletAccessWhere } from '../../repositories/accessControl';
 import { asyncHandler } from '../../errors/errorHandler';
 import { bigIntToNumber, bigIntToNumberOrZero } from '../../utils/errors';
@@ -282,16 +282,9 @@ router.get('/transactions/pending', asyncHandler(async (req, res) => {
   }
   const walletNameMap = new Map(accessibleWallets.map(w => [w.id, w.name]));
 
-  // Fetch pending (unconfirmed) transactions - those with blockHeight of 0 or null
-  // Exclude replaced RBF transactions which are no longer in mempool
+  // Pending = live (not RBF-replaced) rows that are not in any block yet.
   const pendingTransactions = await transactionRepository.findByWalletIdsWithDetails(walletIds, {
-    where: {
-      rbfStatus: { not: 'replaced' },
-      OR: [
-        { blockHeight: 0 },
-        { blockHeight: null },
-      ],
-    },
+    where: PENDING_TRANSACTION_WHERE,
     select: {
       txid: true,
       walletId: true,

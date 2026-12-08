@@ -102,3 +102,30 @@ export function normalizeTransactionTypeAlias(value: unknown): PersistedTransact
   if (isPersistedTransactionType(normalized)) return normalized;
   return LEGACY_TRANSACTION_TYPE_ALIASES[normalized as LegacyTransactionTypeAlias] ?? null;
 }
+
+/**
+ * Confirmation facts of a wallet transaction row, shared by server and client.
+ *
+ * A row carries two independent facts (see the stored-state table in
+ * `server/src/repositories/transactions/confirmationState.ts`):
+ *
+ * - `blockHeight`: the block the transaction was last observed in, or
+ *   null (legacy rows: 0) while it has only been seen in the mempool.
+ * - `confirmations`: that block's depth below the authoritative tip, 0 when
+ *   there is no block or the recorded block is above the tip.
+ *
+ * They disagree for exactly one storable state: `confirmations === 0` with a
+ * positive `blockHeight` (tip lag, or a lower-tip reconciliation). Such a row
+ * is in a block but not confirmed, so the two predicates below are NOT
+ * complements. Pick the one whose fact the caller actually needs.
+ */
+export function isTransactionInBlock<T extends { blockHeight?: number | null }>(
+  transaction: T,
+): transaction is T & { blockHeight: number } {
+  return typeof transaction.blockHeight === 'number' && transaction.blockHeight > 0;
+}
+
+/** At least one confirmation against the authoritative chain tip. */
+export function isTransactionConfirmed(transaction: { confirmations: number }): boolean {
+  return transaction.confirmations > 0;
+}

@@ -7,7 +7,7 @@
 
 import { Router } from 'express';
 import { requireWalletAccess } from '../../../middleware/walletAccess';
-import { walletRepository, transactionRepository } from '../../../repositories';
+import { walletRepository, transactionRepository, PENDING_TRANSACTION_WHERE } from '../../../repositories';
 import { createLogger } from '../../../utils/logger';
 import { asyncHandler } from '../../../errors/errorHandler';
 import { mapWithConcurrency } from '../../../utils/async';
@@ -21,14 +21,6 @@ const MEMPOOL_FETCH_CONCURRENCY = 5;
 
 type PendingTxRecord = Awaited<ReturnType<typeof transactionRepository.findByWalletIdWithDetails>>[number];
 type PendingWallet = Awaited<ReturnType<typeof walletRepository.findByIdWithSelect>>;
-
-const pendingTransactionWhere = {
-  rbfStatus: { not: 'replaced' },
-  OR: [
-    { blockHeight: 0 },
-    { blockHeight: null },
-  ],
-};
 
 const getMempoolBaseUrl = async (wallet: PendingWallet): Promise<string> => {
   const network = normalizeLegacyBitcoinNetwork(wallet?.network, 'mainnet');
@@ -110,7 +102,7 @@ const buildPendingTransactionResponse = async (
 const loadPendingTransactions = async (walletId: string) => {
   const wallet = await walletRepository.findByIdWithSelect(walletId, { name: true, network: true });
   const pendingTxs = await transactionRepository.findByWalletIdWithDetails(walletId, {
-    where: pendingTransactionWhere,
+    where: PENDING_TRANSACTION_WHERE,
     orderBy: { createdAt: 'desc' },
   });
 

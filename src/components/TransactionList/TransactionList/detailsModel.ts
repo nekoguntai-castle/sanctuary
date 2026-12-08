@@ -1,4 +1,5 @@
 import type { Transaction } from '../../../types';
+import { isTransactionInBlock } from '@sanctuary/shared/constants/transactions';
 import { isConsolidation } from '../../../utils/transaction';
 
 export type ConfirmationStatus = {
@@ -96,7 +97,7 @@ export function getTimestampParts(tx: Transaction): { date: string; time: string
 }
 
 export function getBlockHeightCard(tx: Transaction): DetailCard {
-  if (tx.blockHeight != null && tx.blockHeight > 0) {
+  if (isTransactionInBlock(tx)) {
     return { label: 'Block Height', value: tx.blockHeight.toLocaleString() };
   }
 

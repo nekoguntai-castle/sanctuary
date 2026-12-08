@@ -1,5 +1,6 @@
 import React from 'react';
 import { Transaction, Wallet } from '../../types';
+import { isTransactionConfirmed } from '@sanctuary/shared/constants/transactions';
 import { TransactionActions } from '../TransactionActions';
 import { getTxExplorerUrl } from '../../utils/explorer';
 import { isConsolidation } from '../../utils/transaction';
@@ -78,7 +79,7 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
       <ExplorerLink selectedTx={selectedTx} wallets={wallets} explorerUrl={explorerUrl} />
 
       {/* Transaction Actions (RBF/CPFP) for pending transactions */}
-      {selectedTx.confirmations === 0 && (() => {
+      {!isTransactionConfirmed(selectedTx) && (() => {
         // Consolidations are sent BY the user (to themselves), so should show RBF not CPFP
         const isConsolidationTx = isConsolidation(selectedTx, walletAddresses);
         const isReceivedForActions = isConsolidationTx ? false : selectedTx.amount > 0;
