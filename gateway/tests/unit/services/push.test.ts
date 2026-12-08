@@ -23,6 +23,10 @@ vi.mock('../../../src/services/push/apns', () => ({
   sendToDevices: vi.fn(),
 }));
 
+vi.mock('../../../src/services/push/readiness', () => ({
+  reportInvalidPushCredentialFiles: vi.fn(),
+}));
+
 vi.mock('../../../src/utils/logger', () => ({
   createLogger: () => ({
     info: vi.fn(),
@@ -34,6 +38,7 @@ vi.mock('../../../src/utils/logger', () => ({
 
 import * as fcm from '../../../src/services/push/fcm';
 import * as apns from '../../../src/services/push/apns';
+import { reportInvalidPushCredentialFiles } from '../../../src/services/push/readiness';
 import {
   initializePushServices,
   shutdownPushServices,
@@ -58,6 +63,7 @@ describe('Push Notification Service', () => {
 
       expect(fcm.initializeFCM).toHaveBeenCalled();
       expect(apns.initializeAPNs).toHaveBeenCalled();
+      expect(reportInvalidPushCredentialFiles).toHaveBeenCalledTimes(1);
     });
   });
 

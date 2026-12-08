@@ -217,11 +217,53 @@ GET /health
 Response: { "status": "ok", "timestamp": "..." }
 ```
 
+`/health` is a liveness probe only. It returns `ok` whenever the process is
+serving, including when push is misconfigured. The container healthcheck uses it.
+
 ### Gateway Info
 ```
 GET /info
-Response: { "name": "Sanctuary Gateway", "version": "0.1.0", "environment": "..." }
+Response: { "name": "Sanctuary Gateway", "version": "<gateway package version>", "environment": "..." }
 ```
+
+### Gateway Status
+```
+GET /status
+Response: {
+  "name": "Sanctuary Gateway",
+  "version": "<gateway package version>",
+  "timestamp": "...",
+  "push": {
+    "ready": false,
+    "fcm":  { "state": "invalid", "reason": "not_a_file" },
+    "apns": { "state": "absent" }
+  },
+  "backendLink": "authenticated",
+  "lastBackendEventAt": null
+}
+```
+
+`/status` always returns 200. It reports state; it is not a readiness probe.
+
+| Field | Values |
+|---|---|
+| `push.fcm.state`, `push.apns.state` | `absent` (not configured), `valid` (provider initialised), `invalid` (configured wrongly) |
+| `reason` (only when `invalid`) | `not_a_file` (the credential path is a directory), `unreadable`, `malformed` (not a JSON object), `incomplete` (some required settings missing), `init_failed` (the provider SDK rejected the settings) |
+| `backendLink` | `disabled` (`GATEWAY_SECRET` unset), `connecting`, `authenticated`, `auth_failed` (the backend refused the HMAC response; check that `GATEWAY_SECRET` matches the backend) |
+| `push.ready` | `true` when `backendLink` is `authenticated` and at least one provider is `valid` |
+| `lastBackendEventAt` | ISO time of the last backend event since this process started, or `null`. Returned only to a caller inside the container, because event timing reveals wallet activity |
+
+The response contains no file paths and no secrets. To read all fields:
+
+```bash
+docker compose exec gateway sh -c 'wget -q -O - --no-check-certificate https://localhost:4000/status'
+```
+
+A credential file that is present but invalid is also logged at error at
+startup (`Push credential file is present but invalid`). The gateway still
+starts. Docker creates a directory at the bind-mount source when
+`FCM_SERVICE_ACCOUNT` or `APNS_KEY_FILE` names a path that does not exist; that
+shows as `not_a_file`.
 
 ### All Other Routes
 All other requests are authenticated and proxied to the backend if whitelisted.

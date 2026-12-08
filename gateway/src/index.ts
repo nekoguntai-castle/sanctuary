@@ -27,6 +27,7 @@ import { authRateLimiter, coarseApiRateLimiter, shutdownRateLimiters } from './m
 import { normalizeTrailingSlash } from './middleware/trailingSlash';
 import { createGatewayCorsOriginGuard } from './middleware/corsOrigin';
 import proxyRoutes from './routes/proxy';
+import { createStatusRouter } from './routes/status';
 import { initializePushServices, shutdownPushServices } from './services/push';
 import { startBackendEvents, stopBackendEvents } from './services/backendEvents';
 
@@ -77,14 +78,8 @@ app.get('/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
-// Gateway info
-app.get('/info', (_req, res) => {
-  res.json({
-    name: 'Sanctuary Gateway',
-    version: '0.1.0',
-    environment: config.nodeEnv,
-  });
-});
+// Gateway info and effective state (/info, /status)
+app.use(createStatusRouter());
 
 // SEC-007: Auth routes with stricter rate limiting for ALL auth endpoints
 // Apply rate limiter to the entire /api/v1/auth path, not just login POST

@@ -57,3 +57,10 @@ describe('backend events without a gateway secret', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+describe('backend link status without a gateway secret', () => {
+  it('reports the link as disabled', async () => {
+    const { getBackendLinkStatus } = await import('../../../src/services/backendEvents');
+    expect(getBackendLinkStatus().state).toBe('disabled');
+  });
+});

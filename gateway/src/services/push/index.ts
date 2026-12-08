@@ -35,6 +35,7 @@
 
 import * as fcm from './fcm';
 import * as apns from './apns';
+import { reportInvalidPushCredentialFiles } from './readiness';
 import { createLogger } from '../../utils/logger';
 
 const log = createLogger('PUSH');
@@ -55,6 +56,7 @@ export interface Device {
  * Initialize all push notification services
  */
 export function initializePushServices(): void {
+  reportInvalidPushCredentialFiles();
   fcm.initializeFCM();
   apns.initializeAPNs();
 

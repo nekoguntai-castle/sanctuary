@@ -68,6 +68,36 @@ let restartAfterStop = false;
 const inFlightEvents = new Set<Promise<void>>();
 
 const RECONNECT_DELAY = 5000; // 5 seconds
+
+/**
+ * What the gateway can observe about its backend link.
+ *
+ * - `disabled`: GATEWAY_SECRET is unset, so no connection is attempted.
+ * - `connecting`: no authenticated socket (starting, reconnecting, backend down).
+ * - `authenticated`: the backend accepted the HMAC response.
+ * - `auth_failed`: the backend closed the last socket with an authentication
+ *   close code. It stays `auth_failed` through reconnect attempts until one
+ *   authenticates, so a mismatched secret does not read as `connecting`.
+ */
+export type BackendLinkState = 'disabled' | 'connecting' | 'authenticated' | 'auth_failed';
+export interface BackendLinkStatus {
+  state: BackendLinkState;
+  /** ISO time the last backend event arrived in this process, or null. */
+  lastEventAt: string | null;
+}
+
+// gatewayServer closes with 4001 (auth timeout), 4002 (invalid auth state) or
+// 4003 (HMAC mismatch, or the backend has no GATEWAY_SECRET).
+const BACKEND_AUTH_CLOSE_CODES: ReadonlySet<number> = new Set([4001, 4002, 4003]);
+let linkState: Exclude<BackendLinkState, 'disabled'> = 'connecting';
+let lastEventAtMs: number | null = null;
+
+export function getBackendLinkStatus(): BackendLinkStatus {
+  return {
+    state: config.gatewaySecret ? linkState : 'disabled',
+    lastEventAt: lastEventAtMs === null ? null : new Date(lastEventAtMs).toISOString(),
+  };
+}
 const WS_CONNECTING = 0;
 const WS_OPEN = 1;
 
@@ -144,11 +174,13 @@ function connect(): void {
       }
 
       if (message.type === 'auth_success') {
+        linkState = 'authenticated';
         log.info('Gateway authenticated with backend (HMAC challenge-response)');
         return;
       }
 
       if (message.type === 'event') {
+        lastEventAtMs = Date.now();
         let trackedEvent!: Promise<void>;
         trackedEvent = Promise.resolve()
           .then(() => handleEvent(message.event as BackendEvent))
@@ -174,6 +206,7 @@ function connect(): void {
       return;
     }
     ws = null;
+    linkState = BACKEND_AUTH_CLOSE_CODES.has(code) ? 'auth_failed' : 'connecting';
     clearHeartbeatWatchdog();
     scheduleReconnect();
   });
@@ -239,6 +272,7 @@ export function stopBackendEvents(): Promise<void> {
     ws = null;
     socket.close();
   }
+  linkState = 'connecting';
 
   if (pendingStop) {
     return pendingStop;

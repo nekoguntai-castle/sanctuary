@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 
 const DEFAULT_FCM_SERVICE_ACCOUNT_PATH = '/app/config/fcm-service-account.json';
 const DEFAULT_APNS_PRIVATE_KEY_PATH = '/app/config/apns-key.p8';
@@ -7,6 +7,34 @@ interface FcmServiceAccount {
   projectId?: string;
   privateKey?: string;
   clientEmail?: string;
+}
+
+/**
+ * What a push credential file path holds.
+ *
+ * - `absent`: no path, nothing at the path, or nothing in it (the compose
+ *   default binds `/dev/null`). Push for that provider is simply not configured.
+ * - `invalid`: something is at the path but it cannot supply a credential.
+ *   This is an operator error and is reported loudly by the push services.
+ */
+export type CredentialFileState = 'absent' | 'valid' | 'invalid';
+export type CredentialFileInvalidReason = 'not_a_file' | 'unreadable' | 'malformed';
+export interface CredentialFileStatus {
+  state: CredentialFileState;
+  reason?: CredentialFileInvalidReason;
+}
+export type PushProviderName = 'fcm' | 'apns';
+
+// Recorded when the credential readers below run (once, at config load), so
+// status reporting does not re-read credential files on a request path.
+const pushCredentialFiles: Record<PushProviderName, CredentialFileStatus> = {
+  fcm: { state: 'absent' },
+  apns: { state: 'absent' },
+};
+
+/** The outcome of the last credential file read per provider. Never includes the path. */
+export function getPushCredentialFileStatus(): Record<PushProviderName, CredentialFileStatus> {
+  return { fcm: { ...pushCredentialFiles.fcm }, apns: { ...pushCredentialFiles.apns } };
 }
 
 export function getCorsAllowedOrigins() {
@@ -84,20 +112,29 @@ export function getGatewayPort() {
   );
 }
 
-function readOptionalFile(filePath: string) {
+function readCredentialFile(filePath: string): { content: string; status: CredentialFileStatus } {
   if (
     !filePath ||
     // nosemgrep -- Startup-only credential mount path from operator env/default, not request input.
     !existsSync(filePath)
   ) {
-    return '';
+    return { content: '', status: { state: 'absent' } };
   }
 
   try {
+    // Docker creates a directory when a bind-mount source path does not exist.
     // nosemgrep -- Startup-only credential mount path from operator env/default, not request input.
-    return readFileSync(filePath, 'utf8');
+    if (statSync(filePath).isDirectory()) {
+      return { content: '', status: { state: 'invalid', reason: 'not_a_file' } };
+    }
+    // nosemgrep -- Startup-only credential mount path from operator env/default, not request input.
+    const content = readFileSync(filePath, 'utf8');
+    if (content.trim() === '') {
+      return { content: '', status: { state: 'absent' } };
+    }
+    return { content, status: { state: 'valid' } };
   } catch {
-    return '';
+    return { content: '', status: { state: 'invalid', reason: 'unreadable' } };
   }
 }
 
@@ -127,19 +164,25 @@ function readFcmServiceAccount(): FcmServiceAccount {
   const filePath = process.env.FCM_SERVICE_ACCOUNT_PATH === undefined
     ? DEFAULT_FCM_SERVICE_ACCOUNT_PATH
     : process.env.FCM_SERVICE_ACCOUNT_PATH;
-  const raw = readOptionalFile(filePath);
-  if (!raw) {
+  const { content, status } = readCredentialFile(filePath);
+  pushCredentialFiles.fcm = status;
+  if (!content) {
     return {};
   }
 
   try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const parsed: unknown = JSON.parse(content);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      throw new Error('service account JSON is not an object');
+    }
+    const fields = parsed as Record<string, unknown>;
     return {
-      projectId: typeof parsed.project_id === 'string' ? parsed.project_id : undefined,
-      privateKey: typeof parsed.private_key === 'string' ? parsed.private_key : undefined,
-      clientEmail: typeof parsed.client_email === 'string' ? parsed.client_email : undefined,
+      projectId: typeof fields.project_id === 'string' ? fields.project_id : undefined,
+      privateKey: typeof fields.private_key === 'string' ? fields.private_key : undefined,
+      clientEmail: typeof fields.client_email === 'string' ? fields.client_email : undefined,
     };
   } catch {
+    pushCredentialFiles.fcm = { state: 'invalid', reason: 'malformed' };
     return {};
   }
 }
@@ -162,5 +205,7 @@ export function getApnsPrivateKey() {
   const filePath = process.env.APNS_PRIVATE_KEY_PATH === undefined
     ? DEFAULT_APNS_PRIVATE_KEY_PATH
     : process.env.APNS_PRIVATE_KEY_PATH;
-  return normalizePrivateKey(readOptionalFile(filePath));
+  const { content, status } = readCredentialFile(filePath);
+  pushCredentialFiles.apns = status;
+  return normalizePrivateKey(content);
 }

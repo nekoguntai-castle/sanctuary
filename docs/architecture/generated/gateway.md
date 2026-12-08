@@ -50,7 +50,9 @@ n_src_middleware__collapsed-->n_src_routes__collapsed
 n_src_middleware__collapsed-->n_src_utils__collapsed
 n_src_routes__collapsed-->n_src_config_ts
 n_src_routes__collapsed-->n_src_middleware__collapsed
+n_src_routes__collapsed-->n_src_services__collapsed
 n_src_routes__collapsed-->n_src_utils__collapsed
+n_src_services__collapsed-->n_src_config__collapsed
 n_src_services__collapsed-->n_src_config_ts
 n_src_services__collapsed-->n_src_utils__collapsed
 n_src_utils__collapsed-->n_src_config_ts
