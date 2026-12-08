@@ -151,7 +151,6 @@ export const createState = (override?: Partial<TransactionState>): TransactionSt
   decoyCount: 0,
   payjoinUrl: null,
   payjoinAddress: null,
-  payjoinStatus: 'idle',
   signingDeviceId: null,
   expandedDeviceId: null,
   signedDevices: new Set(),
@@ -161,8 +160,6 @@ export const createState = (override?: Partial<TransactionState>): TransactionSt
   draftId: null,
   isDraftMode: false,
   replacesTxid: null,
-  isSubmitting: false,
-  error: null,
   ...override,
 });
 

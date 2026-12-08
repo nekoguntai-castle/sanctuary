@@ -6,6 +6,7 @@ transactionReducer,
 import type {
 OutputEntry,
 TransactionAction,
+TransactionState,
 WizardStep
 } from '../../../src/contexts/send/types';
 import { getBoundPayjoinUrl } from '../../../src/contexts/send/reducerParts/payjoin';
@@ -202,15 +203,6 @@ describe('transactionReducer', () => {
       expect(newState.payjoinUrl).toBe('https://example.com/payjoin');
       expect(newState.payjoinAddress).toBe('bc1qbound');
     });
-
-    it('should set payjoin status', () => {
-      const state = createInitialState();
-      const action: TransactionAction = { type: 'SET_PAYJOIN_STATUS', status: 'success' };
-
-      const newState = transactionReducer(state, action);
-
-      expect(newState.payjoinStatus).toBe('success');
-    });
   });
 
   describe('Coin control actions', () => {
@@ -401,24 +393,6 @@ describe('transactionReducer', () => {
       expect(newState.expandedDeviceId).toBe('device-1');
     });
 
-    it('should mark device as signed', () => {
-      const state = createInitialState();
-      const action: TransactionAction = { type: 'MARK_DEVICE_SIGNED', deviceId: 'device-1' };
-
-      const newState = transactionReducer(state, action);
-
-      expect(newState.signedDevices.has('device-1')).toBe(true);
-    });
-
-    it('should set unsigned PSBT', () => {
-      const state = createInitialState();
-      const action: TransactionAction = { type: 'SET_UNSIGNED_PSBT', psbt: 'cHNidP8...' };
-
-      const newState = transactionReducer(state, action);
-
-      expect(newState.unsignedPsbt).toBe('cHNidP8...');
-    });
-
     it('should toggle PSBT options', () => {
       const state = createInitialState();
       const action: TransactionAction = { type: 'TOGGLE_PSBT_OPTIONS' };
@@ -444,35 +418,6 @@ describe('transactionReducer', () => {
       const newState = transactionReducer(state, action);
 
       expect(newState.psbtDeviceId).toBe('device-psbt');
-    });
-
-    it('should clear signatures', () => {
-      const state = createInitialState();
-      state.signedDevices.add('device-1');
-      state.unsignedPsbt = 'psbt';
-      state.signingDeviceId = 'device-1';
-
-      const action: TransactionAction = { type: 'CLEAR_SIGNATURES' };
-
-      const newState = transactionReducer(state, action);
-
-      expect(newState.signedDevices.size).toBe(0);
-      expect(newState.unsignedPsbt).toBeNull();
-      expect(newState.signingDeviceId).toBeNull();
-    });
-
-    it('should set signed devices', () => {
-      const state = createInitialState();
-      const action: TransactionAction = {
-        type: 'SET_SIGNED_DEVICES',
-        deviceIds: ['device-1', 'device-2'],
-      };
-
-      const newState = transactionReducer(state, action);
-
-      expect(newState.signedDevices.size).toBe(2);
-      expect(newState.signedDevices.has('device-1')).toBe(true);
-      expect(newState.signedDevices.has('device-2')).toBe(true);
     });
   });
 
@@ -517,31 +462,106 @@ describe('transactionReducer', () => {
       expect(newState.selectedUTXOs.size).toBe(2);
       expect(newState.isDraftMode).toBe(true);
     });
+
+    it('loads initial state without entering draft mode when the payload opts out', () => {
+      const newState = transactionReducer(createInitialState(), {
+        type: 'LOAD_DRAFT',
+        draft: { isDraftMode: false, selectedUTXOs: ['utxo-1'], showCoinControl: true },
+      });
+
+      expect(newState.isDraftMode).toBe(false);
+      expect(newState.selectedUTXOs.has('utxo-1')).toBe(true);
+    });
+  });
+
+  describe('Draft lock', () => {
+    const resumedDraft = () => transactionReducer(createInitialState(), {
+      type: 'LOAD_DRAFT',
+      draft: {
+        currentStep: 'review',
+        completedSteps: ['type', 'outputs'],
+        transactionType: 'standard',
+        outputs: [
+          { address: 'bc1qtest', amount: '50000', sendMax: false },
+          { address: 'bc1qsecond', amount: '20000', sendMax: false },
+        ],
+        outputsValid: [true, true],
+        feeRate: 15,
+        selectedUTXOs: ['utxo-1'],
+        showCoinControl: true,
+        draftId: 'draft-1',
+        unsignedPsbt: 'cHNidP8draft',
+        signedDevices: ['device-1'],
+      },
+    });
+
+    const lockedActions: TransactionAction[] = [
+      { type: 'PREV_STEP' },
+      { type: 'GO_TO_STEP', step: 'outputs' },
+      { type: 'GO_TO_STEP', step: 'type' },
+      { type: 'SET_TRANSACTION_TYPE', txType: 'sweep' },
+      { type: 'ADD_OUTPUT' },
+      { type: 'REMOVE_OUTPUT', index: 0 },
+      { type: 'UPDATE_OUTPUT', index: 0, field: 'amount', value: '1' },
+      { type: 'SET_OUTPUT_ADDRESS', index: 0, address: 'bc1qother' },
+      { type: 'SET_OUTPUT_AMOUNT', index: 0, amount: '1' },
+      { type: 'TOGGLE_SEND_MAX', index: 0 },
+      { type: 'SET_OUTPUTS', outputs: [] },
+      { type: 'SET_PAYJOIN_URL', url: 'https://example.com/pj', address: 'bc1qtest' },
+      { type: 'TOGGLE_COIN_CONTROL' },
+      { type: 'SET_SHOW_COIN_CONTROL', show: false },
+      { type: 'SELECT_UTXO', utxoId: 'utxo-2' },
+      { type: 'DESELECT_UTXO', utxoId: 'utxo-1' },
+      { type: 'TOGGLE_UTXO', utxoId: 'utxo-1' },
+      { type: 'SELECT_ALL_UTXOS', utxoIds: ['utxo-1', 'utxo-2'] },
+      { type: 'CLEAR_UTXO_SELECTION' },
+      { type: 'SET_SELECTED_UTXOS', utxoIds: [] },
+      { type: 'SET_FEE_RATE', rate: 99 },
+      { type: 'TOGGLE_RBF' },
+      { type: 'SET_RBF_ENABLED', enabled: false },
+      { type: 'TOGGLE_SUBTRACT_FEES' },
+      { type: 'SET_SUBTRACT_FEES', enabled: true },
+      { type: 'TOGGLE_DECOYS' },
+      { type: 'SET_USE_DECOYS', enabled: true },
+      { type: 'SET_DECOY_COUNT', count: 4 },
+    ];
+
+    it.each(lockedActions)('refuses $type while a draft is resumed', (action) => {
+      const state = resumedDraft();
+
+      expect(transactionReducer(state, action)).toBe(state);
+    });
+
+    it.each(lockedActions)('still applies $type to a new send', (action) => {
+      const state: TransactionState = { ...resumedDraft(), isDraftMode: false };
+
+      expect(transactionReducer(state, action)).not.toBe(state);
+    });
+
+    it('keeps a resumed draft able to reach Review and to adopt bookkeeping', () => {
+      const state: TransactionState = {
+        ...resumedDraft(),
+        currentStep: 'outputs',
+        completedSteps: new Set<WizardStep>(['type', 'outputs', 'review']),
+      };
+
+      expect(transactionReducer(state, { type: 'GO_TO_STEP', step: 'review' }).currentStep).toBe('review');
+      expect(transactionReducer(state, { type: 'NEXT_STEP' }).currentStep).toBe('review');
+      expect(transactionReducer(state, { type: 'SET_DRAFT_ID', id: 'draft-2' }).draftId).toBe('draft-2');
+    });
+
+    it('ends with RESET, which starts a new editable send', () => {
+      const reset = transactionReducer(resumedDraft(), { type: 'RESET' });
+
+      expect(reset.isDraftMode).toBe(false);
+      expect(transactionReducer(reset, { type: 'SET_FEE_RATE', rate: 99 }).feeRate).toBe(99);
+    });
   });
 
   describe('UI actions', () => {
-    it('should set submitting state', () => {
-      const state = createInitialState();
-      const action: TransactionAction = { type: 'SET_SUBMITTING', isSubmitting: true };
-
-      const newState = transactionReducer(state, action);
-
-      expect(newState.isSubmitting).toBe(true);
-    });
-
-    it('should set error', () => {
-      const state = createInitialState();
-      const action: TransactionAction = { type: 'SET_ERROR', error: 'Test error' };
-
-      const newState = transactionReducer(state, action);
-
-      expect(newState.error).toBe('Test error');
-    });
-
     it('should reset state', () => {
       const state = createInitialState(15);
       state.outputs = [{ address: 'bc1qtest', amount: '50000', sendMax: false }];
-      state.error = 'Test error';
       state.currentStep = 'review';
 
       const action: TransactionAction = { type: 'RESET' };
@@ -549,7 +569,6 @@ describe('transactionReducer', () => {
       const newState = transactionReducer(state, action);
 
       expect(newState.currentStep).toBe('type');
-      expect(newState.error).toBeNull();
       expect(newState.feeRate).toBe(15); // Preserves fee rate
       expect(newState.outputs).toEqual([
         { address: '', amount: '', sendMax: false },

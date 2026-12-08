@@ -229,13 +229,16 @@ function SendTransactionProviderState({
   }, [state, spendableUtxos.length]);
 
   const canGoBack = useMemo(() => {
+    // A resumed draft stays on Review: its transaction cannot be edited (see isLockedInDraftMode).
+    if (state.isDraftMode) return false;
     const currentIndex = WIZARD_STEPS.indexOf(state.currentStep);
     return currentIndex > 0;
-  }, [state.currentStep]);
+  }, [state.currentStep, state.isDraftMode]);
 
   const canJumpTo = useCallback((step: WizardStep) => {
+    if (state.isDraftMode) return step === state.currentStep;
     return canJumpToStep(step, state.currentStep, state.completedSteps);
-  }, [state.currentStep, state.completedSteps]);
+  }, [state.currentStep, state.completedSteps, state.isDraftMode]);
 
   const goToStep = useCallback((step: WizardStep) => {
     dispatch({ type: 'GO_TO_STEP', step });

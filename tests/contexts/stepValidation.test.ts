@@ -35,7 +35,6 @@ describe('stepValidation', () => {
     decoyCount: 0,
     payjoinUrl: null,
     payjoinAddress: null,
-    payjoinStatus: 'idle',
     signingDeviceId: null,
     expandedDeviceId: null,
     signedDevices: new Set<string>(),
@@ -45,8 +44,6 @@ describe('stepValidation', () => {
     draftId: null,
     isDraftMode: false,
     replacesTxid: null,
-    isSubmitting: false,
-    error: null,
     ...overrides,
   });
 

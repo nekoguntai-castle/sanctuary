@@ -7,7 +7,7 @@
 
 import { useEffect, useCallback, useMemo, useState } from 'react';
 import { WizardNavigation } from '../../WizardNavigation';
-import { useSendTransaction } from '../../../../contexts/send';
+import { useSendTransaction, type PayjoinAttemptStatus } from '../../../../contexts/send';
 import { getBoundPayjoinUrl } from '../../../../contexts/send/reducerParts/payjoin';
 import { useCurrency } from '../../../../contexts/CurrencyContext';
 import { parseBip21Uri } from '../../../../utils/bip21Parser';
@@ -51,7 +51,12 @@ function validateOutputAddress(address: string, walletNetwork: WalletValidationN
   return { isValid: true, message: null };
 }
 
-export function OutputsStep() {
+interface OutputsStepProps {
+  /** The payjoin round's status, from the actions hook that owns it. */
+  payjoinStatus?: PayjoinAttemptStatus;
+}
+
+export function OutputsStep({ payjoinStatus = 'idle' }: OutputsStepProps) {
   const {
     state,
     dispatch,
@@ -304,7 +309,7 @@ export function OutputsStep() {
         transactionType={state.transactionType}
         scanningOutputIndex={state.scanningOutputIndex}
         payjoinUrl={getBoundPayjoinUrl(state)}
-        payjoinStatus={state.payjoinStatus}
+        payjoinStatus={payjoinStatus}
         walletAddresses={walletAddresses}
         unit={unit}
         onAddressChange={handleAddressChange}

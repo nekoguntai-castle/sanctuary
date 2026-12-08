@@ -183,7 +183,7 @@ export function ReviewStep({
   );
 
   // Can broadcast?
-  const canBroadcast = canBroadcastReviewTransaction(txData, hasEnoughSignatures, signedDevices);
+  const canBroadcast = canBroadcastReviewTransaction(txData, hasEnoughSignatures);
 
   // A broadcast or draft save in flight must lock the signing controls too. Each owns a
   // separate ownership slot (useSendOperationOwner), so a stray click can no longer tear
