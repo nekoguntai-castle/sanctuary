@@ -13,7 +13,9 @@ vi.mock('../../src/hooks/queries/useWallets', () => ({
     isLoading: false,
   }),
 }));
-vi.mock('../../src/api/admin/supportPackage', () => ({
+vi.mock('../../src/api/admin/supportPackage', async (importOriginal) => ({
+  supportPackageFailureMessage:
+    (await importOriginal<typeof import('../../src/api/admin/supportPackage')>()).supportPackageFailureMessage,
   armIncidentCapture: vi.fn(),
   downloadSupportPackageArtifact: vi.fn(),
   getIncidentCaptureStatus: vi.fn(),
@@ -171,6 +173,25 @@ describe('SupportPackageCard', () => {
     expect(await screen.findByText('The privacy-safe support package could not be generated.')).toBeInTheDocument();
     expect(screen.queryByText(/private error/i)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Generate Aggregate Preview/i })).toBeEnabled();
+  });
+
+  it('tells the administrator to restart the API service when generation is fenced', async () => {
+    // Non-regression: a fenced server returned the same generic failure as a
+    // transient one, so retrying looked reasonable and could never succeed.
+    vi.mocked(supportPackageApi.previewSupportPackage).mockRejectedValueOnce(
+      Object.assign(new Error('Support package generation is disabled until the API service is restarted.'), {
+        status: 503,
+        response: { error: 'support_package_generation_fenced' },
+      }),
+    );
+    const user = userEvent.setup();
+    render(<SupportPackageCard />);
+
+    await user.click(screen.getByLabelText(/confirm that I intend to generate the shareable aggregate/i));
+    await user.click(screen.getByRole('button', { name: /Generate Aggregate Preview/i }));
+
+    expect(await screen.findByText(/Restart the API service to clear this/i)).toBeInTheDocument();
+    expect(screen.queryByText('The privacy-safe support package could not be generated.')).not.toBeInTheDocument();
   });
 
   it('renders bounded nested and array facts while excluding identifying keys', async () => {

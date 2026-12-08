@@ -402,6 +402,15 @@ Mitigation:
 - Preserve the failing backup file and backend logs for diagnosis.
 - Run a restore drill against a non-production database before retrying risky production restore paths.
 
+## Support Package Refused
+
+Signal: the Support settings page says generation is disabled until the API service is restarted, or `POST /api/v1/admin/support-package` returns `503 support_package_generation_fenced`.
+
+- Confirm with `GET /api/v1/health`: `components.supportPackage.details.fenced` is `true`.
+- Find the cause in the API log: `Support package generation fenced; restart the API service to clear` names the collector that timed out and did not stop.
+- Restart the API service (the `backend` container). The fence is process memory and has no other reset. Nothing else is affected while it is set.
+- A plain `503 support_package_unavailable` is a different failure; the API log line `Support package generation failed` carries its code.
+
 ## Agent Wallet Funding Incidents
 
 Signals:

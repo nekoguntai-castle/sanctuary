@@ -19,6 +19,7 @@ import {
   generateSerializedSupportPackage,
   generateSupportPackage,
 } from '../../../../src/services/supportPackage/runner';
+import { isSupportPackageGenerationFenced } from '../../../../src/services/supportPackage/generationFence';
 
 const schema = z.object({ value: z.number() }).strict();
 
@@ -231,10 +232,12 @@ describe('shareable support package runner', () => {
       async () => { throw new Error('cleanup failed'); }
     );
 
+    expect(isSupportPackageGenerationFenced()).toBe(false);
     await expect(generateSerializedSupportPackage({
       collectorTimeoutMs: 1,
       cleanupTimeoutMs: 1,
     })).rejects.toThrow('support_package_collector_contract_failed');
+    expect(isSupportPackageGenerationFenced()).toBe(true);
 
     const laterCollector = vi.fn(async () => ({ value: 1 }));
     mockShareableCollectors.clear();

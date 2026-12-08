@@ -192,7 +192,7 @@ export const adminCorePaths = {
         401: apiErrorResponse,
         403: apiErrorResponse,
         429: jsonResponse('A deployment-wide generation is already active', '#/components/schemas/AdminSupportPackageBusyResponse'),
-        503: jsonResponse('The privacy-safe package could not be generated', '#/components/schemas/AdminSupportPackageUnavailableResponse'),
+        503: jsonResponse('The privacy-safe package could not be generated. `support_package_generation_fenced` means generation is refused until the API service restarts', '#/components/schemas/AdminSupportPackageUnavailableResponse'),
       },
     },
   },

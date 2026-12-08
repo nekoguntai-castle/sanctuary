@@ -10,7 +10,7 @@ import { API_PROCESS_BREAKER_SCOPE, circuitBreakerRegistry } from '../../service
 import type { ComponentHealth, HealthStatus, HealthResponse } from '../../services/health';
 import { checkDatabase, checkDiskSpace, checkMemory } from '../../services/health';
 import { checkElectrum, checkWebSocket, checkSync, checkRedis, checkJobQueue } from '../../services/health';
-import { checkCircuitBreakers, checkCacheInvalidation, checkStartup } from './infrastructureChecks';
+import { checkCircuitBreakers, checkCacheInvalidation, checkStartup, checkSupportPackage } from './infrastructureChecks';
 import { PACKAGE_VERSION } from '../../config/packageInfo';
 
 const router = Router();
@@ -60,6 +60,7 @@ router.get('/', asyncHandler(async (_req, res) => {
     cacheInvalidation: checkCacheInvalidation(),
     startup: checkStartup(),
     circuitBreakers: checkCircuitBreakers(),
+    supportPackage: checkSupportPackage(),
     memory: checkMemory(),
     disk: await checkDiskSpace(),
   };

@@ -349,6 +349,31 @@ the final privacy check returns the fixed `503 support_package_unavailable`
 response without echoing rejected data. Successful downloads include
 `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.
 
+### Generation fence
+
+If a collector times out and then cannot confirm it stopped and released its
+resources, the API process fences itself: it refuses every later aggregate
+generation, because late collector work could otherwise reach a later package.
+Only a restart of the API service clears the fence. While fenced:
+
+- `POST /api/v1/admin/support-package` returns
+  `503 support_package_generation_fenced` with the message `Support package
+  generation is disabled until the API service is restarted.` The request that
+  sets the fence returns this code too. The Support settings UI shows restart
+  guidance in place of the generic failure.
+- `GET /api/v1/health` reports `components.supportPackage` as `degraded` with
+  `details.fenced: true`. The overall status becomes `degraded`; the HTTP
+  status stays 200.
+- The API log has one error line, `Support package generation fenced; restart
+  the API service to clear`, with the collector that failed to quiesce and
+  `code: collector_quiescence_failed`.
+
+To clear it, restart the API service (the `backend` container). The
+incident profile endpoint is not fenced.
+
+Every other `503 support_package_unavailable` is now logged at warn as
+`Support package generation failed` with a fixed code.
+
 The Support settings UI fetches those canonical bytes once for local preview and
 downloads the retained Blob only after the administrator chooses **Download
 Previewed File**. The separate incident action uses

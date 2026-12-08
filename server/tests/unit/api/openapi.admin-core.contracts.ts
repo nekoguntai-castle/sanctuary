@@ -230,10 +230,16 @@ export function registerOpenApiAdminCoreTests() {
     expect(openApiSpec.components.schemas.AdminSupportPackageUnavailableResponse).toEqual({
       type: 'object',
       properties: {
-        error: { type: 'string', enum: ['support_package_unavailable'] },
+        error: {
+          type: 'string',
+          enum: ['support_package_unavailable', 'support_package_generation_fenced'],
+        },
         message: {
           type: 'string',
-          enum: ['The privacy-safe support package could not be generated.'],
+          enum: [
+            'The privacy-safe support package could not be generated.',
+            'Support package generation is disabled until the API service is restarted.',
+          ],
         },
       },
       required: ['error', 'message'],

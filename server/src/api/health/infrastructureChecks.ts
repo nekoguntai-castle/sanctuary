@@ -1,12 +1,14 @@
 /**
  * Infrastructure Health Checks
  *
- * Checks for circuit breakers, cache invalidation, and startup status.
+ * Checks for circuit breakers, cache invalidation, startup status, and the
+ * support-package generation fence.
  */
 
 import { circuitBreakerRegistry } from '../../services/circuitBreaker';
 import { getCacheInvalidationStatus } from '../../services/cacheInvalidation';
 import { getStartupStatus } from '../../services/startupManager';
+import { isSupportPackageGenerationFenced } from '../../services/supportPackage/generationFence';
 import type { ComponentHealth } from './types';
 
 /**
@@ -112,5 +114,24 @@ export function checkStartup(): ComponentHealth {
   return {
     status: 'healthy',
     details: status,
+  };
+}
+
+/**
+ * Check the support-package generation fence. A fenced process refuses every
+ * support package until it restarts; nothing else is affected.
+ */
+export function checkSupportPackage(): ComponentHealth {
+  if (isSupportPackageGenerationFenced()) {
+    return {
+      status: 'degraded',
+      message: 'Support package generation is fenced; restart the API service to clear',
+      details: { fenced: true },
+    };
+  }
+
+  return {
+    status: 'healthy',
+    details: { fenced: false },
   };
 }

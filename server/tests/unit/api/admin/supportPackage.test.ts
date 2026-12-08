@@ -9,6 +9,8 @@ const {
   mockRelease,
   mockLease,
   mockWarn,
+  mockError,
+  fenced,
   mockCaptureArm,
   mockCaptureRead,
   mockCaptureStatus,
@@ -21,6 +23,8 @@ const {
   mockRelease: vi.fn(),
   mockLease: vi.fn(),
   mockWarn: vi.fn(),
+  mockError: vi.fn(),
+  fenced: { value: false },
   mockCaptureArm: vi.fn(),
   mockCaptureRead: vi.fn(),
   mockCaptureStatus: vi.fn(),
@@ -48,6 +52,10 @@ vi.mock('../../../../src/services/supportPackage/captureRuntime', () => ({
     teardown: (...args: unknown[]) => mockCaptureTeardown(...args),
   }) : null,
 }));
+vi.mock('../../../../src/services/supportPackage/generationFence', () => ({
+  SUPPORT_PACKAGE_GENERATION_FENCED: 'support_package_generation_fenced',
+  isSupportPackageGenerationFenced: () => fenced.value,
+}));
 vi.mock('../../../../src/services/supportPackage/generationLease', () => ({
   acquireSupportPackageGenerationLease: (...args: unknown[]) => mockLease(...args),
 }));
@@ -62,7 +70,7 @@ vi.mock('../../../../src/services/auditService', () => ({
   auditService: { logFromRequest: (...args: unknown[]) => mockAudit(...args) },
 }));
 vi.mock('../../../../src/utils/logger', () => ({
-  createLogger: () => ({ warn: mockWarn }),
+  createLogger: () => ({ warn: mockWarn, error: mockError }),
 }));
 
 import { errorHandler } from '../../../../src/errors/errorHandler';
@@ -88,6 +96,7 @@ describe('Admin Support Package Route', () => {
     mockCaptureArm.mockResolvedValue({ state: 'ready', expiresIn: '10_to_15_minutes' });
     mockCaptureTeardown.mockResolvedValue({ state: 'inactive' });
     captureAvailable.value = true;
+    fenced.value = false;
     mockAudit.mockResolvedValue(undefined);
   });
 
@@ -134,6 +143,47 @@ describe('Admin Support Package Route', () => {
       message: 'The privacy-safe support package could not be generated.',
     });
     expect(JSON.stringify(response.body)).not.toContain('private');
+    expect(mockRelease).toHaveBeenCalledOnce();
+    // Non-regression: the generic 503 used to be returned without any log.
+    expect(mockWarn).toHaveBeenCalledWith('Support package generation failed', { code: 'internal_error' });
+    expect(JSON.stringify(mockWarn.mock.calls)).not.toContain('private');
+  });
+
+  it('logs the fixed privacy failure code, never free text', async () => {
+    const { SupportPackagePrivacyError } = await import('../../../../src/services/supportPackage/privacy');
+    mockGenerate.mockRejectedValue(new SupportPackagePrivacyError('support_package_size_exceeded'));
+
+    await request(app())
+      .post('/api/v1/admin/support-package')
+      .send({ confirmShareableAggregate: true })
+      .expect(503);
+
+    expect(mockWarn).toHaveBeenCalledWith(
+      'Support package generation failed',
+      { code: 'support_package_size_exceeded' },
+    );
+  });
+
+  it('returns a distinct code when the process is fenced', async () => {
+    // Covers both the request that sets the fence and every later one: the
+    // runner throws different errors for the two, the latch is what matters.
+    fenced.value = true;
+    mockGenerate.mockRejectedValue(new Error('support_package_collector_contract_failed'));
+
+    const response = await request(app())
+      .post('/api/v1/admin/support-package')
+      .send({ confirmShareableAggregate: true })
+      .expect(503);
+
+    expect(response.headers).not.toHaveProperty('content-disposition');
+    expect(response.body).toEqual({
+      error: 'support_package_generation_fenced',
+      message: 'Support package generation is disabled until the API service is restarted.',
+    });
+    expect(mockError).toHaveBeenCalledWith(
+      'Support package generation refused: fenced until the API service is restarted',
+      { code: 'support_package_generation_fenced' },
+    );
     expect(mockRelease).toHaveBeenCalledOnce();
   });
 

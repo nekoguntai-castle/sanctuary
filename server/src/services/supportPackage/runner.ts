@@ -9,6 +9,11 @@ import { PACKAGE_VERSION } from '../../config/packageInfo';
 import { generateSalt, createAnonymizer } from './anonymizer';
 import { getShareableCollectors } from './collectors';
 import {
+  fenceSupportPackageGeneration,
+  isSupportPackageGenerationFenced,
+  SUPPORT_PACKAGE_GENERATION_FENCED,
+} from './generationFence';
+import {
   buildSupportPackageSchema,
   MAX_COLLECTOR_BYTES,
   serializeShareablePackage,
@@ -26,7 +31,6 @@ import type { ShareableCollectorDefinition } from './collectors/registry';
 const log = createLogger('SUPPORT_PKG:SVC');
 const DEFAULT_COLLECTOR_TIMEOUT_MS = 15_000;
 const DEFAULT_CLEANUP_TIMEOUT_MS = 1_000;
-let generationFenced = false;
 let generationActive = false;
 
 function provenance(definition: ShareableCollectorDefinition, generatedAt: Date) {
@@ -153,7 +157,7 @@ async function collectSection(
           // This latch intentionally has no in-process reset. Once ownership of
           // timed-out work is uncertain, only a process restart restores the
           // isolation guarantee and permits another package generation.
-          generationFenced = true;
+          fenceSupportPackageGeneration(name);
           throw new SupportPackagePrivacyError('collector_quiescence_failed');
         }
         log.warn('Support package collector failed', { collector: name, code: 'timeout' });
@@ -238,8 +242,8 @@ async function buildPackage(options: GenerateOptions): Promise<{
   package: SupportPackage;
   bytes: Buffer;
 }> {
-  if (generationFenced) {
-    throw new SupportPackagePrivacyError('support_package_generation_fenced');
+  if (isSupportPackageGenerationFenced()) {
+    throw new SupportPackagePrivacyError(SUPPORT_PACKAGE_GENERATION_FENCED);
   }
   if (generationActive) {
     throw new SupportPackagePrivacyError('support_package_generation_in_progress');

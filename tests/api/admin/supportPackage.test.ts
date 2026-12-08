@@ -28,6 +28,7 @@ import {
   downloadSupportPackageArtifact,
   getIncidentCaptureStatus,
   previewIncidentSupportPackage,
+  supportPackageFailureMessage,
   previewSupportPackage,
   teardownIncidentCapture,
   type IncidentProfileRequest,
@@ -224,5 +225,21 @@ describe('support package API', () => {
     expect(mocks.delete).toHaveBeenCalledWith('/admin/support-package/incident-capture', {
       confirmIncidentCaptureTeardown: true,
     });
+  });
+
+  it('maps only the fenced failure code to restart guidance', () => {
+    const fenced = Object.assign(new Error('server text'), {
+      response: { error: 'support_package_generation_fenced' },
+    });
+
+    expect(supportPackageFailureMessage(fenced, 'fallback')).toMatch(/Restart the API service to clear this/);
+    expect(supportPackageFailureMessage(new Error('private'), 'fallback')).toBe('fallback');
+    expect(supportPackageFailureMessage(
+      Object.assign(new Error('x'), { response: { error: 'support_package_unavailable' } }),
+      'fallback',
+    )).toBe('fallback');
+    expect(supportPackageFailureMessage(Object.assign(new Error('x'), { response: 'text' }), 'fallback'))
+      .toBe('fallback');
+    expect(supportPackageFailureMessage(null, 'fallback')).toBe('fallback');
   });
 });

@@ -26,6 +26,7 @@ export interface HealthResponse {
     cacheInvalidation: ComponentHealth;
     startup: ComponentHealth;
     circuitBreakers: ComponentHealth;
+    supportPackage: ComponentHealth;
     memory: ComponentHealth;
     disk: ComponentHealth;
   };

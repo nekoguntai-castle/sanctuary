@@ -15,7 +15,12 @@ import {
   generateSerializedSupportPackage,
 } from '../../services/supportPackage';
 import { getControlledCaptureService } from '../../services/supportPackage/captureRuntime';
+import {
+  isSupportPackageGenerationFenced,
+  SUPPORT_PACKAGE_GENERATION_FENCED,
+} from '../../services/supportPackage/generationFence';
 import { acquireSupportPackageGenerationLease } from '../../services/supportPackage/generationLease';
+import { SupportPackagePrivacyError } from '../../services/supportPackage/privacy';
 import { auditService, AuditAction, AuditCategory } from '../../services/auditService';
 import { createLogger } from '../../utils/logger';
 
@@ -49,6 +54,12 @@ const captureTeardownRequestSchema = z.object({
 const SUPPORT_PACKAGE_FAILED_RESPONSE = {
   error: 'support_package_unavailable',
   message: 'The privacy-safe support package could not be generated.',
+} as const;
+// Distinct from the generic failure because retrying cannot succeed: the
+// runner refuses every generation until the API process restarts.
+const SUPPORT_PACKAGE_FENCED_RESPONSE = {
+  error: SUPPORT_PACKAGE_GENERATION_FENCED,
+  message: 'Support package generation is disabled until the API service is restarted.',
 } as const;
 const INCIDENT_PROFILE_FAILED_RESPONSE = {
   error: 'incident_profile_unavailable',
@@ -106,7 +117,19 @@ router.post(
       res.setHeader('Content-Disposition', `attachment; filename="sanctuary-support-${timestamp}.json"`);
       res.setHeader('Content-Length', bytes.byteLength);
       return res.send(bytes);
-    } catch {
+    } catch (error) {
+      // The latch, not the thrown error, decides: the request that sets the
+      // fence fails with a collector-contract error, later ones with the fence.
+      if (isSupportPackageGenerationFenced()) {
+        log.error('Support package generation refused: fenced until the API service is restarted', {
+          code: SUPPORT_PACKAGE_GENERATION_FENCED,
+        });
+        return res.status(503).json(SUPPORT_PACKAGE_FENCED_RESPONSE);
+      }
+      // Privacy errors carry fixed codes. Anything else may hold rejected data.
+      log.warn('Support package generation failed', {
+        code: error instanceof SupportPackagePrivacyError ? error.message : 'internal_error',
+      });
       return res.status(503).json(SUPPORT_PACKAGE_FAILED_RESPONSE);
     } finally {
       await release().catch(() => log.warn(

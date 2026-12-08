@@ -55,6 +55,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+const SUPPORT_PACKAGE_GENERATION_FENCED = 'support_package_generation_fenced';
+const SUPPORT_PACKAGE_FENCED_MESSAGE =
+  'Support package generation is disabled on this server after a collector failed to stop cleanly. Restart the API service to clear this, then try again.';
+
+/**
+ * Fixed copy for a failed support action. Server text is never shown; the one
+ * documented code that retrying cannot fix selects its own fixed message.
+ */
+export function supportPackageFailureMessage(err: unknown, fallback: string): string {
+  const response = isRecord(err) ? err.response : undefined;
+  return isRecord(response) && response.error === SUPPORT_PACKAGE_GENERATION_FENCED
+    ? SUPPORT_PACKAGE_FENCED_MESSAGE
+    : fallback;
+}
+
 function parseSection(value: unknown): SupportPackageSectionPreview {
   if (!isRecord(value) || (value.status !== 'ok' && value.status !== 'error')) {
     throw new Error('Invalid support package section');

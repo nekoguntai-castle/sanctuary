@@ -8,6 +8,7 @@ import {
   getIncidentCaptureStatus,
   previewIncidentSupportPackage,
   previewSupportPackage,
+  supportPackageFailureMessage,
   teardownIncidentCapture,
   type IncidentCaptureStatus,
   type IncidentProfileRequest,
@@ -213,8 +214,8 @@ export const SupportPackageCard: React.FC = () => {
     setError(null);
     try {
       await action();
-    } catch {
-      setError(fixedError);
+    } catch (err) {
+      setError(supportPackageFailureMessage(err, fixedError));
     } finally {
       setBusyAction(null);
     }

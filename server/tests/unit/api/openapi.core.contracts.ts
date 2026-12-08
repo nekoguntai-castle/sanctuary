@@ -855,6 +855,7 @@ export function registerOpenApiHealthTests() {
       "cacheInvalidation",
       "startup",
       "circuitBreakers",
+      "supportPackage",
       "memory",
       "disk",
     ]);

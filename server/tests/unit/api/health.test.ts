@@ -54,6 +54,10 @@ vi.mock('../../../src/services/cacheInvalidation', () => ({
   getCacheInvalidationStatus: vi.fn(),
 }));
 
+vi.mock('../../../src/services/supportPackage/generationFence', () => ({
+  isSupportPackageGenerationFenced: vi.fn(() => false),
+}));
+
 vi.mock('../../../src/services/startupManager', () => ({
   getStartupStatus: vi.fn(),
 }));
@@ -79,6 +83,7 @@ import { getWebSocketServer } from '../../../src/websocket/server';
 import { checkRedisHealth } from '../../../src/infrastructure/redis';
 import { jobQueue } from '../../../src/jobs';
 import { getCacheInvalidationStatus } from '../../../src/services/cacheInvalidation';
+import { isSupportPackageGenerationFenced } from '../../../src/services/supportPackage/generationFence';
 import { getStartupStatus } from '../../../src/services/startupManager';
 import { statfs } from 'node:fs/promises';
 
@@ -142,7 +147,8 @@ describe('Health API', () => {
       delayed: 0,
       paused: false,
     });
-    (getCacheInvalidationStatus as Mock).mockReturnValue({
+(isSupportPackageGenerationFenced as Mock).mockReturnValue(false);
+        (getCacheInvalidationStatus as Mock).mockReturnValue({
       initialized: true,
       listenerCount: 3,
     });
@@ -384,6 +390,29 @@ describe('Health API', () => {
       expect(response.status).toBe(200);
       expect(response.body.components.cacheInvalidation.status).toBe('degraded');
       expect(response.body.components.cacheInvalidation.message).toBe('Cache invalidation not initialized');
+    });
+
+    it('reports the support package generator as healthy when not fenced', async () => {
+      const response = await request(app).get('/api/v1/health');
+
+      expect(response.body.components.supportPackage).toEqual({
+        status: 'healthy',
+        details: { fenced: false },
+      });
+    });
+
+    it('degrades and says how to clear it when support package generation is fenced', async () => {
+      (isSupportPackageGenerationFenced as Mock).mockReturnValue(true);
+
+      const response = await request(app).get('/api/v1/health');
+
+      expect(response.status).toBe(200);
+      expect(response.body.status).toBe('degraded');
+      expect(response.body.components.supportPackage).toEqual({
+        status: 'degraded',
+        message: 'Support package generation is fenced; restart the API service to clear',
+        details: { fenced: true },
+      });
     });
 
     it('should report startup as degraded when not started', async () => {
