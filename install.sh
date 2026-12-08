@@ -515,8 +515,27 @@ find_upgrade_backup_script() {
     fi
 }
 
+# True when this installation's Compose project has a database volume. Another
+# application's "postgres_data" volume on the same host is not this database:
+# the backup helper works on this project only and could not dump it.
 has_existing_database() {
-    docker volume ls -q 2>/dev/null | grep -q "sanctuary.*postgres_data\|postgres_data"
+    local project="${SANCTUARY_PROJECT:-${COMPOSE_PROJECT_NAME:-sanctuary}}"
+    local owned others
+
+    owned="$(docker volume ls -q \
+        --filter "label=com.docker.compose.project=$project" \
+        --filter "label=com.docker.compose.volume=postgres_data" 2>/dev/null)" || return 1
+    # A volume restored by hand has the name but not the Compose labels.
+    [ -n "$owned" ] || owned="$(docker volume ls -q --filter "name=^${project}_postgres_data\$" 2>/dev/null)" || return 1
+    [ -z "$owned" ] || return 0
+
+    others="$(docker volume ls -q --filter "label=com.docker.compose.volume=postgres_data" 2>/dev/null | tr '\n' ' ')" || true
+    if [ -n "${others// /}" ]; then
+        echo -e "${YELLOW}Note:${NC} no database volume found for Compose project '$project'; no pre-upgrade backup will be taken." >&2
+        echo "  Volumes of other projects were set aside: $others" >&2
+        echo "  If one of them is this installation's database, stop now and run again with COMPOSE_PROJECT_NAME set to its project." >&2
+    fi
+    return 1
 }
 
 create_upgrade_backup_or_prompt() {
