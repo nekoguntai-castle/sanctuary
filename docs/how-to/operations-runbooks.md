@@ -271,6 +271,7 @@ Related alert:
 Immediate triage:
 
 - Check worker container health and logs.
+- Read the worker's own state: `./scripts/ownership/run-operator-compose.sh exec worker wget -qO- http://localhost:3002/metrics`. `subscriptionFacts.lockHeld` says whether this worker holds the Electrum subscription lock now; `worker.electrumSubscriptionOwner` is the manager's running flag, which normally agrees but is not read from the lock. `subscriptionFacts.subscribedAddresses` counts acknowledged subscriptions on connected networks; `subscriptionFacts.trackedAddresses` (and the older `electrum.subscribedAddresses`) counts every tracked address. `subscriptionFacts.pendingUnconfirmedLockReleases` above 0 means a lock release was not confirmed and a wallet's sync can stay locked until the lock's TTL lapses. The support package's `notificationWorker` collector carries the same four facts, bucketed.
 - Check Redis container health and connectivity.
 - Look for repeated BullMQ failures, stalled jobs, lock acquisition failures, or maintenance job loops.
 - Open Grafana Worker dashboard.
@@ -541,7 +542,7 @@ Signals:
 
 Immediate triage:
 
-- Read the gateway's effective state: `docker compose exec gateway sh -c 'wget -q -O - --no-check-certificate https://localhost:4000/status'`. `backendLink: auth_failed` means the backend refused the gateway's HMAC response; `disabled` means the gateway has no `GATEWAY_SECRET`. `push.fcm` and `push.apns` report `absent`, `valid` or `invalid` with a reason (see `gateway/README.md`, "Gateway Status"). Gateway `/health` is liveness only and stays `ok` in all of these states.
+- Read the gateway's effective state: `./scripts/ownership/run-operator-compose.sh exec gateway wget -qO- --no-check-certificate https://localhost:4000/status`. `backendLink: auth_failed` means the backend refused the gateway's HMAC response; `disabled` means the gateway has no `GATEWAY_SECRET`. `push.fcm` and `push.apns` report `absent`, `valid` or `invalid` with a reason (see `gateway/README.md`, "Gateway Status"). Gateway `/health` is liveness only and stays `ok` in all of these states.
 - Check `GATEWAY_SECRET` is configured and identical in backend and gateway.
 - Check backend availability from the gateway container.
 - Check gateway logs for HMAC timestamp, timeout, or non-OK response warnings.

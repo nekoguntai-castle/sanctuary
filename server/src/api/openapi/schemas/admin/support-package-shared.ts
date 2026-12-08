@@ -235,6 +235,20 @@ const workerSnapshot = {
         additionalProperties: false,
       },
     },
+    // Present when the sampled worker supports it. `electrum.subscriptionOwner`
+    // is the manager's running flag and `electrum.subscribedAddresses` is the
+    // tracked set; these read the lock and the live subscriptions.
+    subscriptionFacts: {
+      type: 'object',
+      properties: {
+        lockHeld: { type: 'boolean' },
+        trackedAddresses: workerCountBucket,
+        subscribedAddresses: workerCountBucket,
+        pendingUnconfirmedLockReleases: workerCountBucket,
+      },
+      required: ['lockHeld', 'trackedAddresses', 'subscribedAddresses', 'pendingUnconfirmedLockReleases'],
+      additionalProperties: false,
+    },
   },
   required: [
     'protocolVersion',

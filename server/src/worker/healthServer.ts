@@ -49,6 +49,7 @@ export interface HealthCheckProvider {
       pid: number;
       startedAt: string;
       concurrency: number;
+      /** The manager's running flag. subscriptionFacts.lockHeld reads the lock. */
       electrumSubscriptionOwner: boolean;
     };
     queues: Record<
@@ -63,8 +64,16 @@ export interface HealthCheckProvider {
     electrum: {
       isRunning?: boolean;
       ownershipRetryActive?: boolean;
+      /** The tracked set. See subscriptionFacts for live subscriptions. */
       subscribedAddresses: number;
       networks: Record<string, { connected: boolean; lastBlockHeight: number }>;
+    };
+    /** What is true now, beside the intent fields above. */
+    subscriptionFacts?: {
+      lockHeld: boolean;
+      trackedAddresses: number;
+      subscribedAddresses: number;
+      pendingUnconfirmedLockReleases: number;
     };
     jobCompletions?: Record<string, number>;
     recurringSchedules?: {

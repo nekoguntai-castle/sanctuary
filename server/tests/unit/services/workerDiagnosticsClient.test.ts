@@ -132,6 +132,7 @@ describe('worker diagnostics client', () => {
     });
     const fetchImpl = vi.fn()
       .mockResolvedValueOnce(new Response('', { status: 400 }))
+      .mockResolvedValueOnce(new Response('', { status: 400 }))
       .mockResolvedValueOnce(new Response(legacyRejectionBody, { status: 400 }))
       .mockResolvedValueOnce(new Response(JSON.stringify(snapshotV1)));
 
@@ -145,16 +146,59 @@ describe('worker diagnostics client', () => {
       walletSyncExecution: true,
       walletSyncExecutionVersion: 2,
       circuitBreakers: true,
+      subscriptionFacts: true,
     });
     expect(JSON.parse(fetchImpl.mock.calls[1][1].body as string)).toEqual({
       protocolVersion: 1,
       walletSyncExecution: true,
       walletSyncExecutionVersion: 2,
+      circuitBreakers: true,
     });
     expect(JSON.parse(fetchImpl.mock.calls[2][1].body as string)).toEqual({
       protocolVersion: 1,
       walletSyncExecution: true,
+      walletSyncExecutionVersion: 2,
     });
+    expect(JSON.parse(fetchImpl.mock.calls[3][1].body as string)).toEqual({
+      protocolVersion: 1,
+      walletSyncExecution: true,
+    });
+  });
+
+  it("returns the worker's subscription facts when the worker supports them", async () => {
+    const subscriptionFacts = {
+      lockHeld: false,
+      trackedAddresses: '21-100',
+      subscribedAddresses: '0',
+      pendingUnconfirmedLockReleases: '1',
+    };
+    const fetchImpl = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ...snapshotV2, subscriptionFacts })));
+
+    await expect(requestWorkerDiagnostics({ ...options, fetchImpl })).resolves.toEqual({
+      status: 'observed',
+      value: { ...snapshot, subscriptionFacts },
+      walletSyncExecution: { status: 'observed', value: executionV2 },
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back to the request without subscription facts for a worker that predates them', async () => {
+    const circuitBreakers = [{
+      name: 'telegram', state: 'closed', failures: '0', totalRequests: '0',
+      lastFailureAge: 'never', lastSuccessAge: 'never',
+    }];
+    const fetchImpl = vi.fn()
+      .mockResolvedValueOnce(new Response('', { status: 400 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ...snapshotV2, circuitBreakers })));
+
+    await expect(requestWorkerDiagnostics({ ...options, fetchImpl })).resolves.toEqual({
+      status: 'observed',
+      value: { ...snapshot, circuitBreakers },
+      walletSyncExecution: { status: 'observed', value: executionV2 },
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(fetchImpl.mock.calls[1][1].body as string)).not.toHaveProperty('subscriptionFacts');
   });
 
   it("returns the worker's circuit breakers when the worker supports them", async () => {
@@ -176,6 +220,7 @@ describe('worker diagnostics client', () => {
   it('falls back to the request without circuit breakers for a worker that predates them', async () => {
     const fetchImpl = vi.fn()
       .mockResolvedValueOnce(new Response('', { status: 400 }))
+      .mockResolvedValueOnce(new Response('', { status: 400 }))
       .mockResolvedValueOnce(new Response(JSON.stringify(snapshotV2)));
 
     await expect(requestWorkerDiagnostics({ ...options, fetchImpl })).resolves.toEqual({
@@ -183,7 +228,7 @@ describe('worker diagnostics client', () => {
       value: snapshot,
       walletSyncExecution: { status: 'observed', value: executionV2 },
     });
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
   });
 
   it.each([
@@ -208,6 +253,7 @@ describe('worker diagnostics client', () => {
       .mockResolvedValueOnce(new Response('', { status: 400 }))
       .mockResolvedValueOnce(new Response('', { status: 400 }))
       .mockResolvedValueOnce(new Response('', { status: 400 }))
+      .mockResolvedValueOnce(new Response('', { status: 400 }))
       .mockResolvedValueOnce(new Response(JSON.stringify(snapshot)));
 
     await expect(requestWorkerDiagnostics({ ...options, fetchImpl })).resolves.toEqual({
@@ -215,13 +261,13 @@ describe('worker diagnostics client', () => {
       value: snapshot,
       walletSyncExecution: { status: 'unsupported' },
     });
-    expect(JSON.parse(fetchImpl.mock.calls[3][1].body as string)).toEqual({
+    expect(JSON.parse(fetchImpl.mock.calls[4][1].body as string)).toEqual({
       protocolVersion: 1,
     });
     expect(new Set(fetchImpl.mock.calls.map(([, init]) => init.signal)).size).toBe(1);
     expect(new Set(fetchImpl.mock.calls.map(([, init]) => (
       init.headers as Record<string, string>
-    )['x-sanctuary-nonce'])).size).toBe(4);
+    )['x-sanctuary-nonce'])).size).toBe(5);
   });
 
   it('strictly rejects an invalid bare fallback response', async () => {

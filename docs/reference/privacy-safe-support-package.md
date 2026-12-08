@@ -211,6 +211,19 @@ in the worker process: its name, state, bucketed failure and request counts, and
 last-failure and last-success ages. A name is a code constant such as
 `telegram`, `price-coingecko` or `electrum-pool:1`.
 
+`electrum.subscriptionOwner` is the subscription manager's running flag. It is
+set once the subscription lock is acquired, so it normally matches lock
+ownership, but it is not read from the lock. `electrum.subscribedAddresses` is
+the bucketed count of addresses the manager tracks, subscribed or not: it
+includes addresses of a disconnected network and addresses whose subscribe
+failed. When the worker supports it,
+`subscriptionFacts` reports what holds at the sample: `lockHeld` (this worker
+holds the Electrum subscription lock), `trackedAddresses`,
+`subscribedAddresses` (acknowledged subscriptions on connected networks) and
+`pendingUnconfirmedLockReleases` (distributed-lock releases the worker could not
+confirm; each can hold a wallet's sync lock until its TTL lapses). The three
+counts are bucketed.
+
 Database state is `connected`, `disconnected`, or `unknown`. `unknown` means the
 worker could not provide local monitoring evidence; it must not be interpreted
 as connected. The worker telemetry-writer observation is likewise

@@ -185,6 +185,7 @@ export const createWorkerTestHarness = async (
     shutdownRedis: vi.fn(async () => undefined),
     isRedisConnected: vi.fn(() => redisConnected),
     shutdownDistributedLock: vi.fn(() => undefined),
+    pendingUnconfirmedLockCount: vi.fn(() => 0),
     getDistributedEventBus: () => ({ on: vi.fn(() => () => undefined), onRemote: vi.fn(() => () => undefined), onResync: vi.fn(() => () => undefined), emit: vi.fn() }),
     shutdownNotificationDispatcher: vi.fn(async () => undefined),
   }));

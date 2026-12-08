@@ -266,7 +266,12 @@ export function getHealthMetrics(
     lastBlockHeight: number;
     reconnectAttempts: number;
   }>;
+  /** The TRACKED set (addressToWallet), despite the name: it includes addresses
+   *  of disconnected networks and addresses whose subscribe failed. Kept for
+   *  consumers of the shipped field; use liveSubscribedAddresses for the fact. */
   totalSubscribedAddresses: number;
+  /** Addresses with an acknowledged subscription on a currently connected network. */
+  liveSubscribedAddresses: number;
 } {
   const networkMetrics: Record<string, {
     connected: boolean;
@@ -276,7 +281,9 @@ export function getHealthMetrics(
     reconnectAttempts: number;
   }> = {};
 
+  let liveSubscribedAddresses = 0;
   for (const [network, state] of networks) {
+    if (state.connected) liveSubscribedAddresses += state.subscribedAddresses.size;
     networkMetrics[network] = {
       connected: state.connected,
       subscribedToHeaders: state.subscribedToHeaders,
@@ -290,5 +297,6 @@ export function getHealthMetrics(
     isRunning,
     networks: networkMetrics,
     totalSubscribedAddresses: addressToWallet.size,
+    liveSubscribedAddresses,
   };
 }

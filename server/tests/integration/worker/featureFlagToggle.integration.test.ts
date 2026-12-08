@@ -293,6 +293,7 @@ describe('feature flag admin + worker integration', () => {
       shutdownRedis: vi.fn(async () => undefined),
       isRedisConnected: vi.fn(() => true),
       shutdownDistributedLock: vi.fn(),
+      pendingUnconfirmedLockCount: vi.fn(() => 0),
       getDistributedEventBus: () => eventBus,
       shutdownNotificationDispatcher: vi.fn(async () => undefined),
     }));

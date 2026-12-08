@@ -62,6 +62,7 @@ import { registerWorkerJobs } from './worker/jobs';
 import { featureFlagService } from './services/featureFlagService';
 import { circuitBreakerRegistry } from './services/circuitBreaker';
 import { buildWorkerDiagnosticsSnapshot } from './worker/diagnostics/snapshot';
+import { readSubscriptionFacts, readTelegramCircuit } from './worker/diagnostics/processSources';
 import {
   RECURRING_SCHEDULE_RECONCILIATION_INTERVAL_MS,
   RecurringScheduleCoordinator,
@@ -74,7 +75,6 @@ import {
   shutdownNotificationTelemetry,
 } from './services/notifications/telemetry';
 import { shutdownNotificationDeadLetterAggregateWriter } from './services/notifications/deadLetterAggregates';
-import { getTelegramTransportDiagnostics } from './services/telegram/api';
 import { WorkerHeartbeatWriter } from './services/workerHeartbeatRegistry';
 import type {
   WorkerDiagnosticsRequest,
@@ -179,10 +179,9 @@ function getWorkerDiagnosticsSnapshot(
   workerConcurrency: number,
   walletSyncExecution?: WorkerDiagnosticsResponse['walletSyncExecution'],
   includeCircuitBreakers = false,
+  includeSubscriptionFacts = false,
 ): WorkerDiagnosticsResponse {
   const electrumMetrics = electrumManager?.getHealthMetrics();
-  const telegramHealth = circuitBreakerRegistry.get('telegram')?.getHealth();
-  const telegramTransport = getTelegramTransportDiagnostics();
   return buildWorkerDiagnosticsSnapshot({
     workerStartedAt,
     concurrency: workerConcurrency,
@@ -192,6 +191,9 @@ function getWorkerDiagnosticsSnapshot(
     walletSyncExecution,
     // This process's breakers: the API process cannot see them otherwise.
     circuitBreakers: includeCircuitBreakers ? circuitBreakerRegistry.getAllHealth() : undefined,
+    subscriptionFacts: includeSubscriptionFacts
+      ? readSubscriptionFacts(electrumManager, electrumMetrics)
+      : undefined,
     notificationConsumerRunning:
       jobQueue?.isQueueWorkerRunning('notifications') ?? false,
     transactionHandlerRegistered:
@@ -199,19 +201,12 @@ function getWorkerDiagnosticsSnapshot(
     electrum: {
       managerRunning: electrumMetrics?.isRunning ?? false,
       connected: electrumManager?.isConnected() ?? false,
+      // Shipped meanings, kept for strict consumers: the running flag and the
+      // tracked set. The facts are in subscriptionFacts.
       subscriptionOwner: electrumMetrics?.isRunning ?? false,
       subscribedAddresses: electrumMetrics?.totalSubscribedAddresses ?? 0,
     },
-    telegramCircuit: telegramHealth
-      ? {
-          state: telegramHealth.state,
-          failures: telegramHealth.failures,
-          totalRequests: telegramHealth.totalRequests,
-          lastFailure: telegramTransport.lastFailureAt,
-          lastSuccess: telegramTransport.lastSuccessAt,
-          lastFailureClass: telegramTransport.lastFailureClass,
-        }
-      : undefined,
+    telegramCircuit: readTelegramCircuit(),
   });
 }
 
@@ -219,6 +214,7 @@ async function getDirectWorkerDiagnosticsSnapshot(
   workerConcurrency: number,
   walletSyncExecutionVersion?: WalletSyncExecutionDiagnosticsVersion,
   includeCircuitBreakers = false,
+  includeSubscriptionFacts = false,
 ): Promise<WorkerDiagnosticsResponse> {
   return getWorkerDiagnosticsSnapshot(
     workerConcurrency,
@@ -226,6 +222,7 @@ async function getDirectWorkerDiagnosticsSnapshot(
       ? undefined
       : await collectWalletSyncExecutionDiagnostics(walletSyncExecutionVersion),
     includeCircuitBreakers,
+    includeSubscriptionFacts,
   );
 }
 
@@ -526,6 +523,7 @@ async function startWorker(): Promise<void> {
             ? request?.walletSyncExecutionVersion ?? 1
             : undefined,
           request?.circuitBreakers === true,
+          request?.subscriptionFacts === true,
         ),
     },
     healthProvider: {
@@ -569,6 +567,7 @@ async function startWorker(): Promise<void> {
             subscribedAddresses: electrumMetrics?.totalSubscribedAddresses ?? 0,
             networks: electrumMetrics?.networks ?? {},
           },
+          subscriptionFacts: readSubscriptionFacts(electrumManager, electrumMetrics),
           jobCompletions: scheduleHealth.completionTimes,
           recurringSchedules: scheduleHealth,
           walletSyncActivation: walletSyncRecoveryRuntime?.getActivationState() ?? {

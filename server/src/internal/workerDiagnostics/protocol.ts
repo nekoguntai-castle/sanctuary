@@ -21,6 +21,9 @@ export const WorkerDiagnosticsRequestSchema = z.object({
   // Opt-in, like walletSyncExecution: a worker that predates the field rejects
   // the request and the client falls back to one without it.
   circuitBreakers: z.literal(true).optional(),
+  // Opt-in for the same reason. Additive fields never bump the protocol
+  // version: a strict consumer only receives what it asked for.
+  subscriptionFacts: z.literal(true).optional(),
 }).strict().superRefine((request, ctx) => {
   if (request.walletSyncExecutionVersion !== undefined && request.walletSyncExecution !== true) {
     ctx.addIssue({
@@ -71,6 +74,24 @@ const WorkerCircuitBreakerSchema = z.object({
   totalRequests: CountBucketSchema,
   lastFailureAge: AgeBucketSchema,
   lastSuccessAge: AgeBucketSchema,
+}).strict();
+
+/**
+ * What the worker's Electrum subscription state actually is. The base
+ * `electrum.subscriptionOwner` is the manager's running flag and
+ * `electrum.subscribedAddresses` is the tracked address set, not the
+ * subscribed one. Both keep their shipped meaning for consumers that read them.
+ */
+const WorkerSubscriptionFactsSchema = z.object({
+  /** This worker holds the Electrum subscription lock right now. */
+  lockHeld: z.boolean(),
+  /** Addresses the manager tracks, subscribed or not. */
+  trackedAddresses: CountBucketSchema,
+  /** Addresses with an acknowledged subscription on a connected network. */
+  subscribedAddresses: CountBucketSchema,
+  /** Distributed-lock releases this process could not confirm; each can hold
+   *  a lock (and so a wallet's sync) until its TTL lapses. */
+  pendingUnconfirmedLockReleases: CountBucketSchema,
 }).strict();
 
 const WalletSyncExecutionCountersSchema = z.object({
@@ -155,7 +176,11 @@ const WorkerDiagnosticsBaseResponseSchema = z.object({
   electrum: z.object({
     managerRunning: z.boolean(),
     connected: z.boolean(),
+    // The manager's running flag. It is set once the subscription lock is
+    // acquired, so it normally agrees with subscriptionFacts.lockHeld, which
+    // reads the lock itself; they differ while a lost lock is being torn down.
     subscriptionOwner: z.boolean(),
+    // The tracked set, not live subscriptions. See subscriptionFacts.
     subscribedAddresses: CountBucketSchema,
   }).strict(),
   telegram: z.object({
@@ -177,6 +202,8 @@ const WorkerDiagnosticsBaseResponseSchema = z.object({
   // Emitted only when the request opts in, so a strict consumer that predates
   // the field never receives it.
   circuitBreakers: z.array(WorkerCircuitBreakerSchema).max(WORKER_CIRCUIT_BREAKERS_MAX).optional(),
+  // Emitted only when the request opts in.
+  subscriptionFacts: WorkerSubscriptionFactsSchema.optional(),
 }).strict();
 
 export const WorkerDiagnosticsBareResponseSchema = WorkerDiagnosticsBaseResponseSchema;
@@ -196,6 +223,7 @@ export type WorkerDiagnosticsRequest = z.infer<typeof WorkerDiagnosticsRequestSc
 export type WorkerDiagnosticsResponse = z.infer<typeof WorkerDiagnosticsResponseSchema>;
 export type WorkerDiagnosticsBareResponse = z.infer<typeof WorkerDiagnosticsBareResponseSchema>;
 export type WorkerCircuitBreaker = z.infer<typeof WorkerCircuitBreakerSchema>;
+export type WorkerSubscriptionFacts = z.infer<typeof WorkerSubscriptionFactsSchema>;
 export type CountBucket = z.infer<typeof CountBucketSchema>;
 export type AgeBucket = z.infer<typeof AgeBucketSchema>;
 export type WalletSyncExecutionDiagnostics = z.infer<

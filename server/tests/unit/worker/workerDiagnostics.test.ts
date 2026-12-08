@@ -40,6 +40,14 @@ describe('worker diagnostics', () => {
     }).success).toBe(false);
     expect(WorkerDiagnosticsRequestSchema.safeParse({
       protocolVersion: 1,
+      subscriptionFacts: true,
+    }).success).toBe(true);
+    expect(WorkerDiagnosticsRequestSchema.safeParse({
+      protocolVersion: 1,
+      subscriptionFacts: false,
+    }).success).toBe(false);
+    expect(WorkerDiagnosticsRequestSchema.safeParse({
+      protocolVersion: 1,
       walletSyncExecution: true,
       privateSelector: true,
     }).success).toBe(false);
@@ -193,6 +201,53 @@ describe('worker diagnostics', () => {
     });
     expect(JSON.stringify(snapshot)).not.toContain('hostname');
     expect(JSON.stringify(snapshot)).not.toContain('address');
+  });
+
+  it('reports subscription facts beside the legacy intent fields, only when asked', () => {
+    // Non-regression: `electrum.subscriptionOwner` is the manager's running
+    // flag and `electrum.subscribedAddresses` is the tracked set. A worker that
+    // is running without the lock, tracking 42 addresses with none subscribed,
+    // reported "owner, 21-100 subscribed".
+    const now = 1_800_000_000_000;
+    const base = {
+      workerStartedAt: now - 60_000,
+      concurrency: 1,
+      redisConnected: true,
+      notificationConsumerRunning: true,
+      transactionHandlerRegistered: true,
+      electrum: {
+        managerRunning: true, connected: false, subscriptionOwner: true, subscribedAddresses: 42,
+      },
+    };
+
+    expect(buildWorkerDiagnosticsSnapshot(base, now)).not.toHaveProperty('subscriptionFacts');
+
+    const snapshot = buildWorkerDiagnosticsSnapshot({
+      ...base,
+      subscriptionFacts: {
+        lockHeld: false,
+        trackedAddresses: 42,
+        subscribedAddresses: 0,
+        pendingUnconfirmedLockReleases: 3,
+      },
+    }, now);
+
+    expect(snapshot.electrum).toMatchObject({ subscriptionOwner: true, subscribedAddresses: '21-100' });
+    expect(snapshot.subscriptionFacts).toEqual({
+      lockHeld: false,
+      trackedAddresses: '21-100',
+      subscribedAddresses: '0',
+      pendingUnconfirmedLockReleases: '2-5',
+    });
+    expect(WorkerDiagnosticsResponseSchema.safeParse(snapshot).success).toBe(true);
+    expect(WorkerDiagnosticsResponseSchema.safeParse({
+      ...snapshot,
+      subscriptionFacts: { ...snapshot.subscriptionFacts, trackedAddresses: 42 },
+    }).success).toBe(false);
+    expect(WorkerDiagnosticsResponseSchema.safeParse({
+      ...snapshot,
+      subscriptionFacts: { ...snapshot.subscriptionFacts, address: 'bc1q' },
+    }).success).toBe(false);
   });
 
   it("reports the worker's circuit breakers, bucketed, only when asked", () => {

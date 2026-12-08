@@ -4,6 +4,7 @@ import {
   type WalletSyncExecutionDiagnostics,
   type WorkerCircuitBreaker,
   type WorkerDiagnosticsResponse,
+  type WorkerSubscriptionFacts,
 } from '../../internal/workerDiagnostics/protocol';
 import { bucketAge, bucketCount } from '../../internal/workerDiagnostics/buckets';
 
@@ -30,6 +31,8 @@ export interface WorkerDiagnosticsSource {
     subscriptionOwner: boolean;
     subscribedAddresses: number;
   };
+  /** Set only when the request asked for subscription facts. */
+  subscriptionFacts?: WorkerSubscriptionFactsSource;
   telegramCircuit?: {
     state: 'closed' | 'open' | 'half-open';
     failures: number;
@@ -50,6 +53,13 @@ export interface WorkerDiagnosticsSource {
       | 'unknown'
       | 'other';
   };
+}
+
+export interface WorkerSubscriptionFactsSource {
+  lockHeld: boolean;
+  trackedAddresses: number;
+  subscribedAddresses: number;
+  pendingUnconfirmedLockReleases: number;
 }
 
 export interface WorkerCircuitBreakerSource {
@@ -80,6 +90,15 @@ function bucketCircuitBreakers(
       lastFailureAge: bucketAge(breaker.lastFailure, nowMs),
       lastSuccessAge: bucketAge(breaker.lastSuccess, nowMs),
     }));
+}
+
+function bucketSubscriptionFacts(facts: WorkerSubscriptionFactsSource): WorkerSubscriptionFacts {
+  return {
+    lockHeld: facts.lockHeld,
+    trackedAddresses: bucketCount(facts.trackedAddresses),
+    subscribedAddresses: bucketCount(facts.subscribedAddresses),
+    pendingUnconfirmedLockReleases: bucketCount(facts.pendingUnconfirmedLockReleases),
+  };
 }
 
 export function buildWorkerDiagnosticsSnapshot(
@@ -137,5 +156,8 @@ export function buildWorkerDiagnosticsSnapshot(
     ...(source.circuitBreakers === undefined
       ? {}
       : { circuitBreakers: bucketCircuitBreakers(source.circuitBreakers, nowMs) }),
+    ...(source.subscriptionFacts === undefined
+      ? {}
+      : { subscriptionFacts: bucketSubscriptionFacts(source.subscriptionFacts) }),
   };
 }

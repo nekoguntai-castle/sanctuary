@@ -272,6 +272,7 @@ vi.mock('../../../src/infrastructure', () => ({
   shutdownRedis: mocks.shutdownRedis,
   isRedisConnected: mocks.isRedisConnected,
   shutdownDistributedLock: mocks.shutdownDistributedLock,
+  pendingUnconfirmedLockCount: () => 0,
   getDistributedEventBus: () => mocks.mockEventBus,
   shutdownNotificationDispatcher: mocks.shutdownNotificationDispatcher,
 }));
@@ -500,6 +501,7 @@ export function registerWorkerEntrySetup() {
       isRunning: true,
       ownershipRetryActive: false,
       totalSubscribedAddresses: 2,
+      liveSubscribedAddresses: 1,
       networks: { testnet: { connected: true } },
     });
     mocks.electrumInstance.reconcileSubscriptions.mockResolvedValue(undefined);

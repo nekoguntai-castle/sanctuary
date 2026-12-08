@@ -256,7 +256,7 @@ Response: {
 The response contains no file paths and no secrets. To read all fields:
 
 ```bash
-docker compose exec gateway sh -c 'wget -q -O - --no-check-certificate https://localhost:4000/status'
+./scripts/ownership/run-operator-compose.sh exec gateway wget -qO- --no-check-certificate https://localhost:4000/status
 ```
 
 A credential file that is present but invalid is also logged at error at

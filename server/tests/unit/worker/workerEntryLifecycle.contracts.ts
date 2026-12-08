@@ -148,6 +148,12 @@ export function registerWorkerEntryLifecycleContracts() {
         subscribedAddresses: 2,
         networks: { testnet: { connected: true } },
       },
+      subscriptionFacts: {
+        lockHeld: true,
+        trackedAddresses: 2,
+        subscribedAddresses: 1,
+        pendingUnconfirmedLockReleases: 0,
+      },
       jobCompletions: expect.any(Object),
       recurringSchedules: {
         healthy: true,
@@ -193,6 +199,23 @@ export function registerWorkerEntryLifecycleContracts() {
     const withBreakers = await breakersProvider({ protocolVersion: 1, circuitBreakers: true });
     expect(Array.isArray(withBreakers.circuitBreakers)).toBe(true);
 
+    // Facts, not intent: the manager is running (legacy `subscriptionOwner`)
+    // but does not hold the subscription lock, and only one of two tracked
+    // addresses has a live subscription.
+    await expect(diagnosticsProvider?.()).resolves.not.toHaveProperty('subscriptionFacts');
+    mocks.electrumInstance.isSubscriptionOwner.mockReturnValueOnce(false);
+    const factsProvider = diagnosticsProvider as unknown as (
+      request: { protocolVersion: 1; subscriptionFacts: true },
+    ) => Promise<{ electrum: { subscriptionOwner: boolean }; subscriptionFacts?: unknown }>;
+    const withFacts = await factsProvider({ protocolVersion: 1, subscriptionFacts: true });
+    expect(withFacts.electrum.subscriptionOwner).toBe(true);
+    expect(withFacts.subscriptionFacts).toEqual({
+      lockHeld: false,
+      trackedAddresses: '2-5',
+      subscribedAddresses: '1',
+      pendingUnconfirmedLockReleases: '0',
+    });
+
     mocks.queueInstance.getHealth.mockResolvedValueOnce(undefined);
     mocks.electrumInstance.getHealthMetrics.mockReturnValueOnce(undefined);
     await expect(healthProvider?.getMetrics()).resolves.toEqual({
@@ -209,6 +232,12 @@ export function registerWorkerEntryLifecycleContracts() {
         ownershipRetryActive: false,
         subscribedAddresses: 0,
         networks: {},
+      },
+      subscriptionFacts: {
+        lockHeld: true,
+        trackedAddresses: 0,
+        subscribedAddresses: 0,
+        pendingUnconfirmedLockReleases: 0,
       },
       jobCompletions: expect.any(Object),
       recurringSchedules: {

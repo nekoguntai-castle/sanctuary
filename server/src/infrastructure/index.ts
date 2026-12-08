@@ -26,6 +26,7 @@ export {
   isLocked,
   initializeDistributedLock,
   shutdownDistributedLock,
+  pendingUnconfirmedLockCount,
   LockAuthorityUnavailableError,
   type DistributedLock,
   type LockAuthorityMode,

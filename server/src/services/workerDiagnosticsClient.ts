@@ -91,6 +91,13 @@ export async function requestWorkerDiagnostics(
   const parsedUrl = new URL(url);
   // The newest shape first. A worker that predates a field answers 400 and the
   // next, older shape is tried.
+  const v2FactsBody = JSON.stringify({
+    protocolVersion: WORKER_DIAGNOSTICS_PROTOCOL_VERSION,
+    walletSyncExecution: true,
+    walletSyncExecutionVersion: 2,
+    circuitBreakers: true,
+    subscriptionFacts: true,
+  });
   const v2BreakersBody = JSON.stringify({
     protocolVersion: WORKER_DIAGNOSTICS_PROTOCOL_VERSION,
     walletSyncExecution: true,
@@ -136,6 +143,7 @@ export async function requestWorkerDiagnostics(
 
   try {
     const attempts = [
+      { body: v2FactsBody, schema: WorkerDiagnosticsResponseV2Schema },
       { body: v2BreakersBody, schema: WorkerDiagnosticsResponseV2Schema },
       { body: v2Body, schema: WorkerDiagnosticsResponseV2Schema },
       { body: v1ExecutionBody, schema: WorkerDiagnosticsResponseV1Schema },
