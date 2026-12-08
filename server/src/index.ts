@@ -335,7 +335,7 @@ log.info('Worker-owned architecture: in-process maintenance fallback disabled');
       log.info(`Server: ${config.apiUrl}`);
       log.info(`Client: ${config.clientUrl}`);
       log.info(`Network: ${config.bitcoin.network}`);
-      log.info(`Redis: ${isRedisConnected() ? 'connected' : 'in-memory fallback'}`);
+      log.info(`Redis: ${isRedisConnected() ? 'connected' : 'disconnected (rate-limited routes answer 503 until it reconnects)'}`);
       log.info(`HTTP Server running on port ${config.port}`);
       log.info(`WebSocket Server running on ws://localhost:${config.port}/ws`);
 

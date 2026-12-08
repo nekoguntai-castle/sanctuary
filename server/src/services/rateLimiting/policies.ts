@@ -3,6 +3,10 @@
  *
  * Pre-defined rate limit policies for different API endpoints.
  * All limits are configurable via environment variables in config/index.ts.
+ *
+ * `onBackendError` is what happens when the Redis command fails: `deny` for
+ * every `auth:*` and `mcp:*` policy (no unthrottled credential guessing during
+ * a Redis fault), `allow` for the rest (a Redis fault must not stop the app).
  */
 
 import type { RateLimitPolicy } from './types';
@@ -24,6 +28,7 @@ function buildPolicies(): Record<string, RateLimitPolicy> {
       limit: rl.loginAttempts,
       windowSeconds: rl.loginWindowSeconds,
       keyStrategy: 'ip+user',
+      onBackendError: 'deny',
       message: 'Too many login attempts. Please try again in 15 minutes.',
     },
 
@@ -32,6 +37,7 @@ function buildPolicies(): Record<string, RateLimitPolicy> {
       limit: rl.registerAttempts,
       windowSeconds: rl.registerWindowSeconds,
       keyStrategy: 'ip',
+      onBackendError: 'deny',
       message: 'Too many registration attempts. Please try again later.',
     },
 
@@ -40,6 +46,7 @@ function buildPolicies(): Record<string, RateLimitPolicy> {
       limit: rl.twoFaAttempts,
       windowSeconds: rl.twoFaWindowSeconds,
       keyStrategy: 'ip',
+      onBackendError: 'deny',
       message: 'Too many 2FA attempts. Please try again in 15 minutes.',
     },
 
@@ -50,6 +57,7 @@ function buildPolicies(): Record<string, RateLimitPolicy> {
       limit: rl.twoFaAccountAttempts,
       windowSeconds: rl.twoFaWindowSeconds,
       keyStrategy: 'custom',
+      onBackendError: 'deny',
       message: TWO_FA_ACCOUNT_RATE_LIMIT_MESSAGE,
     },
 
@@ -58,6 +66,7 @@ function buildPolicies(): Record<string, RateLimitPolicy> {
       limit: rl.passwordChangeAttempts,
       windowSeconds: rl.passwordChangeWindowSeconds,
       keyStrategy: 'user',
+      onBackendError: 'deny',
       message: 'Too many password change attempts. Please try again later.',
     },
 
@@ -68,6 +77,7 @@ function buildPolicies(): Record<string, RateLimitPolicy> {
       limit: rl.passwordChangeAttempts,
       windowSeconds: rl.passwordChangeWindowSeconds,
       keyStrategy: 'user',
+      onBackendError: 'deny',
       message: 'Too many password confirmation attempts. Please try again later.',
     },
 
@@ -76,6 +86,7 @@ function buildPolicies(): Record<string, RateLimitPolicy> {
       limit: rl.emailVerifyAttempts,
       windowSeconds: rl.emailVerifyWindowSeconds,
       keyStrategy: 'ip',
+      onBackendError: 'deny',
       message: 'Too many verification attempts. Please try again later.',
     },
 
@@ -84,6 +95,7 @@ function buildPolicies(): Record<string, RateLimitPolicy> {
       limit: rl.emailResendAttempts,
       windowSeconds: rl.emailResendWindowSeconds,
       keyStrategy: 'user',
+      onBackendError: 'deny',
       message: 'Too many verification email requests. Please try again later.',
     },
 
@@ -93,6 +105,7 @@ function buildPolicies(): Record<string, RateLimitPolicy> {
       limit: rl.emailResendAttempts,
       windowSeconds: rl.emailResendWindowSeconds,
       keyStrategy: 'ip+user',
+      onBackendError: 'deny',
       message: 'Too many verification email requests. Please try again later.',
     },
 
@@ -101,6 +114,7 @@ function buildPolicies(): Record<string, RateLimitPolicy> {
       limit: rl.emailUpdateAttempts,
       windowSeconds: rl.emailUpdateWindowSeconds,
       keyStrategy: 'user',
+      onBackendError: 'deny',
       message: 'Too many email update attempts. Please try again later.',
     },
 
@@ -110,6 +124,7 @@ function buildPolicies(): Record<string, RateLimitPolicy> {
       limit: rl.apiDefaultLimit,
       windowSeconds: 60, // per minute
       keyStrategy: 'user',
+      onBackendError: 'allow',
       skipFailedRequests: true,
       message: 'API rate limit exceeded. Please slow down.',
     },
@@ -119,6 +134,7 @@ function buildPolicies(): Record<string, RateLimitPolicy> {
       limit: rl.apiHeavyLimit,
       windowSeconds: 60, // per minute
       keyStrategy: 'user',
+      onBackendError: 'allow',
       message: 'Too many requests to this endpoint.',
     },
 
@@ -127,6 +143,7 @@ function buildPolicies(): Record<string, RateLimitPolicy> {
       limit: rl.apiPublicLimit,
       windowSeconds: 60, // per minute
       keyStrategy: 'ip',
+      onBackendError: 'allow',
       message: 'Rate limit exceeded. Please try again later.',
     },
 
@@ -136,6 +153,7 @@ function buildPolicies(): Record<string, RateLimitPolicy> {
       limit: rl.syncTriggerLimit,
       windowSeconds: 60, // per minute
       keyStrategy: 'user',
+      onBackendError: 'allow',
       message: 'Too many sync requests. Please wait before syncing again.',
     },
 
@@ -144,6 +162,7 @@ function buildPolicies(): Record<string, RateLimitPolicy> {
       limit: rl.syncBatchLimit,
       windowSeconds: 60, // per minute
       keyStrategy: 'user',
+      onBackendError: 'allow',
       message: 'Too many batch sync requests.',
     },
 
@@ -153,6 +172,7 @@ function buildPolicies(): Record<string, RateLimitPolicy> {
       limit: rl.txCreateLimit,
       windowSeconds: 60, // per minute
       keyStrategy: 'user',
+      onBackendError: 'allow',
       message: 'Too many transaction creation attempts.',
     },
 
@@ -161,6 +181,7 @@ function buildPolicies(): Record<string, RateLimitPolicy> {
       limit: rl.txBroadcastLimit,
       windowSeconds: 60, // per minute
       keyStrategy: 'user',
+      onBackendError: 'allow',
       message: 'Too many broadcast attempts. Please wait.',
     },
 
@@ -170,6 +191,7 @@ function buildPolicies(): Record<string, RateLimitPolicy> {
       limit: rl.aiAnalyzeLimit,
       windowSeconds: rl.aiWindowSeconds,
       keyStrategy: 'user',
+      onBackendError: 'allow',
       message: 'AI analysis rate limit reached. Please wait.',
     },
 
@@ -178,6 +200,7 @@ function buildPolicies(): Record<string, RateLimitPolicy> {
       limit: rl.aiSummarizeLimit,
       windowSeconds: rl.aiWindowSeconds,
       keyStrategy: 'user',
+      onBackendError: 'allow',
       message: 'AI summary rate limit reached.',
     },
 
@@ -187,6 +210,7 @@ function buildPolicies(): Record<string, RateLimitPolicy> {
       limit: rl.adminDefaultLimit,
       windowSeconds: 60, // per minute
       keyStrategy: 'user',
+      onBackendError: 'allow',
       message: 'Admin API rate limit exceeded.',
     },
 
@@ -195,6 +219,7 @@ function buildPolicies(): Record<string, RateLimitPolicy> {
       limit: config.mcp.rateLimitPerMinute,
       windowSeconds: 60,
       keyStrategy: 'api-key',
+      onBackendError: 'deny',
       message: 'MCP rate limit exceeded.',
     },
 
@@ -204,6 +229,7 @@ function buildPolicies(): Record<string, RateLimitPolicy> {
       limit: rl.payjoinCreateLimit,
       windowSeconds: 60, // per minute
       keyStrategy: 'user',
+      onBackendError: 'allow',
       message: 'Too many PayJoin requests.',
     },
 
@@ -213,6 +239,7 @@ function buildPolicies(): Record<string, RateLimitPolicy> {
       limit: rl.wsConnectLimit,
       windowSeconds: 60, // per minute
       keyStrategy: 'ip',
+      onBackendError: 'allow',
       message: 'Too many WebSocket connection attempts.',
     },
 
@@ -221,6 +248,7 @@ function buildPolicies(): Record<string, RateLimitPolicy> {
       limit: rl.wsMessageLimit,
       windowSeconds: 60, // per minute
       keyStrategy: 'user',
+      onBackendError: 'allow',
       message: 'Too many WebSocket messages.',
     },
   };

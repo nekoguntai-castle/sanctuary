@@ -5,6 +5,7 @@ const {
   mockIsRedisConnected,
   mockRedisLimiterCtor,
   mockLimiterInstance,
+  mockBackendErrorsInc,
 } = vi.hoisted(() => {
   const mockLimiterInstance = {
     consume: vi.fn(),
@@ -22,8 +23,13 @@ const {
       return mockLimiterInstance;
     }),
     mockLimiterInstance,
+    mockBackendErrorsInc: vi.fn(),
   };
 });
+
+vi.mock('../../../../src/observability/metrics/infrastructureMetrics', () => ({
+  rateLimitBackendErrorsTotal: { inc: mockBackendErrorsInc },
+}));
 
 vi.mock('../../../../src/infrastructure', () => ({
   getRedisClient: mockGetRedisClient,
@@ -41,6 +47,14 @@ vi.mock('../../../../src/services/rateLimiting/policies', () => ({
       limit: 10,
       windowSeconds: 60,
       keyStrategy: 'user',
+      onBackendError: 'allow',
+    },
+    'auth:login': {
+      name: 'auth:login',
+      limit: 5,
+      windowSeconds: 900,
+      keyStrategy: 'ip+user',
+      onBackendError: 'deny',
     },
   },
 }));
@@ -112,7 +126,10 @@ describe('rateLimitService', () => {
   it('throws when consuming a known policy before initialization', async () => {
     const service = await loadService();
 
-    await expect(service.consume('api:default', 'user-1')).rejects.toThrow('Redis rate limiter unavailable');
+    await expect(service.consume('api:default', 'user-1')).rejects.toMatchObject({
+      reason: 'unavailable',
+      cause: new Error('Redis rate limiter unavailable'),
+    });
   });
 
   it('consumes with composed key and custom cost', async () => {
@@ -148,7 +165,7 @@ describe('rateLimitService', () => {
     });
   });
 
-  it('fails open when limiter consume throws', async () => {
+  it('admits an allow policy when limiter consume throws', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-01-11T00:00:00.000Z'));
     const now = Date.now();
@@ -170,13 +187,12 @@ describe('rateLimitService', () => {
   it('checks, resets, and gets remaining for known policies', async () => {
     const service = await loadService();
     service.initialize();
-    mockLimiterInstance.check.mockResolvedValueOnce({
+    mockLimiterInstance.check.mockResolvedValue({
       allowed: true,
       remaining: 7,
       limit: 10,
       resetAt: 12345,
     });
-    mockLimiterInstance.getRemaining.mockResolvedValueOnce(7);
 
     const checkResult = await service.check('api:default', 'user-1');
     await service.reset('api:default', 'user-1');
@@ -188,7 +204,7 @@ describe('rateLimitService', () => {
     expect(remaining).toBe(7);
   });
 
-  it('fails open when limiter check throws', async () => {
+  it('admits an allow policy when limiter check throws', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-01-11T00:00:00.000Z'));
     const now = Date.now();
@@ -205,6 +221,47 @@ describe('rateLimitService', () => {
       resetAt: now + 60000,
     });
     vi.useRealTimers();
+  });
+
+  it.each(['consume', 'check'] as const)('refuses a deny policy when limiter %s throws', async (operation) => {
+    const service = await loadService();
+    service.initialize();
+    mockLimiterInstance[operation].mockRejectedValueOnce(new Error('redis down'));
+
+    await expect(service[operation]('auth:login', 'ip:alice')).rejects.toMatchObject({
+      statusCode: 503,
+      policy: 'auth:login',
+      reason: 'command_error',
+      message: 'Rate limiting service temporarily unavailable. Please try again.',
+      cause: new Error('redis down'),
+    });
+    expect(mockBackendErrorsInc).toHaveBeenCalledExactlyOnceWith({
+      policy: 'auth:login',
+      reason: 'command_error',
+      outcome: 'deny',
+    });
+  });
+
+  it('refuses check for an allow policy when redis is disconnected', async () => {
+    const service = await loadService();
+    service.initialize();
+    mockIsRedisConnected.mockReturnValue(false);
+
+    await expect(service.check('api:default', 'user-1')).rejects.toMatchObject({
+      statusCode: 503,
+      reason: 'unavailable',
+    });
+    expect(mockLimiterInstance.check).not.toHaveBeenCalled();
+  });
+
+  it('getRemaining follows the policy on a backend failure', async () => {
+    const service = await loadService();
+    service.initialize();
+    mockLimiterInstance.check.mockRejectedValue(new Error('redis down'));
+
+    await expect(service.getRemaining('api:default', 'user-1')).resolves.toBe(10);
+    await expect(service.getRemaining('auth:login', 'ip:alice')).rejects.toMatchObject({ statusCode: 503 });
+    expect(mockBackendErrorsInc).toHaveBeenCalledTimes(2);
   });
 
   it('returns permissive defaults for unknown policy checks', async () => {
@@ -251,6 +308,7 @@ describe('rateLimitService', () => {
       limit: 3,
       windowSeconds: 30,
       keyStrategy: 'user' as const,
+      onBackendError: 'allow' as const,
     };
 
     service.registerPolicy(customPolicy);
@@ -260,7 +318,7 @@ describe('rateLimitService', () => {
     expect(service.getPolicyNames()).toContain('custom:test');
   });
 
-  it('P3-5: does not start an unused MemoryRateLimiter timer and resets state on shutdown so initialize can run again', async () => {
+  it('P3-5: starts no timer and resets state on shutdown so initialize can run again', async () => {
     const setIntervalSpy = vi.spyOn(global, 'setInterval');
     try {
       const service = await loadService();
@@ -270,9 +328,9 @@ describe('rateLimitService', () => {
       expect(mockRedisLimiterCtor).toHaveBeenCalledTimes(1);
 
       service.shutdown();
-      await expect(service.consume('api:default', 'user-1')).rejects.toThrow(
-        'Redis rate limiter unavailable',
-      );
+      await expect(service.consume('api:default', 'user-1')).rejects.toMatchObject({
+        reason: 'unavailable',
+      });
 
       service.initialize();
       expect(mockRedisLimiterCtor).toHaveBeenCalledTimes(2);

@@ -3,6 +3,9 @@
  *
  * Sliding window rate limiter implementation using Redis.
  * Uses Lua scripts for atomic operations.
+ *
+ * Redis errors propagate to the caller. The rate limit service owns the
+ * decision to refuse or admit the request when the backend fails.
  */
 
 import type Redis from 'ioredis';
@@ -118,36 +121,25 @@ export class RedisRateLimiter implements IRateLimiter {
     const windowMs = windowSeconds * 1000;
     const now = Date.now();
 
-    try {
-      const result = (await this.redis.eval(
-        SLIDING_WINDOW_SCRIPT,
-        1,
-        fullKey,
-        windowMs,
-        now,
-        limit,
-        cost
-      )) as [number, number, number];
+    const result = (await this.redis.eval(
+      SLIDING_WINDOW_SCRIPT,
+      1,
+      fullKey,
+      windowMs,
+      now,
+      limit,
+      cost
+    )) as [number, number, number];
 
-      const [allowed, remaining, resetAt] = result;
+    const [allowed, remaining, resetAt] = result;
 
-      return {
-        allowed: allowed === 1,
-        remaining,
-        limit,
-        resetAt,
-        retryAfter: allowed === 1 ? undefined : Math.ceil((resetAt - now) / 1000),
-      };
-    } catch (error) {
-      // On Redis error, fail open (allow the request)
-      // This prevents Redis issues from blocking all traffic
-      return {
-        allowed: true,
-        remaining: limit,
-        limit,
-        resetAt: now + windowMs,
-      };
-    }
+    return {
+      allowed: allowed === 1,
+      remaining,
+      limit,
+      resetAt,
+      retryAfter: allowed === 1 ? undefined : Math.ceil((resetAt - now) / 1000),
+    };
   }
 
   async check(
@@ -159,33 +151,24 @@ export class RedisRateLimiter implements IRateLimiter {
     const windowMs = windowSeconds * 1000;
     const now = Date.now();
 
-    try {
-      const result = (await this.redis.eval(
-        CHECK_ONLY_SCRIPT,
-        1,
-        fullKey,
-        windowMs,
-        now,
-        limit
-      )) as [number, number, number];
+    const result = (await this.redis.eval(
+      CHECK_ONLY_SCRIPT,
+      1,
+      fullKey,
+      windowMs,
+      now,
+      limit
+    )) as [number, number, number];
 
-      const [allowed, remaining, resetAt] = result;
+    const [allowed, remaining, resetAt] = result;
 
-      return {
-        allowed: allowed === 1,
-        remaining,
-        limit,
-        resetAt,
-        retryAfter: allowed === 1 ? undefined : Math.ceil((resetAt - now) / 1000),
-      };
-    } catch (error) {
-      return {
-        allowed: true,
-        remaining: limit,
-        limit,
-        resetAt: now + windowMs,
-      };
-    }
+    return {
+      allowed: allowed === 1,
+      remaining,
+      limit,
+      resetAt,
+      retryAfter: allowed === 1 ? undefined : Math.ceil((resetAt - now) / 1000),
+    };
   }
 
   async reset(key: string): Promise<void> {

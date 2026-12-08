@@ -45,7 +45,8 @@ interface CachedRevocationStatus {
 
 /**
  * Get the token revocation cache instance
- * Uses Redis when available, falls back to in-memory
+ * Redis-backed. Outside an initialized Redis (startup, shutdown, tests) the
+ * accessor hands out a process-local cache and reports it at error.
  */
 function getRevocationCache(): ICacheService {
   return getNamespacedCache('token-revocation');

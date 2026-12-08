@@ -22,6 +22,8 @@ export {
   authCsrfSessionStaleTotal,
   circuitBreakerState,
   rateLimitHitsTotal,
+  rateLimitBackendErrorsTotal,
+  redisUninitializedAccessTotal,
   cacheOperationsTotal,
   jobQueueDepth,
   jobProcessingDuration,

@@ -60,6 +60,8 @@ export {
 export {
   circuitBreakerState,
   rateLimitHitsTotal,
+  rateLimitBackendErrorsTotal,
+  redisUninitializedAccessTotal,
   cacheOperationsTotal,
   jobQueueDepth,
   jobProcessingDuration,

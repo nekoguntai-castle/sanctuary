@@ -4,10 +4,41 @@
  * Interfaces and types for the distributed rate limiting service.
  */
 
+import { ServiceUnavailableError } from '../../errors/ApiError';
+
 /**
  * Key generation strategy for rate limiting
  */
 export type KeyStrategy = 'ip' | 'user' | 'ip+user' | 'api-key' | 'custom';
+
+/**
+ * What a policy does when Redis is connected but the rate-limit command fails:
+ * `deny` refuses the request, `allow` admits it unthrottled. A disconnected
+ * Redis refuses every policy regardless of this setting.
+ */
+export type BackendErrorAction = 'deny' | 'allow';
+
+/**
+ * Why the backend could not answer: `unavailable` means Redis is not connected
+ * (or the service is not initialized), `command_error` means the command failed.
+ */
+export type RateLimitBackendFailure = 'unavailable' | 'command_error';
+
+/**
+ * Thrown by the rate limit service when the backend could not answer and the
+ * request is refused. It is a 503: the client did nothing wrong, so 429 would
+ * be misleading. The message is safe to return; the backend's own error is in
+ * `cause` and in the service log.
+ */
+export class RateLimitBackendError extends ServiceUnavailableError {
+  constructor(
+    readonly policy: string,
+    readonly reason: RateLimitBackendFailure,
+    readonly cause: unknown
+  ) {
+    super('Rate limiting service temporarily unavailable. Please try again.');
+  }
+}
 
 /**
  * Rate limit policy configuration
@@ -21,6 +52,8 @@ export interface RateLimitPolicy {
   windowSeconds: number;
   /** How to generate the rate limit key */
   keyStrategy: KeyStrategy;
+  /** Required, so every new policy chooses. Use `deny` when the limit is a security control. */
+  onBackendError: BackendErrorAction;
   /** Don't count failed requests (4xx/5xx) toward the limit */
   skipFailedRequests?: boolean;
   /** Allow short bursts above the limit */
@@ -46,7 +79,10 @@ export interface RateLimitResult {
 }
 
 /**
- * Rate limiter interface for different backends
+ * Rate limiter interface for different backends.
+ *
+ * `consume`, `check` and `getRemaining` reject when the backend cannot answer.
+ * A limiter never decides what a failure means: the rate limit service does.
  */
 export interface IRateLimiter {
   /**
@@ -107,12 +143,13 @@ export interface IRateLimitService {
   registerPolicy(policy: RateLimitPolicy): void;
 
   /**
-   * Check and consume against a policy
+   * Check and consume against a policy.
+   * Rejects with RateLimitBackendError when the backend fails and the request is refused.
    */
   consume(policyName: string, key: string, cost?: number): Promise<RateLimitResult>;
 
   /**
-   * Check without consuming
+   * Check without consuming. Rejects like `consume` on a refused backend failure.
    */
   check(policyName: string, key: string): Promise<RateLimitResult>;
 

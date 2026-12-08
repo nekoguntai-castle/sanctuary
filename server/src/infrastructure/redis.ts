@@ -6,8 +6,8 @@
  *
  * ## Features
  *
- * - Automatic fallback to in-memory implementations when Redis unavailable
- * - Graceful degradation with logging
+ * - Redis is required: `initializeRedis()` throws when it is not configured or
+ *   not reachable, and the entry points exit
  * - Single connection pool shared across services
  * - Proper shutdown handling
  *
@@ -35,6 +35,7 @@ import { cache as memoryCache, type ICacheService } from '../services/cache/cach
 import { RedisCache } from '../services/cache/redisCache';
 import { eventBus as localEventBus } from '../events/eventBus';
 import { RedisEventBus } from '../events/redisEventBus';
+import { redisUninitializedAccessTotal } from '../observability/metrics/infrastructureMetrics';
 
 const log = createLogger('INFRA:REDIS');
 
@@ -51,6 +52,26 @@ let isRedisEnabled = false;
 let lastClientErrorLoggedAt = 0;
 const CLIENT_ERROR_LOG_INTERVAL_MS = 30_000;
 const REDIS_READY_TIMEOUT_MS = 10_000;
+
+type FallbackAccessor = 'cache' | 'eventBus';
+// Accessors already reported since the last successful initialization
+const reportedFallbackAccessors = new Set<FallbackAccessor>();
+
+/**
+ * An accessor is handing out a process-local stand-in because Redis is not
+ * initialized (before startup finished, or after shutdown). Writes to it are
+ * invisible to every other process, so this is an error, but it does not throw:
+ * a debounced publish or an in-flight request that lands after `shutdownRedis()`
+ * would otherwise crash the shutdown. Logged once per accessor, counted always.
+ */
+function reportUninitializedAccess(accessor: FallbackAccessor): void {
+  redisUninitializedAccessTotal.inc({ accessor });
+  if (reportedFallbackAccessors.has(accessor)) return;
+  reportedFallbackAccessors.add(accessor);
+  log.error('Redis not initialized: returning a process-local fallback that other processes cannot see', {
+    accessor,
+  });
+}
 
 function logClientError(err: Error): void {
   const now = Date.now();
@@ -155,8 +176,8 @@ export function getBullMqConnectionKey(connection: ConnectionOptions): string {
 /**
  * Initialize Redis infrastructure
  *
- * Creates connections for cache and pub/sub if Redis is configured.
- * Falls back to in-memory implementations if Redis is unavailable.
+ * Creates connections for cache and pub/sub. Throws if Redis is not configured
+ * or does not become ready; there is no in-memory mode.
  */
 export async function initializeRedis(): Promise<void> {
   if (isInitialized) {
@@ -236,6 +257,7 @@ export async function initializeRedis(): Promise<void> {
 
     isRedisEnabled = true;
     isInitialized = true;
+    reportedFallbackAccessors.clear();
 
     log.info('Redis infrastructure initialized successfully', {
       cache: 'redis',
@@ -268,11 +290,12 @@ export async function initializeRedis(): Promise<void> {
 /**
  * Get the distributed cache instance
  *
- * Returns Redis cache if available, otherwise in-memory cache.
+ * Returns the Redis cache. Before `initializeRedis()` or after
+ * `shutdownRedis()` it returns the process-local cache and reports it.
  */
 export function getDistributedCache(): ICacheService {
   if (!isInitialized) {
-    log.warn('Redis not initialized, returning memory cache');
+    reportUninitializedAccess('cache');
     return memoryCache;
   }
   return distributedCache!;
@@ -288,11 +311,12 @@ export function getNamespacedCache(namespace: string): ICacheService {
 /**
  * Get the distributed event bus instance
  *
- * Returns Redis event bus if available, otherwise local event bus.
+ * Returns the Redis event bus. Before `initializeRedis()` or after
+ * `shutdownRedis()` it returns the process-local bus and reports it.
  */
 export function getDistributedEventBus(): RedisEventBus | typeof localEventBus {
   if (!isInitialized) {
-    log.warn('Redis not initialized, returning local event bus');
+    reportUninitializedAccess('eventBus');
     return localEventBus;
   }
   return distributedEventBus!;
