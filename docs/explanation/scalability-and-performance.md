@@ -55,6 +55,13 @@ distributed lock loss, and reconciliation cleanup outcomes. These series use onl
 bounded stage, mode, network, outcome, scope, and loss labels; they do not identify
 wallets, jobs, leases, or endpoints.
 
+A job lock renewal that cannot be confirmed (Redis briefly unreachable) is not
+counted as a loss. The worker retries it until 15 seconds before the confirmed
+lease can expire. A retry that succeeds increments
+`sanctuary_wallet_sync_lock_renewal_recovered_total`; the loss counter moves, and
+the worker terminates, only when the deadline passes unconfirmed or Redis reports
+another owner. The Electrum subscription lock is not retried.
+
 The slow-stage alert matrix is deliberately conservative. `initial_network`,
 `address_history`, `candidate_fetch`, `parent_fetch`, and `timestamp_fetch` use the
 five-minute remote-work budget plus 30 seconds of grace. Every other stage uses the

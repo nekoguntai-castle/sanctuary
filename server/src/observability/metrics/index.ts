@@ -85,6 +85,7 @@ export {
   recordWalletSyncAbortGraceExhaustion,
   classifyDistributedLockScope,
   recordWalletSyncLockLoss,
+  recordWalletSyncLockRenewalRecovery,
   recordWalletSyncCleanupOutcome,
   type EnterWalletSyncStageOptions,
   type WalletSyncStageOutcome,

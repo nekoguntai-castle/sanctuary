@@ -2,7 +2,6 @@ import { appendFile } from 'node:fs/promises';
 import type { Job } from 'bullmq';
 import {
   acquireLock,
-  extendLock,
   getRedisClient,
   initializeDistributedLock,
   initializeRedis,
@@ -52,10 +51,10 @@ async function runStaleWorker(): Promise<never> {
       lockOperations: {
         acquire: acquireLock,
         release: releaseLock,
-        extend: async () => {
+        renew: async () => {
           notify({ type: 'refresh-started' });
           await loseGate;
-          return null;
+          return { status: 'lost', loss: 'ownership_mismatch' };
         },
       },
     },

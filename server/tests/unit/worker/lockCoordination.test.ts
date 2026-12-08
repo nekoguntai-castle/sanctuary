@@ -90,4 +90,29 @@ describe('lockCoordination', () => {
     expect(onLockLost).not.toHaveBeenCalled();
     clearInterval(timer);
   });
+  // ADR 0004: unlike a job lock, the subscription lock is given up on the first
+  // extension that is not confirmed, whatever the reason. It is not retried.
+  it.each([
+    ['returns no lock', () => mockExtendLock.mockResolvedValueOnce(null)],
+    ['rejects', () => mockExtendLock.mockRejectedValueOnce(new Error('Redis unavailable'))],
+  ])('tears down on the first extension that %s', async (_label, arrange) => {
+    arrange();
+    const originalLock = { key: 'subscription', token: 'token', expiresAt: 1, isLocal: false };
+    let currentLock: typeof originalLock | null = originalLock;
+    const setLock = vi.fn((lock: typeof originalLock | null) => {
+      currentLock = lock;
+    });
+    const onLockLost = vi.fn().mockResolvedValue(undefined);
+
+    startLockRefresh(() => currentLock, setLock, onLockLost);
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(mockExtendLock).toHaveBeenCalledOnce();
+    expect(setLock).toHaveBeenCalledExactlyOnceWith(null);
+    expect(onLockLost).toHaveBeenCalledOnce();
+
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(mockExtendLock).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });

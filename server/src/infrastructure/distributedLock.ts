@@ -49,6 +49,7 @@ import type { LockAuthorityMode } from './lockAuthority';
 import {
   classifyDistributedLockScope,
   recordWalletSyncLockLoss,
+  recordWalletSyncLockRenewalRecovery,
   type WalletSyncLockLoss,
 } from '../observability/metrics/walletSyncMetrics';
 
@@ -95,6 +96,8 @@ export interface LockOptions {
 export type LockRenewalResult =
   | { status: 'extended'; lock: DistributedLock }
   | { status: 'lost'; loss: WalletSyncLockLoss };
+
+export type LockRenewalLoss = WalletSyncLockLoss;
 
 function requireRedisAuthority(operation: string) {
   const redis = getRedisClient();
@@ -463,15 +466,27 @@ export function pendingUnconfirmedLockCount(): number {
   return unconfirmedReleases.size;
 }
 
-function lostRenewal(lock: DistributedLock, loss: WalletSyncLockLoss): LockRenewalResult {
-  recordWalletSyncLockLoss(classifyDistributedLockScope(lock.key), loss);
-  return { status: 'lost', loss };
+/** Count a lock ownership loss that its holder observed or acted on. */
+export function recordLockOwnershipLoss(lockKey: string, loss: LockRenewalLoss): void {
+  recordWalletSyncLockLoss(classifyDistributedLockScope(lockKey), loss);
 }
 
-/** Renew a lock and preserve whether renewal failed or ownership mismatched. */
+/** Count an unconfirmed renewal that a later attempt confirmed before the lease ran out. */
+export function recordLockRenewalRecovery(lockKey: string): void {
+  recordWalletSyncLockRenewalRecovery(classifyDistributedLockScope(lockKey));
+}
+
+/**
+ * Renew a lock and preserve whether renewal failed or ownership mismatched.
+ *
+ * It does not count the loss. A caller that retries an unconfirmed renewal
+ * reports only the loss it finally acts on, through `recordLockOwnershipLoss`;
+ * counting each attempt would raise the ownership-loss alert for a blip the
+ * caller survived.
+ */
 export async function renewLock(
   lock: DistributedLock,
-  ttlMs: number
+  ttlMs: number,
 ): Promise<LockRenewalResult> {
   const newExpiresAt = Date.now() + ttlMs;
 
@@ -479,7 +494,7 @@ export async function renewLock(
     const redis = getRedisClient();
     if (!redis || !isRedisConnected()) {
       log.warn('Redis lock extension failed: authority unavailable', { key: lock.key });
-      return lostRenewal(lock, 'renewal_lost');
+      return { status: 'lost', loss: 'renewal_lost' };
     }
     try {
       // Lua script to atomically check ownership and extend
@@ -505,10 +520,10 @@ export async function renewLock(
       }
 
       log.warn(`Failed to extend lock (lost ownership): ${lock.key}`);
-      return lostRenewal(lock, 'ownership_mismatch');
+      return { status: 'lost', loss: 'ownership_mismatch' };
     } catch (error) {
       log.warn(`Redis lock extension failed`, { key: lock.key, error: getErrorMessage(error) });
-      return lostRenewal(lock, 'renewal_lost');
+      return { status: 'lost', loss: 'renewal_lost' };
     }
   }
 
@@ -520,11 +535,12 @@ export async function renewLock(
     return { status: 'extended', lock: { ...lock, expiresAt: newExpiresAt } };
   }
 
-  return lostRenewal(lock, 'ownership_mismatch');
+  return { status: 'lost', loss: 'ownership_mismatch' };
 }
 
 /**
  * Compatibility wrapper for callers that only need the renewed token or null.
+ * Its callers give up on the first failed renewal, so every loss is counted.
  * New ownership-transition code should use `renewLock` so it retains loss class.
  */
 export async function extendLock(
@@ -532,7 +548,9 @@ export async function extendLock(
   ttlMs: number,
 ): Promise<DistributedLock | null> {
   const result = await renewLock(lock, ttlMs);
-  return result.status === 'extended' ? result.lock : null;
+  if (result.status === 'extended') return result.lock;
+  recordLockOwnershipLoss(lock.key, result.loss);
+  return null;
 }
 
 /**

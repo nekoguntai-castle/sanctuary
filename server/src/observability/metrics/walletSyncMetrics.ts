@@ -141,6 +141,13 @@ const lockLossTotal = new Counter({
   registers: [registry],
 });
 
+const lockRenewalRecoveredTotal = new Counter({
+  name: 'sanctuary_wallet_sync_lock_renewal_recovered_total',
+  help: 'Unconfirmed distributed lock renewals confirmed before the lease deadline, by fixed scope',
+  labelNames: ['scope'],
+  registers: [registry],
+});
+
 const cleanupTotal = new Counter({
   name: 'sanctuary_wallet_sync_cleanup_total',
   help: 'Stuck wallet sync flag reconciliation decisions by fixed outcome',
@@ -266,11 +273,18 @@ export function classifyDistributedLockScope(lockKey: unknown): WalletSyncLockSc
   return 'other';
 }
 
+function normalizeLockScope(scope: unknown): WalletSyncLockScope {
+  return includes(WALLET_SYNC_LOCK_SCOPES, scope) ? scope : 'other';
+}
+
 export function recordWalletSyncLockLoss(scope: unknown, loss: unknown): boolean {
   if (!includes(WALLET_SYNC_LOCK_LOSSES, loss)) return false;
-  const safeScope = includes(WALLET_SYNC_LOCK_SCOPES, scope) ? scope : 'other';
-  lockLossTotal.inc({ scope: safeScope, loss });
+  lockLossTotal.inc({ scope: normalizeLockScope(scope), loss });
   return true;
+}
+
+export function recordWalletSyncLockRenewalRecovery(scope: unknown): void {
+  lockRenewalRecoveredTotal.inc({ scope: normalizeLockScope(scope) });
 }
 
 export function recordWalletSyncCleanupOutcome(outcome: unknown, count = 1): boolean {
