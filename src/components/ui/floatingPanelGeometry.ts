@@ -4,6 +4,8 @@
  * Pure so the arithmetic can be tested without synthesising pointer gestures:
  * the component below is then only wiring.
  */
+import { safeJsonParse } from '../../utils/safeJson';
+
 export interface PanelGeometry {
   x: number;
   y: number;
@@ -90,19 +92,17 @@ export function resizeGeometry(
  */
 export function parseGeometry(raw: string | null): PanelGeometry | null {
   if (!raw) return null;
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== 'object' || parsed === null) return null;
-    const candidate = parsed as Record<string, unknown>;
-    const values = ['x', 'y', 'width', 'height'].map((key) => candidate[key]);
-    if (!values.every((value) => typeof value === 'number' && Number.isFinite(value))) return null;
-    const [x, y, width, height] = values as number[];
-    return { x, y, width, height };
-  } catch {
-    // Malformed storage is not worth a log line: the panel just opens where a
-    // new one would.
-    return null;
-  }
+  // Malformed storage is not worth a log line: the panel just opens where a
+  // new one would.
+  const result = safeJsonParse(raw);
+  if (!result.success) return null;
+  const parsed = result.data;
+  if (typeof parsed !== 'object' || parsed === null) return null;
+  const candidate = parsed as Record<string, unknown>;
+  const values = ['x', 'y', 'width', 'height'].map((key) => candidate[key]);
+  if (!values.every((value) => typeof value === 'number' && Number.isFinite(value))) return null;
+  const [x, y, width, height] = values as number[];
+  return { x, y, width, height };
 }
 
 export const geometryStorageKey = (txid: string): string => `sanctuary_tx_panel_${txid}`;
