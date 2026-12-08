@@ -2606,6 +2606,13 @@
       "safetyContract": "The test owns a private bounded fixture and removes only resources created for that test invocation."
     },
     {
+      "path": "tests/install/unit/uninstall-truthfulness.test.sh",
+      "resourceClass": "temporary_artifact",
+      "operation": "cleanup",
+      "disposition": "exempt",
+      "safetyContract": "The test owns a private bounded fixture and removes only resources created for that test invocation."
+    },
+    {
       "path": "tests/install/unit/upgrade-staleness.test.sh",
       "resourceClass": "temporary_artifact",
       "operation": "cleanup",

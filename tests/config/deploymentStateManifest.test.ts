@@ -8,7 +8,9 @@ import { parse } from 'yaml';
  * - every named volume in a Compose file is listed (a new volume cannot ship
  *   without a backup class and an uninstall class);
  * - docs/reference/deployment-state.md has one table row per artifact, with the
- *   manifest's locations and classes.
+ *   manifest's locations and classes;
+ * - the files uninstall.sh removes, and the runtime-directory entries it reports
+ *   as left in place, are the ones the manifest classifies that way.
  */
 
 const BACKUP_CLASSES = [
@@ -224,5 +226,32 @@ describe('deployment state reference page', () => {
     for (const name of [...BACKUP_CLASSES, ...DELETE_CLASSES]) {
       expect(doc, name).toContain(`| \`${name}\` |`);
     }
+  });
+});
+
+describe('uninstall.sh host-file lists', () => {
+  const uninstall = readFileSync('uninstall.sh', 'utf8');
+  const hostPaths = manifest.artifacts.filter((artifact) => artifact.kind === 'host-path');
+
+  it('removes exactly the host files the manifest marks delete-with-data', () => {
+    const block = /LEGACY_CHECKOUT_FILES=\(([\s\S]*?)\n\)/.exec(uninstall)?.[1] ?? '';
+    const removed = [...block.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+    const expected = hostPaths
+      .filter((artifact) => artifact.deleteClass === 'delete-with-data')
+      .flatMap((artifact) => artifact.locations);
+    expect(expected.every((location) => location.startsWith('<checkout>/'))).toBe(true);
+    expect(removed.sort()).toEqual(expected.map((location) => location.replace('<checkout>/', '')).sort());
+  });
+
+  it('names every runtime-directory entry the manifest marks keep, and no other', () => {
+    const listed = [...uninstall.matchAll(/"\$runtime_dir\/([^|"/]+)\/?\|/g)].map((match) => match[1]);
+    const expected = new Set(
+      hostPaths
+        .filter((artifact) => artifact.deleteClass === 'keep')
+        .flatMap((artifact) => artifact.locations)
+        .filter((location) => location.startsWith('<runtime-dir>/'))
+        .map((location) => location.split('/')[1].replace('<project>', '$SANCTUARY_PROJECT')),
+    );
+    expect(listed.sort()).toEqual([...expected].sort());
   });
 });

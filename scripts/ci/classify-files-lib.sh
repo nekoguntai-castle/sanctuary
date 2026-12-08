@@ -52,6 +52,7 @@ is_root_vitest_input_file() {
     scripts/run-integration-tests.sh|\
     scripts/setup.sh|\
     start.sh|\
+    uninstall.sh|\
     scripts/ci/lib/browser-container-ownership.d.mts|\
     scripts/ci/lib/browser-container-security.mjs|\
     scripts/ci/run-sandboxed-playwright.mjs|\
