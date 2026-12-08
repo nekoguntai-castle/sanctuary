@@ -18,7 +18,7 @@ export { walletRepository, default as walletRepo } from './walletRepository';
 export { transactionRepository, default as transactionRepo } from './transactionRepository';
 export { PENDING_TRANSACTION_WHERE } from './transactions/confirmationState';
 export { addressRepository, default as addressRepo } from './addressRepository';
-export { utxoRepository, default as utxoRepo } from './utxoRepository';
+export { utxoRepository, default as utxoRepo, isSpendableUtxo } from './utxoRepository';
 export {
   transactionSigningIntentRepository,
   default as transactionSigningIntentRepo,

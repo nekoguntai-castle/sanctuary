@@ -30,7 +30,12 @@ vi.mock('../../../src/models/prisma', () => ({
 
 import prisma from '../../../src/models/prisma';
 import { Prisma } from '../../../src/generated/prisma/client';
-import { utxoRepository } from '../../../src/repositories/utxoRepository';
+import {
+  isSpendableUtxo,
+  spendableUtxoWhere,
+  utxoRepository,
+  type SpendableUtxoOptions,
+} from '../../../src/repositories/utxoRepository';
 
 /** $queryRaw is a tagged template: rebuild the flattened Sql from (strings, ...values). */
 function flattenRaw(callIndex: number): { text: string; values: unknown[] } {
@@ -537,6 +542,81 @@ describe('UTXO Repository', () => {
       const result = await utxoRepository.findLargestSpendableByTxid('wallet-456', 'abc123def456');
 
       expect(result).toBeNull();
+    });
+  });
+
+  describe('spendable UTXO contract', () => {
+    type Row = { spent: boolean; frozen: boolean; confirmations: number; draftLock: { draftId: string } | null };
+
+    /** Evaluate the where-clause terms the builder can emit against one row. */
+    const matchesWhere = (row: Row, where: ReturnType<typeof spendableUtxoWhere>): boolean => {
+      const { walletId: _walletId, spent, frozen, confirmations, draftLock, ...rest } = where;
+      expect(rest).toEqual({});
+      if (row.spent !== spent || row.frozen !== frozen) return false;
+      if (confirmations !== undefined && !(row.confirmations >= (confirmations as { gte: number }).gte)) return false;
+      return !('draftLock' in where) || (draftLock === null && row.draftLock === null);
+    };
+
+    const rows: Row[] = [true, false].flatMap(spent => [true, false].flatMap(frozen =>
+      [0, 1, 2, 6].flatMap(confirmations => [null, { draftId: 'draft-1' }].map(draftLock => ({
+        spent, frozen, confirmations, draftLock,
+      })))));
+    const optionSets: SpendableUtxoOptions[] = [undefined, 0, 1, 3].flatMap(threshold =>
+      [true, false].map(excludeLocked => ({ threshold, excludeLocked })));
+
+    it('answers the same through the where builder and the row predicate', () => {
+      for (const options of optionSets) {
+        const where = spendableUtxoWhere('wallet-456', options);
+        for (const row of rows) {
+          expect(isSpendableUtxo(row, options), JSON.stringify({ row, options }))
+            .toBe(matchesWhere(row, where));
+        }
+      }
+    });
+
+    it('treats the threshold as inclusive and optional', () => {
+      const coin = { spent: false, frozen: false, confirmations: 2, draftLock: null };
+      expect(isSpendableUtxo(coin, { threshold: 2, excludeLocked: true })).toBe(true);
+      expect(isSpendableUtxo(coin, { threshold: 3, excludeLocked: true })).toBe(false);
+      expect(isSpendableUtxo({ ...coin, confirmations: 0 }, { excludeLocked: true })).toBe(true);
+      expect(isSpendableUtxo({ ...coin, confirmations: Number.NaN }, { threshold: 1, excludeLocked: true })).toBe(false);
+      // A row loaded without the relation counts as unlocked, like the listing's rows.
+      expect(isSpendableUtxo({ spent: false, frozen: false, confirmations: 2 }, { threshold: 1, excludeLocked: true })).toBe(true);
+    });
+
+    it('builds the transaction-building query from the same contract', async () => {
+      (prisma.uTXO.findMany as Mock).mockResolvedValue([]);
+
+      await utxoRepository.findAvailableForSpending('wallet-456', { minConfirmations: 3, excludeDraftLocked: true });
+      expect(prisma.uTXO.findMany).toHaveBeenLastCalledWith({
+        where: { walletId: 'wallet-456', spent: false, frozen: false, confirmations: { gte: 3 }, draftLock: null },
+        orderBy: { amount: 'desc' },
+      });
+
+      await utxoRepository.findAvailableForSpending('wallet-456', { minConfirmations: 0 });
+      expect(prisma.uTXO.findMany).toHaveBeenLastCalledWith({
+        where: { walletId: 'wallet-456', spent: false, frozen: false, confirmations: { gte: 0 } },
+        orderBy: { amount: 'desc' },
+      });
+
+      await utxoRepository.findAvailableForSpending('wallet-456');
+      expect(prisma.uTXO.findMany).toHaveBeenLastCalledWith({
+        where: { walletId: 'wallet-456', spent: false, frozen: false },
+        orderBy: { amount: 'desc' },
+      });
+    });
+
+    it('keeps payjoin eligibility at the receiver depth of one confirmation', async () => {
+      (prisma.uTXO.count as Mock).mockResolvedValue(0);
+
+      await utxoRepository.countEligibility('wallet-456');
+
+      expect(prisma.uTXO.count).toHaveBeenNthCalledWith(1, {
+        where: { walletId: 'wallet-456', spent: false, frozen: false, confirmations: { gte: 1 }, draftLock: null },
+      });
+      expect(prisma.uTXO.count).toHaveBeenNthCalledWith(4, {
+        where: { walletId: 'wallet-456', spent: false, confirmations: 0 },
+      });
     });
   });
 
