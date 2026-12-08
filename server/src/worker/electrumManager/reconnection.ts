@@ -114,7 +114,9 @@ export function scheduleReconnect(
   if (state) {
     state.reconnectTimer = timer;
   } else {
-    // Create minimal state for tracking reconnection
+    // Create minimal state for tracking reconnection. It has no dedicated
+    // client yet, so it is marked as a placeholder that only borrows the
+    // shared one (see NetworkState.placeholder).
     networks.set(network, {
       network,
       client: getElectrumClientForNetwork(network),
@@ -124,6 +126,7 @@ export function scheduleReconnect(
       lastBlockHeight: 0,
       reconnectTimer: timer,
       reconnectAttempts: attempts + 1,
+      placeholder: true,
     });
   }
 }

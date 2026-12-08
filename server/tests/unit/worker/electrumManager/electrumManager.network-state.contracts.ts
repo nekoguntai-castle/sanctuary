@@ -4,9 +4,9 @@
  * `NetworkState.connected` is the only field readers gate on, and it has
  * several writers that set it to false without the same teardown. These tests
  * pin what each path leaves behind, observed through the manager's public
- * surface and the client mocks. Two of them pin known defects (implicit-state
- * audit 2026-12-08, findings 27 and 28) so a later fix has to change them
- * deliberately.
+ * surface and the client mocks. The finding 27 and 28 tests (implicit-state
+ * audit 2026-12-08) pin the fixes: a failed ping is a full teardown, and a
+ * reconnect placeholder never detaches or closes the shared client.
  */
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -101,28 +101,30 @@ export function registerElectrumManagerNetworkStateContracts() {
       }
     });
 
-    it('finding 27: a failed ping marks the network down but leaves the old client attached beside its replacement', async () => {
+    it('finding 27: a failed ping tears the connection down like a close, so the old client cannot run beside its replacement', async () => {
       vi.useFakeTimers();
       try {
         await startOwnerWithOneAddress();
         const oldClient = mockClient;
         const oldState = getNetworks().get('mainnet');
         oldClient.ping.mockRejectedValueOnce(new Error('ping timeout'));
+        const timersBefore = vi.getTimerCount();
 
         await (manager as any).doCheckHealth();
 
-        // Marked down only: nothing is torn down and the header/address
-        // bookkeeping still describes the old connection.
+        // Same end state as the 'close' path above: nothing live is left, the
+        // client is detached and closed, and exactly one reconnect is armed.
         expect(mainnetMetrics()).toEqual({
           connected: false,
-          subscribedToHeaders: true,
-          subscribedAddresses: 1,
+          subscribedToHeaders: false,
+          subscribedAddresses: 0,
           lastBlockHeight: 100000,
           reconnectAttempts: 0,
         });
-        expect(oldClient.disconnect).not.toHaveBeenCalled();
-        expect(attachedEvents(oldClient)).toEqual(HANDLED_EVENTS);
+        expect(oldClient.disconnect).toHaveBeenCalledTimes(1);
+        expect(attachedEvents(oldClient)).toEqual([]);
         expect(oldState?.reconnectTimer).not.toBeNull();
+        expect(vi.getTimerCount()).toBe(timersBefore + 1);
 
         const newClient = new MockElectrumClient();
         mockElectrumClientCtor.mockImplementationOnce(() => newClient);
@@ -132,38 +134,67 @@ export function registerElectrumManagerNetworkStateContracts() {
         expect(newState).not.toBe(oldState);
         expect(newState?.client).toBe(newClient);
         expect(mainnetMetrics()).toMatchObject({ connected: true, subscribedToHeaders: true, subscribedAddresses: 1 });
+        expect(newClient.subscribeAddressBatch).toHaveBeenCalledTimes(1);
         expect(newClient.subscribeAddressBatch).toHaveBeenCalledWith(['addr-1']);
 
-        // The old client was never closed or detached, so it still delivers.
-        expect(oldClient.disconnect).not.toHaveBeenCalled();
-        expect(attachedEvents(oldClient)).toEqual(HANDLED_EVENTS);
+        // Only the replacement delivers.
         vi.mocked(mockCallbacks.onAddressActivity).mockClear();
         oldClient.emit('addressActivity', { scriptHash: 'old-hash', status: 'old-status' });
         newClient.emit('addressActivity', { scriptHash: 'new-hash', status: 'new-status' });
-        expect(mockCallbacks.onAddressActivity).toHaveBeenCalledWith('mainnet', 'old-hash', 'old-status');
+        expect(mockCallbacks.onAddressActivity).toHaveBeenCalledTimes(1);
         expect(mockCallbacks.onAddressActivity).toHaveBeenCalledWith('mainnet', 'new-hash', 'new-status');
 
-        // When the old socket finally closes, its handler arms a reconnect
-        // timer on the live replacement, which stays connected.
-        expect(newState?.reconnectTimer).toBeNull();
+        // The old socket closing later is nobody's business.
         oldClient.emit('close');
+        await vi.advanceTimersByTimeAsync(RECONNECT_BASE_DELAY_MS);
         expect(oldClient.disconnect).toHaveBeenCalledTimes(1);
-        expect(attachedEvents(oldClient)).toEqual([]);
         expect(newState?.connected).toBe(true);
-        expect(newState?.reconnectTimer).not.toBeNull();
+        expect(newState?.reconnectTimer).toBeNull();
+        expect(newState?.reconnectAttempts).toBe(0);
         expect(newClient.disconnect).not.toHaveBeenCalled();
+        expect(newClient.subscribeAddressBatch).toHaveBeenCalledTimes(1);
       } finally {
         vi.useRealTimers();
       }
     });
 
-    it('finding 28: a failed first connect tracks the shared client, and stop strips and disconnects it', async () => {
+    it('ignores a close already being delivered for a client that has been replaced', async () => {
+      vi.useFakeTimers();
+      try {
+        await startOwnerWithOneAddress();
+        const oldClient = mockClient;
+        // A listener captured before teardown stands in for a 'close' dispatch
+        // that was already under way when the handlers were detached.
+        const staleClose = oldClient.listeners('close')[0] as () => void;
+        oldClient.ping.mockRejectedValueOnce(new Error('ping timeout'));
+        await (manager as any).doCheckHealth();
+        const newClient = new MockElectrumClient();
+        mockElectrumClientCtor.mockImplementationOnce(() => newClient);
+        await vi.advanceTimersByTimeAsync(RECONNECT_BASE_DELAY_MS);
+        const newState = getNetworks().get('mainnet');
+        expect(newState?.client).toBe(newClient);
+        const timersBefore = vi.getTimerCount();
+
+        staleClose();
+
+        expect(vi.getTimerCount()).toBe(timersBefore);
+        expect(newState?.reconnectTimer).toBeNull();
+        expect(mainnetMetrics()).toMatchObject({ connected: true, subscribedToHeaders: true, subscribedAddresses: 1 });
+        expect(attachedEvents(newClient)).toEqual(HANDLED_EVENTS);
+        expect(newClient.disconnect).not.toHaveBeenCalled();
+        expect(oldClient.disconnect).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('finding 28: a failed first connect never detaches or closes the shared client, on config change or stop', async () => {
       vi.useFakeTimers();
       try {
         const sharedClient = new MockElectrumClient();
         vi.mocked(getElectrumClientForNetwork).mockReturnValue(sharedClient as any);
-        const foreignListener = vi.fn();
-        sharedClient.on('newBlock', foreignListener);
+        const foreignListeners = new Map(HANDLED_EVENTS.map((event) => [event, vi.fn()]));
+        for (const [event, listener] of foreignListeners) sharedClient.on(event, listener);
         mockClient.connect.mockRejectedValueOnce(new Error('connection refused'));
         vi.mocked(acquireLock).mockResolvedValueOnce({ key: 'lock', token: 'token' } as any);
         vi.mocked(walletRepository.findRepresentedNetworks).mockResolvedValueOnce(['mainnet'] as any);
@@ -172,7 +203,6 @@ export function registerElectrumManagerNetworkStateContracts() {
         await manager.start();
 
         const placeholder = getNetworks().get('mainnet');
-        expect(placeholder?.client).toBe(sharedClient);
         expect(mainnetMetrics()).toEqual({
           connected: false,
           subscribedToHeaders: false,
@@ -182,17 +212,28 @@ export function registerElectrumManagerNetworkStateContracts() {
         });
         expect(placeholder?.reconnectTimer).not.toBeNull();
         expect(mockClient.disconnect).toHaveBeenCalledTimes(1);
+        const timersBefore = vi.getTimerCount();
+
+        (manager as any).reconnectSubscriptionsForConfigChange();
+
+        expect(attachedEvents(sharedClient)).toEqual(HANDLED_EVENTS);
+        expect(sharedClient.disconnect).not.toHaveBeenCalled();
+        expect(getNetworks().get('mainnet')).toBe(placeholder);
+        expect(placeholder?.reconnectTimer).not.toBeNull();
+        expect(vi.getTimerCount()).toBe(timersBefore);
 
         await manager.stop();
 
-        expect(sharedClient.listenerCount('newBlock')).toBe(0);
-        expect(sharedClient.disconnect).toHaveBeenCalledTimes(1);
+        for (const event of HANDLED_EVENTS) expect(sharedClient.listenerCount(event)).toBe(1);
+        expect(sharedClient.disconnect).not.toHaveBeenCalled();
+        expect(getNetworks().size).toBe(0);
+        expect(vi.getTimerCount()).toBe(0);
       } finally {
         vi.useRealTimers();
       }
     });
 
-    it('marks down and disconnects the first tracked state on ownership loss, whatever state it is in', async () => {
+    it('marks a reconnect placeholder down on ownership loss without closing the shared client', async () => {
       const sharedClient = new MockElectrumClient();
       vi.mocked(getElectrumClientForNetwork).mockReturnValue(sharedClient as any);
       const networks = new Map<BitcoinNetwork, NetworkState>();
@@ -205,7 +246,7 @@ export function registerElectrumManagerNetworkStateContracts() {
         await checkHealth(networks, schedule, () => false);
 
         expect(placeholder?.connected).toBe(false);
-        expect(sharedClient.disconnect).toHaveBeenCalledTimes(1);
+        expect(sharedClient.disconnect).not.toHaveBeenCalled();
         expect(schedule).not.toHaveBeenCalled();
         clearTimeout(placeholder?.reconnectTimer ?? undefined);
       } finally {
@@ -234,9 +275,11 @@ export function registerElectrumManagerNetworkStateContracts() {
         await started;
 
         // connected and subscribedToHeaders are independent: the handshake
-        // completes on a state the health check already marked down.
+        // completes on a state the health check already tore down. (The real
+        // client rejects the in-flight request when it is closed; this mock
+        // resolves it late.)
         expect(mainnetMetrics()).toMatchObject({ connected: false, subscribedToHeaders: true });
-        expect(mockClient.disconnect).not.toHaveBeenCalled();
+        expect(mockClient.disconnect).toHaveBeenCalledTimes(1);
       } finally {
         vi.useRealTimers();
       }

@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A failed sign-in or registration keeps what was typed. The fields were emptied after every failed attempt, and a failed registration also switched the form back to sign-in.
 - A sign-out that the server did not confirm is no longer silent. The browser is still signed out locally, and the login screen says that the session may still be active on this device and offers to try again. Before, a failed request (for example, while offline) left the session cookies valid with no sign of it.
 - The two-factor setup window cannot be closed while the verification code is being checked, so the backup codes are always shown once two-factor authentication is on. Closing it at that moment enabled two-factor authentication without ever showing the codes. The backup-codes window has the same protection while new codes are generated.
+- Worker: a failed Electrum health ping now closes the subscription connection the same way a dropped socket does. Before, the network was only marked down, so the old connection stayed open with its handlers attached: it kept delivering address activity beside its replacement, and when it finally closed it triggered a second, redundant resubscribe.
+- Worker: a network whose first Electrum subscription connect failed no longer closes the shared request connection. Stopping the worker or losing subscription ownership while that network was waiting to reconnect closed the connection that sync and other requests use on a singleton-mode network (or after a pool fallback), failing whatever was in flight on it.
+
 
 ## [0.9.2] - 2026-11-21
 

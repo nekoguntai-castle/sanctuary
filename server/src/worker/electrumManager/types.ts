@@ -76,6 +76,12 @@ export interface NetworkState {
   lastBlockHeight: number;
   reconnectTimer: NodeJS.Timeout | null;
   reconnectAttempts: number;
+  /**
+   * Reconnect bookkeeping for a network that has never connected. `client` is
+   * then the process-shared request client, which this state does not own:
+   * it must never be detached or closed through the state.
+   */
+  placeholder?: true;
 }
 
 // Configuration constants

@@ -10,6 +10,7 @@ import { createLogger } from '../../utils/logger';
 import { getErrorMessage } from '../../utils/errors';
 import { resolvePersistedBitcoinNetwork } from '../../services/bitcoin/networks';
 import { subscribeAddressBatch } from './addressSubscriptions';
+import { teardownNetworkState } from './networkConnection';
 import {
   getAddressFromSubscriptionKey,
   getAddressSubscriptionKey,
@@ -35,7 +36,8 @@ export async function checkHealth(
   for (const [network, state] of networks) {
     if (!isActive()) {
       state.connected = false;
-      state.client.disconnect();
+      // A reconnect placeholder only borrows the shared request client.
+      if (!state.placeholder) state.client.disconnect();
       return;
     }
     if (!state.connected) {
@@ -60,7 +62,9 @@ export async function checkHealth(
         return;
       }
       log.warn(`Health check: ${network} failed`, { error: getErrorMessage(error) });
-      state.connected = false;
+      // Same teardown as a closed connection. It detaches the handlers, so the
+      // reconnect the 'close' handler would have scheduled is armed here.
+      teardownNetworkState(state);
       scheduleReconnect(network);
     }
   }
