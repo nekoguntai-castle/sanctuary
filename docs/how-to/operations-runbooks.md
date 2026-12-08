@@ -357,6 +357,12 @@ Mitigation:
 
 ## Backup And Restore Failures
 
+Before relying on any backup, read
+[what each backup covers](../reference/deployment-state.md#what-each-backup-covers).
+The host database dump and the in-app backup contain the database only. They do
+not contain the env file with `ENCRYPTION_KEY` and `ENCRYPTION_SALT`, the TLS
+key, or the Tor onion-service key.
+
 Signals:
 
 - Backend 5xx logs on `/api/v1/admin/backup/*` or `/api/v1/admin/restore`.

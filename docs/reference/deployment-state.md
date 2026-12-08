@@ -85,3 +85,87 @@ volumes exist only when that optional stack is enabled.
 | `volume-prometheus-data` | `<project>_prometheus_data` | Metric history | `ephemeral` | `delete-with-data` |
 | `volume-jaeger-data` | `<project>_jaeger_data` | Trace history | `ephemeral` | `delete-with-data` |
 | `images-and-build-cache` | `Docker images tagged for <project> and the shared build cache` | Built service images | `rebuildable` | `keep` |
+
+## What each backup covers
+
+There are three backup paths. None of them is a full backup of the deployment.
+
+| Backup | Made by | Written to | Contains |
+|---|---|---|---|
+| Pre-upgrade archive | `scripts/create-upgrade-backup.sh`, run by `install.sh` before an upgrade or by hand | `<runtime-dir>/backups/offline-upgrades/<timestamp>-<version>/` | A `pg_dump` custom-format dump, the env file, the `*.pem`, `*.crt` and `*.key` files in the TLS directory, metadata and checksums |
+| Host database dump | `scripts/ops/sanctuary-backup.sh`, run by the systemd user timer that `scripts/ops/install-sanctuary-backup.sh` installs | `<backup-dir>/daily/` and `<backup-dir>/weekly/` | A gzipped plain-SQL `pg_dump`. Nothing else |
+| In-app scheduled backup | the worker, or Administration > Backup & Restore | the `backup_data` volume | A JSON export of the durable database tables. Nothing else |
+
+Coverage of everything that is not rebuildable or ephemeral:
+
+| Artifact | Pre-upgrade archive | Host database dump | In-app backup |
+|---|---|---|---|
+| `volume-postgres-data` | yes | yes | yes |
+| `runtime-env` | yes | no | no |
+| `legacy-checkout-env` | yes | no | no |
+| `runtime-tls` | yes | no | no |
+| `legacy-checkout-tls` | yes | no | no |
+| `ownership-store` | no | no | no |
+| `upgrade-backup-archives` | no | no | no |
+| `host-db-backups` | no | no | no |
+| `push-credentials` | no | no | no |
+| `volume-backup-data` | no | no | no |
+| `volume-tor-hidden-service` | no | no | no |
+
+What this means in practice:
+
+- **A database dump alone cannot restore a wallet server.** Sensitive columns
+  are encrypted with `ENCRYPTION_KEY` and `ENCRYPTION_SALT` from the env file.
+  The host database dump and the in-app backup do not contain that file. If
+  the scheduled host dump is your only backup, you do not have the key.
+- **The pre-upgrade archive has the key but is made only at upgrade time**, and
+  it is stored in the runtime directory on the same disk as the deployment.
+  For `legacy-checkout-env` it copies `.env`, not `.env.local`.
+- **The Tor onion-service key is in no backup.** It lives only in the
+  `tor_hidden_service` volume. If the volume is lost, Tor generates a new
+  `.onion` address and every Payjoin URI already given out stops working.
+- **The in-app backups share a fate with the database.** They sit in a volume
+  of the same deployment on the same host, and `./uninstall.sh --delete-data`
+  deletes them together with the database.
+- **The host database dump finds the database by container name.** The default
+  is `sanctuary-postgres-1`. With another Compose project name, pass
+  `--postgres-container` to `install-sanctuary-backup.sh`, which writes it into
+  the timer's command, or to the script when you run it by hand. Otherwise the
+  run fails with `postgres container '...' is not running` and records the
+  failure in `<backup-dir>/last-run`.
+
+## Backing up what the scripts do not
+
+Do these in addition to a database backup, and store the results off the host.
+
+Runtime directory (env file, TLS files, ownership store). The archive holds
+secrets, so create it with a private umask:
+
+```bash
+umask 077
+tar -C "$HOME/.config" --exclude='sanctuary/backups' \
+  -czf "sanctuary-runtime-$(date -u +%Y%m%d).tar.gz" sanctuary
+```
+
+If `SANCTUARY_RUNTIME_DIR`, `SANCTUARY_ENV_FILE` or `SANCTUARY_SSL_DIR` point
+somewhere else, archive those paths instead. An installation that still uses
+`.env` in the checkout must archive that file. The ownership store records the
+checkout path and the env file's device and inode, so it is only meaningful on
+the host it came from; the env file and TLS files are what a new host needs.
+
+Tor onion-service key, when the Tor stack is enabled:
+
+```bash
+docker cp "${TOR_CONTAINER_NAME:-sanctuary-tor}:/var/lib/tor/hidden_service" ./tor-hidden-service
+```
+
+The copied directory contains the private key. Restoring it has not been
+drilled. The Tor container refuses to start unless
+`/var/lib/tor/hidden_service` in the volume is owned by uid 101 and has mode
+700 (`docker/compose/tor.yml`).
+
+In-app backups: download the file you want to keep from Administration >
+Backup & Restore, or copy the pre-upgrade archives and host dumps off the host.
+
+Push credentials: keep your own copies of the files named by
+`FCM_SERVICE_ACCOUNT` and `APNS_KEY_FILE`.

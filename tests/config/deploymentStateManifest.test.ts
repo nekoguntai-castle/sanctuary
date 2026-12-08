@@ -255,3 +255,28 @@ describe('uninstall.sh host-file lists', () => {
     expect(listed.sort()).toEqual([...expected].sort());
   });
 });
+
+describe('backup coverage table on the reference page', () => {
+  // Rows of the coverage table: an artifact id followed by one yes/no per backup path.
+  const coverage = new Map<string, string[]>();
+  for (const line of doc.split('\n')) {
+    const cells = line.split('|').slice(1, -1).map((cell) => cell.trim());
+    const id = /^`([a-z0-9-]+)`$/.exec(cells[0] ?? '')?.[1];
+    if (cells.length === 4 && id) coverage.set(id, cells.slice(1));
+  }
+
+  it('has a row for every artifact that is neither rebuildable nor ephemeral', () => {
+    const expected = manifest.artifacts
+      .filter((artifact) => !['rebuildable', 'ephemeral'].includes(artifact.backupClass))
+      .map((artifact) => artifact.id);
+    expect([...coverage.keys()].sort()).toEqual(expected.sort());
+  });
+
+  it('agrees with coveredBy for every backup path', () => {
+    const order = manifest.backupPaths.map((entry) => entry.id);
+    for (const [id, cells] of coverage) {
+      const artifact = manifest.artifacts.find((entry) => entry.id === id);
+      expect(cells, id).toEqual(order.map((path) => (artifact?.coveredBy.includes(path) ? 'yes' : 'no')));
+    }
+  });
+});
