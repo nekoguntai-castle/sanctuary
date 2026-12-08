@@ -555,6 +555,20 @@ describe('webhookRepository', () => {
     }));
   });
 
+  // Characterises the known gap documented on isReplayRefused: nothing on a
+  // delivered row records which signing secret it was sent under, so a
+  // secret-only rotation (same URL) does not make it non-replayable.
+  it('does not refuse a delivered same-URL delivery, which a secret-only rotation leaves unretired', async () => {
+    queueReplayRows({ status: 'delivered' });
+    mockTx.webhookDelivery.updateMany.mockResolvedValueOnce({ count: 1 });
+    mockTx.webhookDelivery.findUniqueOrThrow.mockResolvedValueOnce(makeDelivery({ status: 'pending' }));
+
+    const result = await webhookRepository.markDeliveryPendingForReplay('delivery-1');
+
+    expect(result.refusal).toBeUndefined();
+    expect(result.count).toBe(1);
+  });
+
   it('share-locks the endpoint row before a fresh unlocked read of the replay state', async () => {
     queueReplayRows({ status: 'delivered' });
     mockTx.webhookDelivery.updateMany.mockResolvedValueOnce({ count: 0 });
