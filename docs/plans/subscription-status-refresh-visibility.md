@@ -115,8 +115,13 @@ Divergences from the plan:
   `SubscriptionStatusRefreshStalled` uses a fixed 6 hour floor (covers about
   70,000 addresses on one network) instead of a bound derived from the address
   count. The runbook and the rule comment say to raise it for larger installs.
-  The series appears after a network's first completed pass, so a restarted
-  worker is not flagged before then.
+  The completed-pass series appears after a network's first completed pass.
+  Update 2026-12-08: a network that never completed a pass after a restart had
+  no series, so the alert could not fire for it. The worker now also sets
+  `sanctuary_subscription_status_refresh_tracking_since_timestamp_seconds{network}`
+  at boot, and the alert uses `completed or tracking_since`. A restarted worker
+  is still not flagged before 6 hours. The last completed pass is not persisted
+  across restarts.
 - **Cycle timestamp semantics.** A pass counts as complete only if every page in
   it ended `refreshed`. A pass that crossed a disconnected network, a lost
   ownership or a failed page wraps its cursor but does not update the timestamp.

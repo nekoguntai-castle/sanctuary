@@ -1,7 +1,8 @@
 /**
  * Low-cardinality Prometheus metrics for the Electrum subscription status
  * backstop: where status observations come from, whether the periodic refresh is
- * running, and when each network last completed a full pass.
+ * running, when each network last completed a full pass, and since when this
+ * process has been tracking each network.
  *
  * Labels are fixed string unions. Addresses, script hashes and wallet identities
  * never appear here.
@@ -50,6 +51,17 @@ const refreshCycleCompleted = new Gauge({
   registers: [registry],
 });
 
+// The completed-pass gauge has no series until a network finishes a clean pass
+// in this process. This one is set when the process starts tracking a network,
+// so `time() - (completed or tracking_since)` is measurable from boot. It never
+// means a pass completed.
+const refreshTrackingSince = new Gauge({
+  name: 'sanctuary_subscription_status_refresh_tracking_since_timestamp_seconds',
+  help: 'Unix time this process began tracking a network for subscription status refresh; set at boot, not by a completed pass',
+  labelNames: ['network'],
+  registers: [registry],
+});
+
 function normalizeNetwork(value: unknown): NetworkType | 'other' {
   return typeof value === 'string' && (BITCOIN_NETWORKS as readonly string[]).includes(value)
     ? value as NetworkType
@@ -90,3 +102,11 @@ export function recordSubscriptionStatusRefreshCycleCompleted(
   return true;
 }
 
+export function recordSubscriptionStatusRefreshTrackingSince(
+  network: unknown,
+  sinceMs: number,
+): boolean {
+  if (!Number.isFinite(sinceMs)) return false;
+  refreshTrackingSince.set({ network: normalizeNetwork(network) }, sinceMs / 1_000);
+  return true;
+}

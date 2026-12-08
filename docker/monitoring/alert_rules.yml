@@ -195,12 +195,17 @@ groups:
     interval: 30s
     rules:
       # The 6 hour floor covers roughly 70,000 addresses on a single network;
-      # raise it for larger installs. The series appears after a network's first
-      # completed pass, so a freshly restarted worker is not flagged early.
+      # raise it for larger installs. The completed-pass series appears only
+      # after a network's first clean pass in a worker process, so the age falls
+      # back to when that worker began tracking the network (set at boot). A
+      # network that never connects after a restart is flagged 6 hours after
+      # boot; a freshly restarted worker is not flagged early.
       - alert: SubscriptionStatusRefreshStalled
         expr: |
           time() - max by (network) (
             sanctuary_subscription_status_refresh_cycle_completed_timestamp_seconds
+            or
+            sanctuary_subscription_status_refresh_tracking_since_timestamp_seconds
           ) > 21600
         for: 15m
         labels:

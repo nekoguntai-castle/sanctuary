@@ -269,6 +269,11 @@ describe('wallet-sync operational observability', () => {
     expect(stalled.expr).toContain(
       'sanctuary_subscription_status_refresh_cycle_completed_timestamp_seconds',
     );
+    // The completed-pass series is absent until a network finishes a clean
+    // pass. Falling back to tracking-since keeps the age measurable from boot.
+    expect(stalled.expr).toMatch(
+      /sanctuary_subscription_status_refresh_cycle_completed_timestamp_seconds\s+or\s+sanctuary_subscription_status_refresh_tracking_since_timestamp_seconds/,
+    );
     expect(stalled.expr).toMatch(/>\s*21600\b/);
 
     const missed = rule('SubscriptionStatusMissedNotifications');
@@ -288,6 +293,7 @@ describe('wallet-sync operational observability', () => {
       'sanctuary_subscription_status_mismatches_total',
       'sanctuary_subscription_status_refresh_pages_total',
       'sanctuary_subscription_status_refresh_cycle_completed_timestamp_seconds',
+      'sanctuary_subscription_status_refresh_tracking_since_timestamp_seconds',
     ]) {
       const { binding, producers } = metricProducerCalls(metricName);
       expect(producers, `${binding} (${metricName}) is declared but never written`)

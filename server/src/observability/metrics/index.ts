@@ -102,6 +102,7 @@ export {
   recordSubscriptionStatusMismatch,
   recordSubscriptionStatusRefreshPage,
   recordSubscriptionStatusRefreshCycleCompleted,
+  recordSubscriptionStatusRefreshTrackingSince,
   type SubscriptionStatusSource,
   type SubscriptionStatusRefreshOutcome,
 } from './subscriptionStatusMetrics';

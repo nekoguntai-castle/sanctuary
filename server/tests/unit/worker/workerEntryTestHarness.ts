@@ -218,6 +218,7 @@ const mocks = vi.hoisted(() => {
     recordSubscriptionStatusMismatch: vi.fn(),
     recordSubscriptionStatusRefreshPage: vi.fn(),
     recordSubscriptionStatusRefreshCycleCompleted: vi.fn(),
+    recordSubscriptionStatusRefreshTrackingSince: vi.fn(),
   };
 });
 
@@ -358,6 +359,8 @@ vi.mock('../../../src/observability/metrics/subscriptionStatusMetrics', () => ({
   recordSubscriptionStatusRefreshPage: mocks.recordSubscriptionStatusRefreshPage,
   recordSubscriptionStatusRefreshCycleCompleted:
     mocks.recordSubscriptionStatusRefreshCycleCompleted,
+  recordSubscriptionStatusRefreshTrackingSince:
+    mocks.recordSubscriptionStatusRefreshTrackingSince,
 }));
 
 // The worker publishes its WebSocket events onto the Redis bridge. The real

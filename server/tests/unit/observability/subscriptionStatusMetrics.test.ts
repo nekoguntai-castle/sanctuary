@@ -4,6 +4,7 @@ import {
   metricsService,
   recordSubscriptionStatusMismatch,
   recordSubscriptionStatusRefreshCycleCompleted,
+  recordSubscriptionStatusRefreshTrackingSince,
   recordSubscriptionStatusRefreshPage,
   SUBSCRIPTION_STATUS_REFRESH_OUTCOMES,
   SUBSCRIPTION_STATUS_SOURCES,
@@ -70,5 +71,21 @@ describe('subscription status metrics', () => {
       /sanctuary_subscription_status_refresh_cycle_completed_timestamp_seconds\{network="mainnet"\} (\S+)/,
     );
     expect(Number(match?.[1])).toBeGreaterThan(1_700_000_000);
+  });
+
+  it('sets the tracking-since timestamp in seconds without touching the completed-pass gauge', async () => {
+    // Non-regression: the completed-pass gauge has no series until a network
+    // finishes a clean pass, so `time() - gauge` could not alert for a network
+    // that never connected after a restart.
+    expect(recordSubscriptionStatusRefreshTrackingSince('signet', 1_700_000_000_500)).toBe(true);
+    expect(recordSubscriptionStatusRefreshTrackingSince('signet', Number.NaN)).toBe(false);
+
+    const metrics = await metricsService.getMetrics();
+    expect(metrics).toContain(
+      'sanctuary_subscription_status_refresh_tracking_since_timestamp_seconds{network="signet"} 1700000000.5',
+    );
+    expect(metrics).not.toContain(
+      'sanctuary_subscription_status_refresh_cycle_completed_timestamp_seconds{network="signet"}',
+    );
   });
 });

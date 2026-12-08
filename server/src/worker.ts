@@ -491,6 +491,10 @@ async function startWorker(): Promise<void> {
   await electrumManager.start();
   await networkHeaderReconciliationRuntime.recoverDue();
   workerStartedAt = Date.now();
+  // A refresh-age series per network from boot, so the stalled alert has data.
+  for (const network of new Set([config.bitcoin.network, ...electrumManager.getManagedNetworks()])) {
+    subscriptionStatusRefreshTracker.trackSince(network as BitcoinNetwork, workerStartedAt);
+  }
   // The activation gate must observe this boot. Consumers remain stopped
   // until recurring schedules converge and retired stale work is purged.
   diagnosticHeartbeat = new WorkerHeartbeatWriter(

@@ -739,6 +739,22 @@ export function registerWorkerEntryCheckpointContracts() {
     }
   });
 
+  it('gives every network a refresh age series from boot without claiming a completed pass', async () => {
+    // Non-regression: after a restart the completed-pass gauge has no series
+    // until a clean pass finishes, so a network that never connects could not
+    // trip an age alert. Boot records when tracking began instead.
+    await captureStatusRefreshTimer();
+
+    const calls = mocks.recordSubscriptionStatusRefreshTrackingSince.mock.calls;
+    // The configured network, and every network the manager holds at boot.
+    expect(calls.map(([network]) => network).sort()).toEqual(['testnet', 'testnet3']);
+    for (const [, sinceMs] of calls) {
+      expect(sinceMs).toBeGreaterThan(Date.now() - 60_000);
+      expect(sinceMs).toBeLessThanOrEqual(Date.now());
+    }
+    expect(mocks.recordSubscriptionStatusRefreshCycleCompleted).not.toHaveBeenCalled();
+  });
+
   it('records each refresh page outcome and stamps the cycle only when a clean pass wraps', async () => {
     const tick = await captureStatusRefreshTimer();
     const pages = mocks.electrumInstance.refreshSubscriptionStatusPage;
