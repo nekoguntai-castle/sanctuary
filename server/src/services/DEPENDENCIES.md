@@ -70,14 +70,6 @@ Understanding these dependencies is crucial for:
 │   │  └────────────────┘                                          │      │
 │   └──────────────────────────────────────────────────────────────┘      │
 │                                                                          │
-│   ┌──────────────────────────────────────────────────────────────┐      │
-│   │               Maintenance Service (non-critical)             │      │
-│   │  ┌────────────────┐    ┌────────────────┐                    │      │
-│   │  │   Database     │◀───│ Cleanup Tasks  │                    │      │
-│   │  │   (required)   │    │   (scheduled)  │                    │      │
-│   │  └────────────────┘    └────────────────┘                    │      │
-│   └──────────────────────────────────────────────────────────────┘      │
-│                                                                          │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -92,7 +84,7 @@ Understanding these dependencies is crucial for:
 | Electrum Pool | ⚠️ Medium | No blockchain | Wallet sync, tx broadcast fail |
 | Sync Service | ❌ No | Stale balances | Balances not auto-updated |
 | Notification Service | ❌ No | No real-time | Users must refresh manually |
-| Maintenance Service | ❌ No | Disk fills up | Old data accumulates |
+| Maintenance jobs (worker) | ❌ No | Disk fills up | Old data accumulates; runs as BullMQ recurring jobs in the worker (`jobs/definitions/maintenance.ts`), not in this process |
 
 ## Startup Order
 
@@ -112,12 +104,6 @@ const backgroundServices: ServiceDefinition[] = [
     critical: false,
     maxRetries: 3,
     backoffMs: [2000, 5000, 10000],
-  },
-  {
-    name: 'maintenance',
-    critical: false,
-    maxRetries: 2,
-    backoffMs: [1000, 2000],
   },
 ];
 ```
@@ -185,9 +171,6 @@ src/services/
 │
 ├── recoveryPolicy.ts      ← Retry logic
 │   └── Depends on: logger (no external deps)
-│
-├── maintenanceService.ts  ← Scheduled cleanup
-│   └── Depends on: prisma, config
 │
 └── bitcoin/
     ├── electrumPool.ts    ← Connection pooling

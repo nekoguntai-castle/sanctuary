@@ -217,7 +217,6 @@ export default defineConfig({
         'src/services/eventService.ts',
         'src/utils/fatalProcessHandlers.ts',
         'src/utils/processExit.ts',
-        'src/services/maintenanceService.ts',
         'src/services/payjoinService.ts',
         'src/services/syncService.ts',
         'src/services/bitcoin/addressDerivation.ts',
