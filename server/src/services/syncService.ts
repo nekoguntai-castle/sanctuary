@@ -6,10 +6,9 @@
  *
  *   sync/syncService.ts        - Status, confirmation, and subscription coordination
  *   sync/syncIntentAdmission.ts - Canonical durable wallet-history admission
- *   sync/subscriptionManager.ts - Electrum address/block subscriptions
- *   sync/types.ts              - Shared types and constants
+ *   sync/types.ts              - Shared types
  *   sync/index.ts              - Barrel re-exports
  */
 
 export { default, getSyncService } from './sync';
-export type { SyncJob, SyncResult, SyncHealthMetrics, SubscriptionOwnership, PollingMode } from './sync';
+export type { SyncResult, SyncHealthMetrics, SubscriptionOwnership, PollingMode } from './sync';
