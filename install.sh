@@ -662,6 +662,42 @@ fetch_existing_installation() {
     exit 1
 }
 
+# Check out the announced release, or stop. Carrying on with whatever commit the
+# checkout is on would rebuild the stack from code the operator did not ask for
+# and still end with the success banner.
+checkout_release_tag() {
+    local tag="$1"
+    local current checkout_output local_changes
+
+    current="$(git describe --tags 2>/dev/null || git rev-parse --short HEAD 2>/dev/null || echo "unknown")"
+
+    if ! git rev-parse --quiet --verify "refs/tags/${tag}^{commit}" >/dev/null 2>&1; then
+        echo -e "${RED}✗${NC} Release $tag does not exist in $INSTALL_DIR."
+        echo "  Requested: $tag. The checkout is on: $current."
+        echo "  Setup did not run, so the deployment was not changed."
+        echo "  Check that $REPO_URL has the tag, then run the installer again."
+        exit 1
+    fi
+
+    if checkout_output="$(git checkout "$tag" 2>&1)"; then
+        return 0
+    fi
+
+    echo -e "${RED}✗${NC} Could not check out release $tag in $INSTALL_DIR."
+    echo "  Requested: $tag. The checkout is on: $current."
+    echo "  Setup did not run, so the deployment was not changed."
+    local_changes="$(git status --porcelain 2>/dev/null || true)"
+    if [ -n "$local_changes" ]; then
+        echo "  The checkout has local changes:"
+        printf '%s\n' "$local_changes" | head -n 20 | sed 's/^/    /'
+        echo "  Commit, move or discard them, then run the installer again."
+    fi
+    echo "  git reported:"
+    printf '%s\n' "$checkout_output" | sed 's/^/    /'
+    echo "  To install the checkout exactly as it is: cd \"$INSTALL_DIR\" && SKIP_GIT_CHECKOUT=true ./install.sh"
+    exit 1
+}
+
 clone_repository() {
     local parent_dir temp_dir
     parent_dir="$(dirname "$INSTALL_DIR")"
@@ -876,18 +912,14 @@ main() {
             echo "Updating existing installation..."
             fetch_existing_installation
             if [ -n "$RELEASE_TAG" ]; then
-                git checkout "$RELEASE_TAG" 2>/dev/null || {
-                    echo -e "${YELLOW}Could not checkout $RELEASE_TAG. Continuing with current version.${NC}"
-                }
+                checkout_release_tag "$RELEASE_TAG"
             fi
         else
             echo "Cloning Sanctuary to $INSTALL_DIR..."
             clone_repository
             cd "$INSTALL_DIR"
             if [ -n "$RELEASE_TAG" ]; then
-                git checkout "$RELEASE_TAG" 2>/dev/null || {
-                    echo -e "${YELLOW}Could not checkout $RELEASE_TAG. Using main branch.${NC}"
-                }
+                checkout_release_tag "$RELEASE_TAG"
             fi
         fi
     fi
