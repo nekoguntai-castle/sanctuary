@@ -17,6 +17,7 @@ interface TextInputFieldProps {
   required?: boolean;
   minLength?: number;
   tabIndex?: number;
+  readOnly: boolean;
   children?: React.ReactNode;
 }
 
@@ -36,6 +37,7 @@ const TextInputField: React.FC<TextInputFieldProps> = ({
   required,
   minLength,
   tabIndex,
+  readOnly,
   children,
 }) => (
   <div className="input-ripple">
@@ -55,6 +57,7 @@ const TextInputField: React.FC<TextInputFieldProps> = ({
         placeholder={placeholder}
         minLength={minLength}
         tabIndex={tabIndex}
+        readOnly={readOnly}
       />
     </div>
     {children}
@@ -63,11 +66,12 @@ const TextInputField: React.FC<TextInputFieldProps> = ({
 
 interface EmailFieldProps {
   isRegisterMode: boolean;
+  readOnly: boolean;
   email: string;
   onEmailChange: (value: string) => void;
 }
 
-const EmailField: React.FC<EmailFieldProps> = ({ isRegisterMode, email, onEmailChange }) => (
+const EmailField: React.FC<EmailFieldProps> = ({ isRegisterMode, readOnly, email, onEmailChange }) => (
   <div
     className="grid transition-all duration-400 ease-in-out"
     style={getRevealStyle(isRegisterMode)}
@@ -82,6 +86,7 @@ const EmailField: React.FC<EmailFieldProps> = ({ isRegisterMode, email, onEmailC
         icon={Mail}
         placeholder="your@email.com"
         onChange={onEmailChange}
+        readOnly={readOnly}
         tabIndex={isRegisterMode ? 0 : -1}
       />
     </div>
@@ -90,12 +95,14 @@ const EmailField: React.FC<EmailFieldProps> = ({ isRegisterMode, email, onEmailC
 
 interface PasswordFieldProps {
   isRegisterMode: boolean;
+  readOnly: boolean;
   password: string;
   onPasswordChange: (value: string) => void;
 }
 
 const PasswordField: React.FC<PasswordFieldProps> = ({
   isRegisterMode,
+  readOnly,
   password,
   onPasswordChange,
 }) => (
@@ -109,6 +116,7 @@ const PasswordField: React.FC<PasswordFieldProps> = ({
     placeholder={PASSWORD_PLACEHOLDER}
     minLength={8}
     onChange={onPasswordChange}
+    readOnly={readOnly}
   >
     <PasswordHint isRegisterMode={isRegisterMode} />
   </TextInputField>
@@ -132,6 +140,8 @@ interface LoginFormFieldsProps {
   onCardMouseMove: MouseEventHandler<HTMLDivElement>;
   onCardMouseLeave: MouseEventHandler<HTMLDivElement>;
   isRegisterMode: boolean;
+  /** A submit is in flight: the values on the wire must stay what is shown. */
+  readOnly: boolean;
   username: string;
   password: string;
   email: string;
@@ -145,6 +155,7 @@ export const LoginFormFields: React.FC<LoginFormFieldsProps> = ({
   onCardMouseMove,
   onCardMouseLeave,
   isRegisterMode,
+  readOnly,
   username,
   password,
   email,
@@ -168,16 +179,19 @@ export const LoginFormFields: React.FC<LoginFormFieldsProps> = ({
       icon={User}
       placeholder="Enter username"
       onChange={onUsernameChange}
+      readOnly={readOnly}
     />
 
     <EmailField
       isRegisterMode={isRegisterMode}
+      readOnly={readOnly}
       email={email}
       onEmailChange={onEmailChange}
     />
 
     <PasswordField
       isRegisterMode={isRegisterMode}
+      readOnly={readOnly}
       password={password}
       onPasswordChange={onPasswordChange}
     />

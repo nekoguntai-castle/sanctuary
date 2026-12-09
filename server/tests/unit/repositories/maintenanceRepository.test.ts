@@ -33,7 +33,7 @@ vi.mock('../../../src/models/prisma', () => ({
   },
 }));
 
-// vacuumAnalyze/reindexHeavyTables delegate to the shared dedicated-connection
+// vacuumAnalyze delegates to the shared dedicated-connection
 // helper rather than touching Prisma; see maintenanceConnection.ts.
 const mockClientQuery = vi.fn();
 vi.mock('../../../src/models/maintenanceConnection', () => ({
@@ -328,6 +328,35 @@ describe('Maintenance Repository', () => {
         by: ['platform'],
         _count: { _all: true },
       });
+    });
+  });
+
+  describe('deleteExpiredRefreshTokens', () => {
+    it('deletes expired tokens and revoked session families in one transaction', async () => {
+      const tx = {
+        refreshToken: { deleteMany: vi.fn().mockResolvedValue({ count: 4 }) },
+        revokedRefreshSessionFamily: { deleteMany: vi.fn().mockResolvedValue({ count: 1 }) },
+      };
+      (prisma.$transaction as Mock).mockImplementation(
+        async (fn: (client: typeof tx) => Promise<number>) => fn(tx),
+      );
+
+      await expect(maintenanceRepository.deleteExpiredRefreshTokens()).resolves.toBe(4);
+
+      const where = { expiresAt: { lt: expect.any(Date) } };
+      expect(tx.refreshToken.deleteMany).toHaveBeenCalledWith({ where });
+      expect(tx.revokedRefreshSessionFamily.deleteMany).toHaveBeenCalledWith({ where });
+    });
+  });
+
+  describe('deleteOrphanedDrafts', () => {
+    it('returns the number of drafts whose wallet no longer exists', async () => {
+      (prisma.$executeRaw as Mock).mockResolvedValue(3);
+
+      await expect(maintenanceRepository.deleteOrphanedDrafts()).resolves.toBe(3);
+
+      const [template] = (prisma.$executeRaw as Mock).mock.calls[0];
+      expect(template.join('')).toContain('DELETE FROM draft_transactions');
     });
   });
 

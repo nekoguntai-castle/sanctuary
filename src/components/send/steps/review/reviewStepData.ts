@@ -106,21 +106,27 @@ export function getRequiredSignatures(quorum: Wallet['quorum']): number {
   return quorum || 1;
 }
 
+/**
+ * A client-side estimate from the ids of the devices that signed; the server decides from the
+ * PSBT. A multisig quorum counts attributed signers only: an unattributed upload cannot be told
+ * apart from a cosigner already counted, so it never adds to the count. A single-sig wallet
+ * needs one signature from anywhere, the unattributed marker included.
+ */
 export function hasEnoughReviewSignatures(
   isMultiSig: boolean,
   signedDevices: Set<string>,
   requiredSignatures: number
 ): boolean {
-  if (isMultiSig) return signedDevices.size >= requiredSignatures;
-  return signedDevices.size > 0;
+  if (!isMultiSig) return signedDevices.size > 0;
+  const attributed = signedDevices.size - Number(signedDevices.has(UNATTRIBUTED_SIGNATURE_ID));
+  return attributed >= requiredSignatures;
 }
 
 export function canBroadcastReviewTransaction(
   txData: TransactionData | null | undefined,
-  hasEnoughSignatures: boolean,
-  signedDevices: Set<string>
+  hasEnoughSignatures: boolean
 ): boolean {
-  return Boolean(txData && (hasEnoughSignatures || signedDevices.has(UNATTRIBUTED_SIGNATURE_ID)));
+  return Boolean(txData && hasEnoughSignatures);
 }
 
 function getInputUtxos(

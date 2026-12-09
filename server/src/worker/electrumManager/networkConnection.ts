@@ -43,13 +43,15 @@ function detachEventHandlers(state: NetworkState): void {
 /**
  * Drop a network's live subscription state and close its client. Handlers are
  * detached before the disconnect so the client's own 'close' cannot schedule a
- * second reconnect; the caller decides whether to reconnect.
+ * second reconnect; the caller decides whether to reconnect. A reconnect
+ * placeholder has no client of its own, so only its fields are reset.
  */
 export function teardownNetworkState(state: NetworkState): void {
   state.connected = false;
   state.subscribedToHeaders = false;
   state.subscribedAddresses.clear();
   pendingLiveHeaders.delete(state);
+  if (state.placeholder) return;
   detachEventHandlers(state);
   activeClientStates.delete(state.client);
   state.client.disconnect?.();
@@ -318,6 +320,9 @@ export function setupEventHandlers(
 
   // Handle connection close
   client.on('close', () => {
+    // A close still being delivered after this state was torn down must not
+    // schedule a reconnect over whatever replaced it.
+    if (!isActiveClientState(state)) return;
     log.warn(`Electrum ${network} connection closed`);
     teardownNetworkState(state);
 

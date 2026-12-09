@@ -29,6 +29,29 @@ export const rateLimitHitsTotal = new Counter({
 });
 
 /**
+ * Rate limit backend failures: the limiter could not answer, so the request was
+ * refused or admitted unthrottled.
+ */
+export const rateLimitBackendErrorsTotal = new Counter({
+  name: 'sanctuary_rate_limit_backend_errors_total',
+  help: 'Total rate limit checks the backend could not answer',
+  // reason: RateLimitBackendFailure, outcome: BackendErrorAction (services/rateLimiting/types)
+  labelNames: ['policy', 'reason', 'outcome'],
+  registers: [registry],
+});
+
+/**
+ * Accesses to the distributed cache or event bus while Redis is not initialized.
+ * Each one was served by a process-local stand-in.
+ */
+export const redisUninitializedAccessTotal = new Counter({
+  name: 'sanctuary_redis_uninitialized_access_total',
+  help: 'Total distributed cache/event bus accesses served by a process-local fallback',
+  labelNames: ['accessor'], // 'cache'|'eventBus'
+  registers: [registry],
+});
+
+/**
  * Cache operations counter
  */
 export const cacheOperationsTotal = new Counter({

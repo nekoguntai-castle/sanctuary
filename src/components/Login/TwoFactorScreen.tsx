@@ -15,8 +15,9 @@ interface TwoFactorScreenProps {
   twoFactorCode: string;
   onTwoFactorCodeChange: (code: string) => void;
   twoFactorInputRef: React.RefObject<HTMLInputElement | null>;
+  /** The code is being verified; the screen stays mounted and read-only. */
   isLoading: boolean;
-  /** True while UserContext is running the boot `/auth/me` check. The
+  /** True while UserContext is reading the session from the server. The
    *  verify button is disabled but the label stays "Verify". In
    *  practice the 2FA screen is reached after login(), so the boot
    *  check has already resolved by the time this screen is rendered,
@@ -53,7 +54,7 @@ export const TwoFactorScreen: React.FC<TwoFactorScreenProps> = ({
       </p>
     </div>
 
-    <form className="mt-8 space-y-6 login-reveal-2" onSubmit={onSubmit}>
+    <form className="mt-8 space-y-6 login-reveal-2" onSubmit={onSubmit} aria-busy={isLoading}>
       <div className="rounded-lg surface-elevated shadow-sm border border-sanctuary-200 dark:border-sanctuary-800 p-6 space-y-4">
         {/* Input ripple effect */}
         <div className="input-ripple">
@@ -72,6 +73,7 @@ export const TwoFactorScreen: React.FC<TwoFactorScreenProps> = ({
             className="appearance-none rounded-md block w-full px-4 py-3 border border-sanctuary-300 dark:border-sanctuary-700 placeholder-sanctuary-400 text-sanctuary-900 dark:text-sanctuary-100 surface-muted focus:outline-none focus:ring-2 focus:ring-sanctuary-500 focus:border-sanctuary-500 text-center text-2xl tracking-[0.3em] font-mono transition-colors"
             placeholder="000000"
             maxLength={8}
+            readOnly={isLoading}
           />
         </div>
         <p className="text-xs text-sanctuary-400 text-center">
@@ -94,6 +96,7 @@ export const TwoFactorScreen: React.FC<TwoFactorScreenProps> = ({
         <button
           type="button"
           onClick={onCancel}
+          disabled={isLoading}
           className="w-full flex items-center justify-center gap-2 text-sm text-sanctuary-500 dark:text-sanctuary-400 hover:text-sanctuary-700 dark:hover:text-sanctuary-200 transition-colors"
         >
           <ArrowLeft className="h-4 w-4" />

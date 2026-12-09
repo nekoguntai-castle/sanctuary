@@ -96,3 +96,14 @@ export function getEncryptionKeyMaterial(): {
     encryptionSalt: parseStringEnv('ENCRYPTION_SALT'),
   };
 }
+
+export const ENCRYPTION_KEY_CHANGE_ACCEPTANCE_ENV = 'SANCTUARY_ACCEPT_ENCRYPTION_KEY_CHANGE';
+
+/**
+ * The operator's explicit acceptance of a changed encryption key: the
+ * fingerprint of the key they want this database bound to, or null when unset.
+ */
+export function getEncryptionKeyChangeAcceptance(): string | null {
+  const value = process.env[ENCRYPTION_KEY_CHANGE_ACCEPTANCE_ENV]?.trim().toLowerCase();
+  return value ? value : null;
+}

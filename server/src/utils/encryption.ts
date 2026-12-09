@@ -33,6 +33,21 @@ function getEncryptionSalt(): string {
 
 let encryptionKeyCache: Buffer | null = null;
 let encryptionSaltCache: string | null = null;
+let encryptionKeyCheckValueCache: string | null = null;
+
+/**
+ * Key check value (KCV): a non-secret fingerprint of the derived key that the
+ * startup check stores in the database so a later boot with a different
+ * `ENCRYPTION_KEY`/`ENCRYPTION_SALT` is refused instead of failing at the
+ * first decrypt (see `services/encryptionKeyBinding.ts`).
+ *
+ * The version is part of the domain-separation label, so changing the
+ * construction means a new version rather than a silently different value.
+ */
+const KEY_CHECK_VERSION = 'v1';
+const KEY_CHECK_DOMAIN = `sanctuary:encryption-key-check:${KEY_CHECK_VERSION}`;
+const KEY_CHECK_VALUE_PATTERN = new RegExp(`^${KEY_CHECK_VERSION}:[0-9a-f]{64}$`);
+const KEY_CHECK_FINGERPRINT_HEX_LENGTH = 8;
 
 /**
  * Thrown by `getEncryptionKey()` when `validateEncryptionKey()` has not run.
@@ -113,6 +128,87 @@ export function decrypt(encrypted: string): string {
 }
 
 /**
+ * The key check value for the key derived by `validateEncryptionKey()`, as
+ * `v1:<64 hex>`. Throws if the key is not initialized.
+ *
+ * It is HMAC-SHA-256 over a fixed label under a subkey that HKDF derives from
+ * the encryption key for this purpose alone. The encryption key is therefore
+ * never used outside AES-GCM, the value reveals nothing about it, and testing
+ * a guessed `ENCRYPTION_KEY` against it costs the same scrypt derivation that
+ * testing the guess against any stored ciphertext already costs.
+ */
+export function getEncryptionKeyCheckValue(): string {
+  if (encryptionKeyCheckValueCache) return encryptionKeyCheckValueCache;
+  const checkKey = Buffer.from(
+    crypto.hkdfSync('sha256', getEncryptionKey(), Buffer.alloc(0), KEY_CHECK_DOMAIN, 32)
+  );
+  const digest = crypto.createHmac('sha256', checkKey).update(KEY_CHECK_DOMAIN).digest('hex');
+  encryptionKeyCheckValueCache = `${KEY_CHECK_VERSION}:${digest}`;
+  return encryptionKeyCheckValueCache;
+}
+
+/**
+ * True when `value` is a key check value this binary can compare. A stored
+ * value of any other shape (a later version, or a damaged row) cannot be
+ * judged, so callers must not treat it as a mismatch.
+ */
+export function isSupportedEncryptionKeyCheckValue(value: string): boolean {
+  return KEY_CHECK_VALUE_PATTERN.test(value);
+}
+
+/**
+ * Short, non-secret prefix of a key check value for logs and operator
+ * confirmation. The full value is never logged.
+ */
+export function encryptionKeyCheckFingerprint(checkValue: string): string {
+  return checkValue.slice(
+    KEY_CHECK_VERSION.length + 1,
+    KEY_CHECK_VERSION.length + 1 + KEY_CHECK_FINGERPRINT_HEX_LENGTH
+  );
+}
+
+export type CiphertextProbeResult = 'decrypted' | 'authentication-failed' | 'not-ciphertext';
+
+const STRICT_BASE64_PATTERN = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
+function decodeStrictBase64(value: string): Buffer | null {
+  if (value.length === 0 || !STRICT_BASE64_PATTERN.test(value)) return null;
+  return Buffer.from(value, 'base64');
+}
+
+/**
+ * Test whether a stored value decrypts under the current key, without
+ * returning the plaintext.
+ *
+ * Only a value with exactly the shape `encrypt()` writes (canonical base64, a
+ * 16-byte IV, a 16-byte tag and a non-empty body) is tried. Anything else,
+ * such as a legacy plaintext secret, is `not-ciphertext`. For a value of that
+ * shape AES-GCM can fail only by rejecting the authentication tag, so
+ * `authentication-failed` means the value was written under a different key
+ * (or was altered), never that it was merely malformed.
+ */
+export function probeCiphertext(value: string): CiphertextProbeResult {
+  const parts = value.split(':');
+  if (parts.length !== 3) return 'not-ciphertext';
+  const [iv, authTag, body] = parts.map(decodeStrictBase64);
+  if (!iv || !authTag || !body) return 'not-ciphertext';
+  if (iv.length !== IV_LENGTH || authTag.length !== AUTH_TAG_LENGTH) return 'not-ciphertext';
+
+  const decipher = crypto.createDecipheriv(ALGORITHM, getEncryptionKey(), iv, {
+    authTagLength: AUTH_TAG_LENGTH,
+  });
+  decipher.setAuthTag(authTag);
+  decipher.update(body);
+  try {
+    decipher.final();
+    return 'decrypted';
+  } catch {
+    // The only failure AES-GCM reports here is a rejected authentication tag.
+    return 'authentication-failed';
+  }
+}
+
+/**
  * Check if a string appears to be encrypted (matches our format)
  */
 export function isEncrypted(value: string): boolean {
@@ -148,6 +244,7 @@ export async function validateEncryptionKey(): Promise<void> {
   // If salt changed, invalidate the key cache
   if (encryptionSaltCache !== null && encryptionSaltCache !== currentSalt) {
     encryptionKeyCache = null;
+    encryptionKeyCheckValueCache = null;
   }
   encryptionSaltCache = currentSalt;
 

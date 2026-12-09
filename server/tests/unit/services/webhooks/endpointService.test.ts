@@ -41,7 +41,6 @@ vi.mock('../../../../src/repositories', () => ({
     updateEndpoint: mockUpdateEndpoint,
   },
   systemSettingRepository: { getParsed: mockGetParsed },
-  SystemSettingKeys: { DEEP_CONFIRMATION_THRESHOLD: 'deepConfirmationThreshold' },
 }));
 
 vi.mock('../../../../src/infrastructure', () => ({

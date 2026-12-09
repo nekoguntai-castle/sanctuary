@@ -36,7 +36,6 @@ describe('send/types', () => {
     decoyCount: 0,
     payjoinUrl: null,
     payjoinAddress: null,
-    payjoinStatus: 'idle',
     signingDeviceId: null,
     expandedDeviceId: null,
     signedDevices: new Set<string>(),
@@ -46,8 +45,6 @@ describe('send/types', () => {
     draftId: null,
     isDraftMode: false,
     replacesTxid: null,
-    isSubmitting: false,
-    error: null,
     ...overrides,
   });
 
@@ -120,7 +117,6 @@ describe('send/types', () => {
         rbfEnabled: false,
         payjoinUrl: 'https://payjoin.example.com',
         payjoinAddress: 'bc1qbound',
-        error: 'Some error',
       });
 
       const serialized = serializeState(state);
@@ -131,7 +127,6 @@ describe('send/types', () => {
       expect(serialized.rbfEnabled).toBe(false);
       expect(serialized.payjoinUrl).toBe('https://payjoin.example.com');
       expect(serialized.payjoinAddress).toBe('bc1qbound');
-      expect(serialized.error).toBe('Some error');
     });
 
     it('handles empty Sets', () => {
@@ -301,16 +296,6 @@ describe('send/types', () => {
 
       expect(canJumpToStep('type', currentStep, completedSteps)).toBe(true);
       expect(canJumpToStep('outputs', currentStep, completedSteps)).toBe(false);
-    });
-  });
-
-  describe('two-round payjoin statuses', () => {
-    it.each([
-      'idle', 'negotiating', 'awaiting-signature', 'broadcasting', 'success', 'failed', 'skipped',
-    ] as const)('roundtrips the %s status', (payjoinStatus) => {
-      const state = createMockState({ payjoinStatus });
-
-      expect(deserializeState(serializeState(state)).payjoinStatus).toBe(payjoinStatus);
     });
   });
 });

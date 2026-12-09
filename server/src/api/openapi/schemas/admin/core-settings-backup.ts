@@ -43,7 +43,7 @@ export const adminCoreSettingsBackupSchemas = {
       ...adminSettingsUpdateProperties,
       'smtp.password': { type: 'string' },
     },
-    additionalProperties: true,
+    additionalProperties: false,
   },
   AdminSimpleErrorResponse: {
     type: 'object',

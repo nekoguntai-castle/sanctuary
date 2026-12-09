@@ -30,7 +30,8 @@ import { createLogger } from './utils/logger';
 import { getErrorMessage } from './utils/errors';
 import { registerFatalProcessHandlers } from './utils/fatalProcessHandlers';
 import { exitNow } from './utils/processExit';
-import { validateEncryptionKey } from './utils/encryption';
+import { ensureWorkerEncryptionKey } from './worker/startupEncryptionKey';
+import { verifyEncryptionKeyBinding } from './services/encryptionKeyBinding';
 // Initialize Prometheus metrics collection for the worker process
 import { metricsService } from './observability/metrics/registry';
 import { updateJobQueueMetrics } from './observability/metrics/helpers';
@@ -378,17 +379,8 @@ async function startWorker(): Promise<void> {
   log.info('Starting Sanctuary Background Worker...');
   const config = getConfig();
 
-  // Derive encryption key using async scrypt (avoids blocking event loop).
-  // The worker signs authenticated webhook deliveries (see webhooks/signers.ts),
-  // so it must have a validated key before it registers any job handlers -
-  // mirrors the same startup step in index.ts.
-  try {
-    await validateEncryptionKey();
-  } catch (error) {
-    log.error('FATAL: Missing required environment variable', {
-      error: getErrorMessage(error),
-      hint: 'Please set ENCRYPTION_KEY in your .env file (at least 32 characters)',
-    });
+  // A validated encryption key is required before any job handler registers.
+  if (!(await ensureWorkerEncryptionKey(log))) {
     exitNow(1);
     return;
   }
@@ -399,6 +391,8 @@ async function startWorker(): Promise<void> {
   // Connect to database
   log.info('Connecting to database...');
   await connectWithRetry();
+  // Compose starts the worker before the backend, so it enforces the key check itself.
+  await verifyEncryptionKeyBinding();
   await startDatabaseHealthCheck();
   log.info('Database connected');
 

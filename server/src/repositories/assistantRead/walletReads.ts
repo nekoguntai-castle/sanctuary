@@ -1,6 +1,7 @@
 import type { Prisma } from '../../generated/prisma/client';
 import prisma from '../../models/prisma';
 import { buildWalletAccessWhere } from '../accessControl';
+import { PENDING_TRANSACTION_WHERE } from '../transactions/confirmationState';
 import { LIVE_TRANSACTION_WHERE } from '../transactions/visibility';
 
 type WalletScopeFilter = {
@@ -102,8 +103,7 @@ export async function getDashboardSummary(userId: string, options: DashboardSumm
       by: ['walletId'],
       where: {
         walletId: { in: ids },
-        ...LIVE_TRANSACTION_WHERE,
-        OR: [{ blockHeight: 0 }, { blockHeight: null }],
+        ...PENDING_TRANSACTION_WHERE,
       },
       _count: { id: true },
     }),

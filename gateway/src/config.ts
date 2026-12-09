@@ -127,12 +127,29 @@ function validateNumericConfig(errors: string[]): void {
   }
 }
 
+/**
+ * Identity-style values are rejected, never defaulted: NODE_ENV=prod must not
+ * run as a non-production gateway (which would skip the TLS requirement).
+ */
+function validateEnumConfig(errors: string[]): void {
+  const enums: Array<[name: string, value: string, accepted: readonly string[]]> = [
+    ['NODE_ENV', config.nodeEnv, ['development', 'production', 'test']],
+    ['TLS_MIN_VERSION', config.tls.minVersion, ['TLSv1.2', 'TLSv1.3']],
+  ];
+  for (const [name, value, accepted] of enums) {
+    if (!accepted.includes(value)) {
+      errors.push(`Invalid ${name} "${value}": expected one of ${accepted.join(', ')}`);
+    }
+  }
+}
+
 // Validate required config
 export function validateConfig(): void {
   const errors: string[] = [];
   const warnings: string[] = [];
 
   validateNumericConfig(errors);
+  validateEnumConfig(errors);
 
   if (!config.jwtSecret) {
     errors.push('JWT_SECRET is required');

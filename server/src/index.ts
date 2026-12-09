@@ -33,6 +33,7 @@ import { getErrorMessage } from './utils/errors';
 import { exitNow } from './utils/processExit';
 import { registerFatalProcessHandlers } from './utils/fatalProcessHandlers';
 import { validateEncryptionKey } from './utils/encryption';
+import { verifyEncryptionKeyBinding } from './services/encryptionKeyBinding';
 import { requestLogger } from './middleware/requestLogger';
 import { requestTimeout } from './middleware/requestTimeout';
 import { defaultJsonParser, defaultUrlencodedParser } from './middleware/bodyParsing';
@@ -65,6 +66,7 @@ import { getPriceService } from './services/price';
 import { getPushService } from './services/push/pushService';
 import { cache } from './services/cache/cacheService';
 import { warmCaches } from './services/cache/cacheWarmer';
+import { warnInvalidStoredSettings } from './services/systemSettingsRegistry';
 import { walletLogBuffer } from './services/walletLogBuffer';
 import { deadLetterQueue } from './services/deadLetterQueue';
 import { initializeCacheInvalidation, shutdownCacheInvalidation } from './services/cacheInvalidation';
@@ -267,6 +269,10 @@ log.info('Worker-owned architecture: in-process maintenance fallback disabled');
     // Connect to database with retry logic (required first)
     await connectWithRetry();
 
+    // Refuse to serve a database that was encrypted under a different
+    // ENCRYPTION_KEY/ENCRYPTION_SALT (stores the check value on first boot).
+    await verifyEncryptionKeyBinding();
+
     // Phase 1: Initialize services that only need database (parallel)
     log.info('Initializing core services...');
     await Promise.all([
@@ -297,6 +303,9 @@ log.info('Worker-owned architecture: in-process maintenance fallback disabled');
     await Promise.all([
       i18nService.initialize(),
       featureFlagService.initialize(),
+      // One query, never throws: tells the operator about stored settings
+      // that fail validation and are therefore not read as stored.
+      warnInvalidStoredSettings(),
     ]);
 
     log.info(`Service initialization completed in ${Date.now() - startupTimer}ms`);
@@ -335,7 +344,7 @@ log.info('Worker-owned architecture: in-process maintenance fallback disabled');
       log.info(`Server: ${config.apiUrl}`);
       log.info(`Client: ${config.clientUrl}`);
       log.info(`Network: ${config.bitcoin.network}`);
-      log.info(`Redis: ${isRedisConnected() ? 'connected' : 'in-memory fallback'}`);
+      log.info(`Redis: ${isRedisConnected() ? 'connected' : 'disconnected (rate-limited routes answer 503 until it reconnects)'}`);
       log.info(`HTTP Server running on port ${config.port}`);
       log.info(`WebSocket Server running on ws://localhost:${config.port}/ws`);
 

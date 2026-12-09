@@ -10,6 +10,7 @@ import {
   recordWalletSyncCleanupOutcome,
   recordWalletSyncFallback,
   recordWalletSyncLockLoss,
+  recordWalletSyncLockRenewalRecovery,
   recordWalletSyncTerminalOutcome,
   WALLET_SYNC_METRIC_MODES,
   WALLET_SYNC_METRIC_NETWORKS,
@@ -207,6 +208,20 @@ describe('wallet sync metrics', () => {
     );
     expect(metrics).not.toContain('private-id');
     expect(metrics).not.toContain('private-loss');
+  });
+
+  it('counts recovered lock renewals by a normalized scope', async () => {
+    recordWalletSyncLockRenewalRecovery('wallet_sync');
+    recordWalletSyncLockRenewalRecovery('sync:wallet:private-id');
+
+    const metrics = await metricsService.getMetrics();
+    expect(metrics).toContain(
+      'sanctuary_wallet_sync_lock_renewal_recovered_total{scope="wallet_sync"} 1',
+    );
+    expect(metrics).toContain(
+      'sanctuary_wallet_sync_lock_renewal_recovered_total{scope="other"} 1',
+    );
+    expect(metrics).not.toContain('private-id');
   });
 
   it('clamps invalid clocks to a zero-second observation', async () => {

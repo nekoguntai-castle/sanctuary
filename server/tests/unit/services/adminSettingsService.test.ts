@@ -294,6 +294,18 @@ describe('adminSettingsService', () => {
     });
     expect(mocks.set).not.toHaveBeenCalled();
   });
+  it('rejects an attempt to write the encryption key check value through the admin API', async () => {
+    const { updateAdminSettings } = await loadService();
+
+    await expect(updateAdminSettings({
+      'operational.encryption.key-check.v1': `v1:${'0'.repeat(64)}`,
+    })).rejects.toMatchObject({
+      statusCode: 400,
+      message: "System setting 'operational.encryption.key-check.v1' is managed by the runtime",
+    });
+    expect(mocks.set).not.toHaveBeenCalled();
+  });
+
   // Regression: saving AI settings never pushed to the shared LLM egress
   // proxy, so a disable left the endpoint and credential live in the proxy and
   // other processes could keep a stale provider for minutes.

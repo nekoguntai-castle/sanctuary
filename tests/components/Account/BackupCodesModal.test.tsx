@@ -131,4 +131,26 @@ describe('BackupCodesModal', () => {
     await user.click(generateButton);
     expect(onRegenerate).toHaveBeenCalledTimes(1);
   });
+
+  it('cannot be closed while new codes are being generated', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(
+      <BackupCodesModal
+        {...defaultProps}
+        disablePassword="valid-password"
+        regenerateToken="123456"
+        is2FALoading
+        onClose={onClose}
+      />
+    );
+
+    const closeButton = screen.getByRole('button', { name: 'Close' });
+    const cancelButton = screen.getByRole('button', { name: 'Cancel' });
+    expect(closeButton).toBeDisabled();
+    expect(cancelButton).toBeDisabled();
+    await user.click(closeButton);
+    await user.click(cancelButton);
+    expect(onClose).not.toHaveBeenCalled();
+  });
 });

@@ -260,10 +260,10 @@ labels:
 | `POSTGRES_DB` | `sanctuary` | PostgreSQL database name |
 | `JWT_SECRET` | - | Secret for JWT tokens (required) |
 | `JWT_EXPIRES_IN` | `7d` | JWT token expiration |
-| `BITCOIN_NETWORK` | `mainnet` | Bitcoin network to use |
+| `BITCOIN_NETWORK` | `mainnet` | Bitcoin network: `mainnet`, `testnet` (alias of `testnet3`), `testnet3`, `testnet4`, `signet` or `regtest`. Any other value stops startup |
 | `ELECTRUM_HOST` | `electrum.blockstream.info` | Electrum server host |
 | `ELECTRUM_PORT` | `50002` | Electrum server port |
-| `ELECTRUM_PROTOCOL` | `ssl` | Electrum protocol (ssl/tcp) |
+| `ELECTRUM_PROTOCOL` | `ssl` | Electrum protocol: `ssl` or `tcp`. Any other value stops startup |
 
 ## Security Considerations
 

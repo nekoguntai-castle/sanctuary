@@ -1,5 +1,5 @@
 import { Router, type Request } from 'express';
-import { ACTIONABLE_DRAFT_STATUS_VALUES } from '@sanctuary/shared/constants/drafts';
+import { ACTIONABLE_DRAFT_STATUS_VALUES, isBroadcastApproved, isDraftExpired } from '@sanctuary/shared/constants/drafts';
 import { canonicalSegwitAddressCase } from '@sanctuary/shared/utils/bitcoin';
 import {
   MobilePsbtBroadcastRequestSchema,
@@ -46,7 +46,6 @@ type BroadcastDraft = Awaited<ReturnType<typeof draftRepository.findByIdInWallet
 type BroadcastOutpoint = { txid: string; vout: number };
 
 const ACTIONABLE_STATUSES = new Set<string>(ACTIONABLE_DRAFT_STATUS_VALUES);
-const APPROVED_STATUSES = new Set(['not_required', 'approved']);
 
 const assertDraftAllowsBroadcast = (draft: NonNullable<BroadcastDraft>): void => {
   if (!ACTIONABLE_STATUSES.has(draft.status)) {
@@ -55,13 +54,13 @@ const assertDraftAllowsBroadcast = (draft: NonNullable<BroadcastDraft>): void =>
       draftId: draft.id,
     });
   }
-  if (draft.expiresAt && draft.expiresAt <= new Date()) {
+  if (isDraftExpired(draft)) {
     throw new ConflictError('Draft has expired and cannot be broadcast', undefined, {
       reason: 'draft_expired',
       draftId: draft.id,
     });
   }
-  if (!APPROVED_STATUSES.has(draft.approvalStatus)) {
+  if (!isBroadcastApproved(draft.approvalStatus)) {
     throw new ForbiddenError('Draft approval is required before broadcast', undefined, {
       reason: draft.approvalStatus === 'rejected' ? 'approval_rejected' : 'pending_approval',
       draftId: draft.id,

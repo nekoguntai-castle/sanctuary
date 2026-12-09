@@ -79,6 +79,11 @@ export async function findLocallySpentOutpointKeys(
  * policy evaluation reserves — callers must derive that amount from all
  * three fields rather than using `amount` directly
  * (rbf-fee-bump-double-reserves-policy-usage-window).
+ *
+ * Deliberately stricter than the canonical `UNCONFIRMED_TRANSACTION_WHERE`
+ * (confirmationState.ts): a replaceable original must have BOTH no block
+ * height and a zero count, so a row whose block sits above the
+ * authoritative tip (count 0, height set) is never linked as replaced.
  */
 export async function findUnconfirmedTransactionForReplacement(
   txid: string,
@@ -111,6 +116,9 @@ export async function findUnconfirmedTransactionForReplacement(
  * live-to-replaced transition queues balance repair in the same transaction.
  * Without an injected client, the helper opens the same bounded 60-second
  * transaction used by wallet reconciliation so those writes remain atomic.
+ * The unconfirmed guard repeats `findUnconfirmedTransactionForReplacement`'s
+ * strict form (zero count AND no block height) rather than the canonical
+ * pending-list predicate; see confirmationState.ts.
  * @param originalTransactionId Internal id of the row being replaced.
  * @param walletId Wallet fence applied to the compare-and-swap update.
  * @param newTxid Transaction id recorded as the replacement pointer.

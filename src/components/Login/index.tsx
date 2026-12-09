@@ -25,6 +25,8 @@ export const Login: React.FC = () => {
     isBootLoading,
     error,
     notice,
+    signOutUnconfirmed,
+    isRetryingSignOut,
     emailVerificationRequired,
     isResendingVerification,
     resendFeedback,
@@ -36,6 +38,7 @@ export const Login: React.FC = () => {
     handle2FASubmit,
     handleCancel2FA,
     handleResendVerification,
+    handleRetrySignOut,
     toggleMode,
   } = useLoginFlow();
 
@@ -68,6 +71,9 @@ export const Login: React.FC = () => {
       isBootLoading={isBootLoading}
       error={error}
       notice={notice}
+      signOutUnconfirmed={signOutUnconfirmed}
+      isRetryingSignOut={isRetryingSignOut}
+      onRetrySignOut={handleRetrySignOut}
       showResendVerification={emailVerificationRequired}
       isResendingVerification={isResendingVerification}
       resendFeedback={resendFeedback}

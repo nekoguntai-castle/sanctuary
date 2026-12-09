@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { adminRoutesRequest, mockClearTransporterCache, mockEncrypt, mockIsEncrypted, mockPrisma } from './adminRoutesTestHarness';
 import { openApiSpec } from '../openapi.helpers';
+import { SYSTEM_SETTINGS } from '../../../../src/services/systemSettingsRegistry';
 
 export function registerAdminRoutesSettingsContracts(): void {
   describe('GET /api/v1/admin/settings', () => {
@@ -73,6 +74,15 @@ export function registerAdminRoutesSettingsContracts(): void {
 
       expect(settingsSchema).toHaveProperty('aiActiveProviderProfile');
       expect(updateSchema).not.toHaveProperty('aiActiveProviderProfile');
+    });
+
+    it('should document exactly the settable keys the settings registry accepts', async () => {
+      const updateRequest = openApiSpec.components.schemas.AdminSettingsUpdateRequest;
+
+      expect(Object.keys(updateRequest.properties).sort()).toEqual(
+        [...Object.keys(SYSTEM_SETTINGS), 'aiProviderCredentialUpdates'].sort(),
+      );
+      expect(updateRequest.additionalProperties).toBe(false);
     });
   });
 
@@ -255,6 +265,102 @@ export function registerAdminRoutesSettingsContracts(): void {
           where: { key: 'aiActiveProviderProfileId' },
           update: { value: JSON.stringify('default-ollama') },
         })
+      );
+    });
+
+    // Non-regression: the PUT accepted any key and any type. A string
+    // threshold was stored and every reader silently fell back to its default;
+    // a string "true" was stored and read as false.
+    it.each([
+      [{ confirmationThreshold: '3' }, 'Confirmation threshold must be an integer between 1 and 1000'],
+      [{ confirmationThreshold: 0 }, 'Confirmation threshold must be an integer between 1 and 1000'],
+      [{ deepConfirmationThreshold: 2.5 }, 'Deep confirmation threshold must be an integer between 1 and 1000'],
+      [{ 'email.verificationRequired': 'true' }, 'email.verificationRequired must be true or false'],
+      [{ registrationEnabled: 1 }, 'registrationEnabled must be true or false'],
+      [{ aiEnabled: 'yes' }, 'aiEnabled must be true or false'],
+      [{ 'smtp.port': '587' }, 'SMTP port must be an integer between 1 and 65535'],
+      [{ 'smtp.host': 25 }, 'smtp.host must be a string of at most 255 characters'],
+      [{ notASetting: true }, "Unknown system setting 'notASetting'"],
+      [{ 'smtp.configured': true }, "Unknown system setting 'smtp.configured'"],
+      [{ aiProviderCredentials: {} }, "Unknown system setting 'aiProviderCredentials'"],
+      [{ featureFlagRuntimeGeneration: 7 }, "Unknown system setting 'featureFlagRuntimeGeneration'"],
+    ])('should reject %j before storing anything', async (payload, message) => {
+      mockPrisma.systemSetting.findMany.mockResolvedValue([]);
+
+      const response = await adminRoutesRequest()
+        .put('/api/v1/admin/settings')
+        .send(payload);
+
+      expect(response.status).toBe(400);
+      expect(response.body.message).toContain(message);
+      expect(mockPrisma.systemSetting.upsert).not.toHaveBeenCalled();
+    });
+
+    it('should reject a mixed payload without storing its valid keys', async () => {
+      mockPrisma.systemSetting.findMany.mockResolvedValue([]);
+
+      const response = await adminRoutesRequest()
+        .put('/api/v1/admin/settings')
+        .send({ registrationEnabled: true, confirmationThreshold: '3', bogus: 1 });
+
+      expect(response.status).toBe(400);
+      expect(response.body.message).toContain('Confirmation threshold must be an integer');
+      expect(response.body.message).toContain("Unknown system setting 'bogus'");
+      expect(mockPrisma.systemSetting.upsert).not.toHaveBeenCalled();
+    });
+
+    // Every payload shape the shipped admin UI sends (Variables, Access
+    // Control, AI feature toggle, AI provider settings).
+    it.each([
+      [{ confirmationThreshold: 1, deepConfirmationThreshold: 3, dustThreshold: 546 }],
+      [{ registrationEnabled: false }],
+      [{ aiEnabled: true }],
+      [{
+        aiEndpoint: 'http://lan-llm:11434',
+        aiModel: 'llama3.2:3b',
+        aiProviderProfiles: [{
+          id: 'lan-ollama',
+          name: 'LAN Ollama',
+          providerType: 'ollama',
+          endpoint: 'http://lan-llm:11434',
+          model: 'llama3.2:3b',
+          capabilities: { chat: true, toolCalls: false, strictJson: true },
+        }],
+        aiActiveProviderProfileId: 'lan-ollama',
+        aiProviderCredentialUpdates: [{ profileId: 'lan-ollama', type: 'api-key', apiKey: 'provider-secret' }],
+      }],
+    ])('should accept the UI payload %j', async (payload) => {
+      mockPrisma.systemSetting.findMany.mockResolvedValue([]);
+      mockPrisma.systemSetting.upsert.mockResolvedValue({ key: 'registrationEnabled', value: 'true' });
+
+      const response = await adminRoutesRequest()
+        .put('/api/v1/admin/settings')
+        .send(payload);
+
+      expect(response.status).toBe(200);
+      expect(mockPrisma.systemSetting.upsert).toHaveBeenCalled();
+    });
+
+    it('should accept the remaining documented settings with correctly typed values', async () => {
+      mockPrisma.systemSetting.findMany.mockResolvedValue([]);
+      mockPrisma.systemSetting.upsert.mockResolvedValue({ key: 'smtp.port', value: '2525' });
+
+      const response = await adminRoutesRequest()
+        .put('/api/v1/admin/settings')
+        .send({
+          draftExpirationDays: 14,
+          'email.verificationRequired': false,
+          'email.tokenExpiryHours': 48,
+          'smtp.port': 2525,
+          'smtp.secure': true,
+          'smtp.user': 'mailer',
+          'smtp.fromName': 'Sanctuary',
+          'server.name': 'My Sanctuary',
+        });
+
+      expect(response.status).toBe(200);
+      expect(mockPrisma.systemSetting.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { key: 'smtp.port' }, update: { value: '2525' } }),
       );
     });
 

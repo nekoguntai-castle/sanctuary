@@ -203,6 +203,7 @@ export function useSendTransactionActions({
   const [error, setError] = useState<string | null>(null);
   const [approvalAction, setApprovalAction] = useState<ApprovalAction>(null);
   const [txData, setTxData] = useState<TransactionData | null>(initialTxData || null);
+  // The working PSBT: unsigned when built, then replaced by each signed or combined version.
   const [unsignedPsbt, setUnsignedPsbt] = useState<string | null>(initialPsbt || null);
   const [signedRawTx, setSignedRawTx] = useState<string | null>(null);
   // Initialize signedDevices from state for draft resume (state.signedDevices is loaded from draft)
@@ -442,6 +443,7 @@ export function useSendTransactionActions({
     } else if (draftId !== adopted) {
       adoptedDraftIdRef.current = null;
     }
+    // Never reached for a resumed draft: the reducer refuses every edit to it (isLockedInDraftMode).
     if (txChanged || draftChanged) reset();
   }, [identity, draftId, reset]);
 

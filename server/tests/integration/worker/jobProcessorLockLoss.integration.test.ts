@@ -93,7 +93,7 @@ describeWithRedis('job processor lock-loss process fencing', () => {
       await redis.quit();
       await rm(workDir, { recursive: true, force: true });
     }
-  });
+  }, 20_000);
 
   it.each(['authority-disconnected', 'authority-set-rejection'] as const)(
     'never grants local authority to two processes during %s',

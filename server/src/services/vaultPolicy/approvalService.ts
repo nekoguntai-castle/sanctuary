@@ -11,7 +11,7 @@
 
 import type { ApprovalRequest, ApprovalVote } from '../../generated/prisma/client';
 import type { PrismaTxClient } from '../../models/prisma';
-import { ACTIONABLE_DRAFT_STATUS_VALUES } from '@sanctuary/shared/constants/drafts';
+import { ACTIONABLE_DRAFT_STATUS_VALUES, type ApprovalStatus } from '@sanctuary/shared/constants/drafts';
 import { policyRepository } from '../../repositories/policyRepository';
 import type { PolicyDbClient } from '../../repositories/policyRepository';
 import { draftRepository } from '../../repositories/draftRepository';
@@ -764,7 +764,7 @@ async function updateDraftApprovalFromRequests(
 
 async function updateDraftApprovalStatus(
   draftId: string,
-  status: string,
+  status: ApprovalStatus,
   client?: DraftDbClient
 ): Promise<boolean> {
   if (client !== undefined) {

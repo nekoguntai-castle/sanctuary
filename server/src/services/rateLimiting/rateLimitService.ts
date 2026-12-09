@@ -1,16 +1,26 @@
 /**
  * Rate Limit Service
  *
- * Distributed rate limiting service that uses Redis when available,
- * with automatic fallback to in-memory storage.
+ * Distributed rate limiting service backed by Redis. There is no in-memory
+ * fallback.
  *
  * ## Features
  *
  * - Sliding window algorithm for accurate rate limiting
  * - Redis-backed for distributed deployments
- * - Graceful degradation to in-memory when Redis unavailable
  * - Policy-based configuration
  * - Health monitoring
+ *
+ * ## When Redis cannot answer
+ *
+ * This service is the only owner of that decision. Every failure is counted
+ * in `sanctuary_rate_limit_backend_errors_total` and logged at error, at most
+ * once per 30 s for each policy and reason.
+ *
+ * - Redis disconnected (or service not initialized): every policy is refused.
+ * - Redis command error: the policy's `onBackendError` decides.
+ *
+ * A refusal rejects with `RateLimitBackendError`, which callers answer with 503.
  *
  * ## Usage
  *
@@ -18,6 +28,7 @@
  * import { rateLimitService } from './services/rateLimiting';
  *
  * // Check and consume
+ * // Rejects with RateLimitBackendError when the backend fails and the policy refuses
  * const result = await rateLimitService.consume('auth:login', 'user:123');
  * if (!result.allowed) {
  *   res.status(429).json({ retryAfter: result.retryAfter });
@@ -28,16 +39,30 @@
 import { getRedisClient, isRedisConnected } from '../../infrastructure';
 import { createLogger } from '../../utils/logger';
 import { getErrorMessage } from '../../utils/errors';
-import type { IRateLimiter, IRateLimitService, RateLimitPolicy, RateLimitResult } from './types';
+import { rateLimitBackendErrorsTotal } from '../../observability/metrics/infrastructureMetrics';
+import {
+  RateLimitBackendError,
+  type IRateLimiter,
+  type IRateLimitService,
+  type RateLimitBackendFailure,
+  type RateLimitPolicy,
+  type RateLimitResult,
+} from './types';
 import { RedisRateLimiter } from './redisRateLimiter';
 import { RATE_LIMIT_POLICIES } from './policies';
 
 const log = createLogger('RATE_LIMIT:SVC');
 
+// During a Redis fault every request fails the same way. The counter carries
+// the rate; the log reports each policy and reason at most this often.
+const BACKEND_FAILURE_LOG_INTERVAL_MS = 30_000;
+
 class RateLimitService implements IRateLimitService {
   private redisLimiter: RedisRateLimiter | null = null;
   private policies: Map<string, RateLimitPolicy> = new Map();
   private initialized = false;
+  // Last error log per `${policy}:${reason}`; bounded by policies x 2 reasons
+  private backendFailureLoggedAt: Map<string, number> = new Map();
 
   constructor() {
     // Register default policies
@@ -64,7 +89,8 @@ class RateLimitService implements IRateLimitService {
   }
 
   /**
-   * Get the active limiter (Redis or memory fallback)
+   * Get the Redis limiter. Throws when Redis is disconnected or the service is
+   * not initialized.
    */
   private getLimiter(): IRateLimiter {
     if (this.redisLimiter && isRedisConnected()) {
@@ -72,6 +98,65 @@ class RateLimitService implements IRateLimitService {
     }
 
     throw new Error('Redis rate limiter unavailable');
+  }
+
+  /**
+   * Run one consume or check for a policy. Both ways the backend can fail to
+   * answer end in `resolveBackendFailure`.
+   */
+  private async withBackend(
+    policy: RateLimitPolicy,
+    run: (limiter: IRateLimiter) => Promise<RateLimitResult>
+  ): Promise<RateLimitResult> {
+    let reason: RateLimitBackendFailure = 'unavailable';
+    try {
+      const limiter = this.getLimiter();
+      reason = 'command_error';
+      return await run(limiter);
+    } catch (error) {
+      return this.resolveBackendFailure(policy, reason, error);
+    }
+  }
+
+  /**
+   * The single place that decides what a backend failure means. A disconnected
+   * Redis refuses every policy; a command error follows the policy.
+   *
+   * The key is not logged: it can carry an IP address or a typed username.
+   * Every failure is counted; the error log is throttled per policy and reason.
+   */
+  private resolveBackendFailure(
+    policy: RateLimitPolicy,
+    reason: RateLimitBackendFailure,
+    error: unknown
+  ): RateLimitResult {
+    const outcome = reason === 'unavailable' ? 'deny' : policy.onBackendError;
+
+    rateLimitBackendErrorsTotal.inc({ policy: policy.name, reason, outcome });
+
+    const logKey = `${policy.name}:${reason}`;
+    const now = Date.now();
+    const lastLoggedAt = this.backendFailureLoggedAt.get(logKey);
+    if (lastLoggedAt === undefined || now - lastLoggedAt >= BACKEND_FAILURE_LOG_INTERVAL_MS) {
+      this.backendFailureLoggedAt.set(logKey, now);
+      log.error('Rate limit check failed', {
+        policy: policy.name,
+        reason,
+        outcome,
+        error: getErrorMessage(error),
+      });
+    }
+
+    if (outcome === 'deny') {
+      throw new RateLimitBackendError(policy.name, reason, error);
+    }
+
+    return {
+      allowed: true,
+      remaining: policy.limit,
+      limit: policy.limit,
+      resetAt: Date.now() + policy.windowSeconds * 1000,
+    };
   }
 
   registerPolicy(policy: RateLimitPolicy): void {
@@ -96,37 +181,21 @@ class RateLimitService implements IRateLimitService {
       };
     }
 
-    const limiter = this.getLimiter();
     const fullKey = `${policy.name}:${key}`;
+    const result = await this.withBackend(policy, (limiter) =>
+      limiter.consume(fullKey, policy.limit, policy.windowSeconds, cost)
+    );
 
-    try {
-      const result = await limiter.consume(
-        fullKey,
-        policy.limit,
-        policy.windowSeconds,
-        cost
-      );
-
-      if (!result.allowed) {
-        log.debug('Rate limit exceeded', {
-          policy: policyName,
-          key,
-          remaining: result.remaining,
-          retryAfter: result.retryAfter,
-        });
-      }
-
-      return result;
-    } catch (error) {
-      log.error('Rate limit check failed', { policy: policyName, key, error: getErrorMessage(error) });
-      // Fail open on error
-      return {
-        allowed: true,
-        remaining: policy.limit,
-        limit: policy.limit,
-        resetAt: Date.now() + policy.windowSeconds * 1000,
-      };
+    if (!result.allowed) {
+      log.debug('Rate limit exceeded', {
+        policy: policyName,
+        key,
+        remaining: result.remaining,
+        retryAfter: result.retryAfter,
+      });
     }
+
+    return result;
   }
 
   async check(policyName: string, key: string): Promise<RateLimitResult> {
@@ -140,20 +209,10 @@ class RateLimitService implements IRateLimitService {
       };
     }
 
-    const limiter = this.getLimiter();
     const fullKey = `${policy.name}:${key}`;
-
-    try {
-      return await limiter.check(fullKey, policy.limit, policy.windowSeconds);
-    } catch (error) {
-      log.error('Rate limit check failed', { policy: policyName, key, error: getErrorMessage(error) });
-      return {
-        allowed: true,
-        remaining: policy.limit,
-        limit: policy.limit,
-        resetAt: Date.now() + policy.windowSeconds * 1000,
-      };
-    }
+    return this.withBackend(policy, (limiter) =>
+      limiter.check(fullKey, policy.limit, policy.windowSeconds)
+    );
   }
 
   async reset(policyName: string, key: string): Promise<void> {
@@ -171,10 +230,8 @@ class RateLimitService implements IRateLimitService {
     const policy = this.policies.get(policyName);
     if (!policy) return 999;
 
-    const limiter = this.getLimiter();
-    const fullKey = `${policy.name}:${key}`;
-
-    return limiter.getRemaining(fullKey, policy.limit, policy.windowSeconds);
+    // Through check(), so a backend failure gets the same decision, log and count.
+    return (await this.check(policyName, key)).remaining;
   }
 
   async getHealth(): Promise<{
@@ -222,6 +279,7 @@ class RateLimitService implements IRateLimitService {
   shutdown(): void {
     this.initialized = false;
     this.redisLimiter = null;
+    this.backendFailureLoggedAt.clear();
     log.info('Rate limit service shutdown');
   }
 }

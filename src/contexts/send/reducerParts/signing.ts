@@ -13,16 +13,6 @@ export function reduceSigning(
     return { ...state, expandedDeviceId: action.deviceId };
   }
 
-  if (action.type === 'MARK_DEVICE_SIGNED') {
-    const newSigned = new Set(state.signedDevices);
-    newSigned.add(action.deviceId);
-    return { ...state, signedDevices: newSigned };
-  }
-
-  if (action.type === 'SET_UNSIGNED_PSBT') {
-    return { ...state, unsignedPsbt: action.psbt };
-  }
-
   if (action.type === 'TOGGLE_PSBT_OPTIONS') {
     return { ...state, showPsbtOptions: !state.showPsbtOptions };
   }
@@ -33,22 +23,6 @@ export function reduceSigning(
 
   if (action.type === 'SET_PSBT_DEVICE_ID') {
     return { ...state, psbtDeviceId: action.deviceId };
-  }
-
-  if (action.type === 'CLEAR_SIGNATURES') {
-    return {
-      ...state,
-      signedDevices: new Set<string>(),
-      unsignedPsbt: null,
-      showPsbtOptions: false,
-      signingDeviceId: null,
-      expandedDeviceId: null,
-      psbtDeviceId: null,
-    };
-  }
-
-  if (action.type === 'SET_SIGNED_DEVICES') {
-    return { ...state, signedDevices: new Set(action.deviceIds) };
   }
 
   return undefined;

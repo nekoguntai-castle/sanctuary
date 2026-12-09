@@ -44,13 +44,14 @@ function WizardContent({
 
   log.debug('WizardContent state', {
     isDraftMode: state.isDraftMode,
-    hasUnsignedPsbt: !!state.unsignedPsbt,
-    unsignedPsbtLength: state.unsignedPsbt?.length,
+    hasDraftSeedPsbt: !!state.unsignedPsbt,
     hasDraftTxData: !!draftTxData,
     currentStep,
   });
 
-  const draftInitialTxData = useMemo(() => {
+  // Seeds only. The actions hook adopts the resumed draft once and is the single owner of the
+  // transaction from then on: Review, the signing QR, export, sign and broadcast all read its copy.
+  const draftSeedTxData = useMemo(() => {
     return createDraftInitialTxData({ draftTxData, state, utxos });
   }, [draftTxData, state, utxos]);
 
@@ -63,7 +64,7 @@ function WizardContent({
     wallet,
     state,
     initialPsbt: state.isDraftMode ? state.unsignedPsbt : undefined,
-    initialTxData: draftInitialTxData || undefined,
+    initialTxData: draftSeedTxData || undefined,
     setDraftId,
   });
 
@@ -81,8 +82,6 @@ function WizardContent({
   } = useSendWizardActionHandlers({ walletId, actions });
 
   const isMultiSig = isMultisigType(wallet.type);
-  const effectiveTxData = state.isDraftMode ? draftInitialTxData : actions.txData;
-  const unsignedPsbt = state.isDraftMode ? state.unsignedPsbt : actions.unsignedPsbt;
 
   return (
     <WizardShell
@@ -96,13 +95,11 @@ function WizardContent({
       <WizardStepContent
         actions={actions}
         currentStep={currentStep}
-        effectiveTxData={effectiveTxData}
         isDraftMode={state.isDraftMode}
         isMultiSig={isMultiSig}
         onSaveDraft={handleSaveDraft}
         onSign={handleSign}
         onSignAndBroadcast={handleSignAndBroadcast}
-        unsignedPsbt={unsignedPsbt}
       />
     </WizardShell>
   );

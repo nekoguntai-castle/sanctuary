@@ -14,7 +14,6 @@ import { getConfig } from '../../config';
 import { getWorkerHealthStatus } from '../workerHealth';
 import { withLock } from '../../infrastructure';
 import { syncPollingModeTransitions } from '../../observability/metrics';
-import { WORKER_TAKEOVER_FAILURE_THRESHOLD } from './pollingModeManager';
 import type { SyncExecutionOwner, SyncPriority } from '@sanctuary/shared/constants/sync';
 import type { SyncState, SyncResult, SyncHealthMetrics, PollingMode } from './types';
 import { classifyWalletSyncFailure } from './failureClassification';
@@ -29,6 +28,9 @@ const log = createLogger('SYNC:SVC');
 
 const API_SYNC_FALLBACK_LOCK_KEY = 'api:sync-fallback';
 
+/** Consecutive failed worker health checks before the API takes over polling. */
+const WORKER_TAKEOVER_FAILURE_THRESHOLD = 3;
+
 class SyncService {
   private static instance: SyncService;
   private syncInterval: NodeJS.Timeout | null = null;
@@ -36,16 +38,11 @@ class SyncService {
   // Polls worker health to dynamically start/stop in-process intervals
   private workerHealthPollTimer: NodeJS.Timeout | null = null;
 
-  /**
-   * Shared mutable state accessed by sub-modules.
-   * Passed by reference so sub-modules can coordinate without circular dependencies.
-   */
+  /** Lifecycle and reporting state for this API process. */
   private state: SyncState = {
     isRunning: false,
-    pendingRetries: new Map(),
     subscriptionsEnabled: false,
     subscriptionOwnership: 'disabled',
-    subscribedToHeaders: false,
     pollingMode: 'in-process',
   };
 
@@ -71,8 +68,6 @@ class SyncService {
   get subscriptionOwnership(): typeof this.state.subscriptionOwnership { return this.state.subscriptionOwnership; }
   set subscriptionOwnership(v: typeof this.state.subscriptionOwnership) { this.state.subscriptionOwnership = v; }
 
-  // subscribedToHeaders is only used internally via state; no external test access needed
-
   /**
    * Start the background sync service
    */
@@ -96,8 +91,9 @@ class SyncService {
       : 'disabled';
 
     // Decide initial polling mode based on worker health.
-    // If the worker is healthy it owns stuck-flag repair and confirmation updates;
-    // the API server only runs them when the worker is down.
+    // A healthy worker owns confirmation updates. Stuck-flag repair has no
+    // worker counterpart (its elapsed-age sweep was removed, ADR 0004); the API
+    // runs both sweeps in-process only while the worker is unhealthy.
     const workerHealthy = getWorkerHealthStatus().healthy;
     if (workerHealthy) {
       this.state.pollingMode = 'worker-delegated';
@@ -139,15 +135,6 @@ class SyncService {
     if (this.workerHealthPollTimer) {
       clearInterval(this.workerHealthPollTimer);
       this.workerHealthPollTimer = null;
-    }
-
-    // Cancel all pending retry timers
-    if (this.state.pendingRetries.size > 0) {
-      log.info(`[SYNC] Cancelling ${this.state.pendingRetries.size} pending retry timers`);
-      for (const timer of this.state.pendingRetries.values()) {
-        clearTimeout(timer);
-      }
-      this.state.pendingRetries.clear();
     }
 
     this.state.subscriptionOwnership = this.state.subscriptionsEnabled ? 'external' : 'disabled';
@@ -236,11 +223,6 @@ class SyncService {
   /** @deprecated Immediate inline execution is retired; use syncIntentAdmission. */
   async syncNow(_walletId: string): Promise<SyncResult> {
     throw new Error('Immediate wallet sync is retired; use durable sync intent admission');
-  }
-
-  /** @deprecated Inline execution locks are owned only by the canonical worker. */
-  public async acquireSyncLock(_walletId: string): Promise<boolean> {
-    return false;
   }
 
   /**

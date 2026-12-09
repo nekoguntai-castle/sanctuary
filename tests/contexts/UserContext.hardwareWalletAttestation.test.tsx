@@ -17,7 +17,7 @@ vi.mock('../../src/utils/logger', () => ({
 }));
 vi.mock('../../src/api/auth', () => ({
   getCurrentUser: vi.fn(),
-  logout: vi.fn(),
+  logout: vi.fn(async () => ({ confirmed: true })),
   login: vi.fn(),
   register: vi.fn(),
   updatePreferences: vi.fn(),
@@ -80,7 +80,7 @@ describe('UserContext hardware-wallet attestation', () => {
   it('clears the attestation on explicit logout', async () => {
     const user = userEvent.setup();
     vi.mocked(authApi.getCurrentUser).mockResolvedValue(attestedUser);
-    vi.mocked(authApi.logout).mockResolvedValue(undefined);
+    vi.mocked(authApi.logout).mockResolvedValue({ confirmed: true });
     await renderAuthenticated();
 
     await user.click(screen.getByTestId('logout'));

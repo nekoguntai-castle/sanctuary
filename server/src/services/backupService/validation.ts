@@ -23,6 +23,10 @@ import {
 import { parseDescriptorForImport } from '../bitcoin/descriptorParser';
 import { isBitcoinNetwork } from '../bitcoin/networks';
 import { getErrorMessage } from '../../utils/errors';
+import {
+  getEncryptionKeyCheckValue,
+  isSupportedEncryptionKeyCheckValue,
+} from '../../utils/encryption';
 import { validateRemediationEvidenceForRestore } from './remediationEvidenceValidation';
 
 const DESCRIPTOR_POLICY_FIELDS = [
@@ -175,6 +179,22 @@ export function validateDescriptorPoliciesForRestore(
   };
 }
 
+const ENCRYPTION_KEY_MISMATCH_WARNING =
+  'This backup was created under a different ENCRYPTION_KEY/ENCRYPTION_SALT than this instance uses. ' +
+  'Secrets it holds cannot be decrypted here: 2FA is disabled for affected users on restore, and stored ' +
+  'node passwords must be re-entered.';
+
+/**
+ * Warn when the backup records a key check value that differs from this
+ * instance's. Backups without one, or with one this version cannot compare,
+ * produce no warning; the per-record checks during restore still apply.
+ */
+export function encryptionKeyMismatchWarnings(meta: BackupMeta): string[] {
+  const recorded: unknown = meta.encryptionKeyCheck;
+  if (typeof recorded !== 'string' || !isSupportedEncryptionKeyCheckValue(recorded)) return [];
+  return recorded === getEncryptionKeyCheckValue() ? [] : [ENCRYPTION_KEY_MISMATCH_WARNING];
+}
+
 /**
  * Validate a backup file before restore
  */
@@ -202,6 +222,7 @@ export async function validateBackup(backup: unknown): Promise<ValidationResult>
   const tables = Object.keys(data);
 
   validateBackupMeta(meta, currentSchemaVersion, issues, warnings);
+  warnings.push(...encryptionKeyMismatchWarnings(meta));
   if (meta.version === BACKUP_FORMAT_VERSION) {
     validateRecordCounts(meta.recordCounts, data, issues);
   }

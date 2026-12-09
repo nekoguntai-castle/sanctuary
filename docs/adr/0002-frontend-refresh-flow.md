@@ -373,3 +373,28 @@ requests so cancelled operations do not remain behind a refresh.
 5. **Page Visibility API deferred-refresh:** not implemented. Continues to be deferred — the simpler always-schedule behavior is correct and the added complexity is not justified.
 
 **Carry-over to Phase 6:** remove the JSON `token`/`refreshToken` fields from browser-mounted auth response bodies one release after Phase 2. The refresh flow does not depend on those fields — they are only kept as a rollback safety net.
+
+### 2026-12-08 auth phase and sign-out outcome
+
+`UserContext` no longer uses one `isLoading` flag for both the session probe
+and a credential submit. It exposes `authPhase`
+(`booting | resyncing | anonymous | submitting | pending2FA | authenticated`,
+derived in `src/contexts/authPhase.ts`). `isLoading` is kept and now means
+only `booting` or `resyncing`; `AppRoutes` shows the skeleton for those two
+phases, so the login form stays mounted across a submit.
+
+`authApi.logout()` returns `{ confirmed: true }` or
+`{ confirmed: false, reason }` and never throws. Local cleanup and
+`logout-broadcast` run in both cases, as before. When the outcome is
+unconfirmed the context sets `signOutUnconfirmed`; the login screen says so and
+offers `retryLogout()`, which sends the request again and calls
+`triggerLogout()` only once the server confirms. A 401 counts as confirmed:
+the client has already refreshed and replayed by then. The flag is local to the
+tab that signed out; other tabs follow the broadcast without it. It is cleared
+by a confirmed retry, a successful sign-in, or any terminal logout.
+
+Known limit: a 401 on logout whose refresh attempt failed for a transient
+reason (5xx or network, not 401/403) is also reported as confirmed, although
+the refresh cookie may still be valid. The client does not pass the refresh
+failure class to the caller.
+

@@ -335,6 +335,25 @@ describe('MCP HTTP transport', () => {
     expect(mocks.recordMcpRequest).toHaveBeenCalledWith('tools/list', 401, expect.any(Number));
   });
 
+  // mcp:default refuses on a limiter backend failure (the service rejects). The
+  // request must not reach a tool, and the client is not blamed with a 429.
+  it('does not admit a request when the rate limiter backend fails', async () => {
+    const app = createMcpHttpApp();
+    mocks.consumeRateLimit.mockRejectedValueOnce(new Error('Rate limiting service temporarily unavailable'));
+
+    await request(app)
+      .post('/mcp')
+      .set('mcp-protocol-version', '2025-11-25')
+      .send({ method: 'tools/list' })
+      .expect(500)
+      .expect(response => {
+        expect(response.body.error.message).toBe('Internal server error');
+      });
+
+    expect(mocks.handleRequest).not.toHaveBeenCalled();
+    expect(mocks.rateLimitHitsInc).not.toHaveBeenCalled();
+  });
+
   it('rejects requests that exceed the MCP rate limit', async () => {
     const app = createMcpHttpApp();
     mocks.consumeRateLimit.mockResolvedValueOnce({

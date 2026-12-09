@@ -1,6 +1,7 @@
 import { registerRestoreCredentialTests } from './restore-credentials.contracts';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  LIVE_ENCRYPTION_KEY_CHECK,
   getBackupOnlyModelMock,
   getMockFeatureRuntimeReconcile,
   getPostRestoreMocks,
@@ -21,6 +22,7 @@ import {
   TABLE_ORDER,
 } from '../../../../src/services/backupService/constants';
 import {
+  ENCRYPTION_KEY_CHECK_KEY,
   FEATURE_RUNTIME_GENERATION_KEY,
   STALE_WALLET_SCHEDULE_FORBIDDEN_KEY,
   WALLET_SYNC_ACTIVATION_KEY,
@@ -308,6 +310,89 @@ describe('restoreFromBackup', () => {
         generation: '1',
         flags: [],
       });
+    });
+
+    it('keeps this instance key check value and drops one carried by a backup from another key', async () => {
+      const foreignCheck = `v1:${'b'.repeat(64)}`;
+      const backup = createValidBackup();
+      backup.meta.encryptionKeyCheck = foreignCheck;
+      backup.data.systemSetting = [
+        { id: 'backup-kcv', key: ENCRYPTION_KEY_CHECK_KEY, value: foreignCheck },
+        { id: 'ordinary', key: 'registrationEnabled', value: 'true' },
+      ];
+      const liveCheck = {
+        id: 'live-kcv',
+        key: ENCRYPTION_KEY_CHECK_KEY,
+        value: LIVE_ENCRYPTION_KEY_CHECK,
+        createdAt: new Date('2026-12-08T00:00:00.000Z'),
+        updatedAt: new Date('2026-12-08T00:00:00.000Z'),
+      };
+      mockPrismaClient.systemSetting.findMany.mockResolvedValue([liveCheck]);
+      mockPrismaClient.$transaction.mockImplementation(async (fn: any) => fn(mockPrismaClient));
+      mockAllTableWrites();
+
+      const result = await backupService.restoreFromBackup(backup);
+
+      expect(result.success).toBe(true);
+      const written = mockPrismaClient.systemSetting.createMany.mock.calls
+        .flatMap(([args]) => args.data as Array<{ key: string; value: string }>);
+      expect(written.filter(({ key }) => key === ENCRYPTION_KEY_CHECK_KEY)).toEqual([liveCheck]);
+      expect(written.map(({ value }) => value)).not.toContain(foreignCheck);
+      expect(result.warnings).toContainEqual(
+        expect.stringContaining('different ENCRYPTION_KEY/ENCRYPTION_SALT'),
+      );
+      expect(result.warnings.join(' ')).not.toContain(foreignCheck);
+      expect(result.warnings.join(' ')).not.toContain(LIVE_ENCRYPTION_KEY_CHECK);
+    });
+
+    it('does not import a backup key check value into a database that has none', async () => {
+      const foreignCheck = `v1:${'b'.repeat(64)}`;
+      const backup = createValidBackup();
+      backup.data.systemSetting = [
+        { id: 'backup-kcv', key: ENCRYPTION_KEY_CHECK_KEY, value: foreignCheck },
+      ];
+      mockPrismaClient.systemSetting.findMany.mockResolvedValue([]);
+      mockPrismaClient.$transaction.mockImplementation(async (fn: any) => fn(mockPrismaClient));
+      mockAllTableWrites();
+
+      const result = await backupService.restoreFromBackup(backup);
+
+      expect(result.success).toBe(true);
+      const written = mockPrismaClient.systemSetting.createMany.mock.calls
+        .flatMap(([args]) => args.data as Array<{ key: string }>);
+      expect(written.filter(({ key }) => key === ENCRYPTION_KEY_CHECK_KEY)).toEqual([]);
+    });
+
+    it.each([
+      ['the same key', LIVE_ENCRYPTION_KEY_CHECK],
+      ['no recorded key check (older backup)', undefined],
+      ['a key check from a later format', `v2:${'b'.repeat(64)}`],
+      ['a non-string key check', 42 as unknown as string],
+    ])('does not warn about the encryption key for a backup with %s', async (_label, value) => {
+      const backup = createValidBackup();
+      if (value !== undefined) backup.meta.encryptionKeyCheck = value;
+      mockPrismaClient.$transaction.mockImplementation(async (fn: any) => fn(mockPrismaClient));
+      mockAllTableWrites();
+
+      const preview = await backupService.validateBackup(backup);
+      const result = await backupService.restoreFromBackup(backup);
+
+      expect(result.success).toBe(true);
+      for (const warnings of [preview.warnings, result.warnings]) {
+        expect(warnings.join(' ')).not.toContain('ENCRYPTION_KEY');
+      }
+    });
+
+    it('warns up front, in the preview, when a backup was made under a different key', async () => {
+      const backup = createValidBackup();
+      backup.meta.encryptionKeyCheck = `v1:${'b'.repeat(64)}`;
+
+      const preview = await backupService.validateBackup(backup);
+
+      expect(preview.valid).toBe(true);
+      expect(preview.warnings).toContainEqual(
+        expect.stringContaining('different ENCRYPTION_KEY/ENCRYPTION_SALT'),
+      );
     });
 
     it('preserves a live scheduler floor instead of accepting a backup replacement', async () => {

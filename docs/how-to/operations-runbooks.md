@@ -360,6 +360,12 @@ Mitigation:
 
 ## Backup And Restore Failures
 
+Before relying on any backup, read
+[what each backup covers](../reference/deployment-state.md#what-each-backup-covers).
+The host database dump and the in-app backup contain the database only. They do
+not contain the env file with `ENCRYPTION_KEY` and `ENCRYPTION_SALT`, the TLS
+key, or the Tor onion-service key.
+
 Signals:
 
 - Backend 5xx logs on `/api/v1/admin/backup/*` or `/api/v1/admin/restore`.
@@ -411,6 +417,25 @@ Signal: the Support settings page says generation is disabled until the API serv
 - Find the cause in the API log: `Support package generation fenced; restart the API service to clear` names the collector that timed out and did not stop.
 - Restart the API service (the `backend` container). The fence is process memory and has no other reset. Nothing else is affected while it is set.
 - A plain `503 support_package_unavailable` is a different failure; the API log line `Support package generation failed` carries its code.
+
+## Encryption Key Mismatch At Startup
+
+Signals:
+
+- Backend, worker or MCP containers restart in a loop.
+- Logs contain `FATAL: ENCRYPTION_KEY/ENCRYPTION_SALT do not match this database`.
+
+Immediate triage:
+
+- The configured `ENCRYPTION_KEY`/`ENCRYPTION_SALT` are not the ones the database was encrypted with. Typical causes are a restored host without its runtime env file, a regenerated env file, or a checkout pointed at another deployment's database.
+- Restore the original values. Do not set `SANCTUARY_ACCEPT_ENCRYPTION_KEY_CHANGE` unless the original key is lost and you accept that stored secrets are unreadable.
+
+Verification:
+
+- Logs contain `Encryption key check passed` for each process.
+- `GET /api/v1/health` reports `components.startup.details.encryptionKeyCheckOk: true`.
+
+Full procedure: [Runtime Secrets, "Encryption Key Check"](runtime-secrets.md#encryption-key-check).
 
 ## Agent Wallet Funding Incidents
 

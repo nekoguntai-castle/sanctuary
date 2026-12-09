@@ -178,6 +178,7 @@ const mocks = vi.hoisted(() => {
     priceServiceShutdown: vi.fn(),
     pushServiceShutdown: vi.fn(),
     validateEncryptionKey: vi.fn(),
+    verifyEncryptionKeyBinding: vi.fn(),
     connectWithRetry: vi.fn(),
     disconnect: vi.fn(),
     startDatabaseHealthCheck: vi.fn(),
@@ -241,6 +242,10 @@ vi.mock('../../../src/config', () => ({
 
 vi.mock('../../../src/utils/encryption', () => ({
   validateEncryptionKey: mocks.validateEncryptionKey,
+}));
+
+vi.mock('../../../src/services/encryptionKeyBinding', () => ({
+  verifyEncryptionKeyBinding: mocks.verifyEncryptionKeyBinding,
 }));
 
 vi.mock('../../../src/utils/logger', () => ({
@@ -345,6 +350,7 @@ vi.mock('../../../src/observability/metrics/helpers', () => ({
 vi.mock('../../../src/observability/metrics/walletSyncMetrics', () => ({
   classifyDistributedLockScope: vi.fn(() => 'other'),
   recordWalletSyncLockLoss: vi.fn(),
+  recordWalletSyncLockRenewalRecovery: vi.fn(),
   enterWalletSyncStage: vi.fn(() => vi.fn()),
   recordWalletSyncFallback: vi.fn(),
   recordWalletSyncBudgetExpiry: vi.fn(),
@@ -434,6 +440,7 @@ export function registerWorkerEntrySetup() {
     mocks.priceServiceShutdown.mockResolvedValue(undefined);
     mocks.pushServiceShutdown.mockResolvedValue(undefined);
     mocks.validateEncryptionKey.mockResolvedValue(undefined);
+    mocks.verifyEncryptionKeyBinding.mockResolvedValue(undefined);
     mocks.connectWithRetry.mockResolvedValue(undefined);
     mocks.syncIntentRequest.mockResolvedValue({
       status: 'requested',

@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import type React from 'react';
 import type { User } from '../types';
+import type { SessionProbe } from './userContextTypes';
 import * as authApi from '../api/auth';
 import { ApiError } from '../api/client';
 import { onPeerLogin, onTerminalLogout } from '../api/refresh';
@@ -15,7 +16,7 @@ interface AuthBootstrapArgs {
   /** Changes when the session must be re-read from the server. */
   bootstrapRun: number;
   resetPreferenceTracking: () => void;
-  setIsLoading: React.Dispatch<React.SetStateAction<boolean>>;
+  setSessionProbe: React.Dispatch<React.SetStateAction<SessionProbe>>;
   setUser: React.Dispatch<React.SetStateAction<User | null>>;
 }
 
@@ -23,7 +24,7 @@ export function useAuthBootstrap({
   authEpochRef,
   bootstrapRun,
   resetPreferenceTracking,
-  setIsLoading,
+  setSessionProbe,
   setUser,
 }: AuthBootstrapArgs): void {
   // ADR 0001 / 0002: browser auth is cookie-backed. The frontend cannot
@@ -49,13 +50,13 @@ export function useAuthBootstrap({
           log.error('Auth check failed', { error: err });
         }
       } finally {
-        if (isCurrent()) setIsLoading(false);
+        if (isCurrent()) setSessionProbe('settled');
       }
     };
 
     void checkAuth();
     return () => { active = false; };
-  }, [authEpochRef, bootstrapRun, resetPreferenceTracking, setIsLoading, setUser]);
+  }, [authEpochRef, bootstrapRun, resetPreferenceTracking, setSessionProbe, setUser]);
 }
 
 export function useTerminalLogoutSubscription(clearSessionState: () => void): void {

@@ -23,6 +23,7 @@ vi.mock('../../../src/components/Account/BackupCodesGrid', () => ({
 
 const defaultProps = {
   setupData: { secret: 'SECRET123', qrCodeDataUrl: 'data:image/png;base64,mock' },
+  step: 'scanning' as 'scanning' | 'verifying' | 'showingCodes',
   setupVerifyCode: '',
   backupCodes: [] as string[],
   twoFactorError: null as string | null,
@@ -93,6 +94,7 @@ describe('SetupTwoFactorModal', () => {
       <SetupTwoFactorModal
         {...defaultProps}
         setupData={null}
+        step="showingCodes"
         backupCodes={['11111111', '22222222']}
         copiedCode="code-1"
         onClose={onClose}
@@ -120,5 +122,42 @@ describe('SetupTwoFactorModal', () => {
     const secretButton = screen.getByRole('button', { name: /secret123/i });
     const icon = secretButton.querySelector('svg');
     expect(icon?.getAttribute('class') || '').toContain('text-green-500');
+  });
+
+  it('closes from the header button while scanning', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(<SetupTwoFactorModal {...defaultProps} onClose={onClose} />);
+
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('cannot be closed while the code is being verified', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(
+      <SetupTwoFactorModal
+        {...defaultProps}
+        step="verifying"
+        setupVerifyCode="123456"
+        is2FALoading
+        onClose={onClose}
+      />
+    );
+
+    const closeButton = screen.getByRole('button', { name: 'Close' });
+    expect(closeButton).toBeDisabled();
+    await user.click(closeButton);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByPlaceholderText('000000')).toHaveAttribute('readonly');
+  });
+
+  it('shows the codes step from the step, not from the number of codes', () => {
+    render(<SetupTwoFactorModal {...defaultProps} setupData={null} step="showingCodes" backupCodes={[]} />);
+
+    expect(screen.getByText('Save Backup Codes')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: "I've Saved My Codes" })).toBeInTheDocument();
   });
 });

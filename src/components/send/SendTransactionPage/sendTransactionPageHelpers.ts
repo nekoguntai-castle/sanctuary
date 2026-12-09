@@ -184,7 +184,6 @@ function buildDraftInitialState(
     payjoinUrl,
     // A restored endpoint is bound to the restored first output (drafts never negotiate a payjoin).
     payjoinAddress: payjoinUrl ? outputs[0].address : null,
-    payjoinStatus: 'idle',
     outputs,
   };
 
@@ -279,6 +278,8 @@ function buildPreSelectedInitialState(
   if (validPreSelected.length === 0) return undefined;
 
   return {
+    // A new send, not a resumed draft: the wizard must stay editable and build its own transaction.
+    isDraftMode: false,
     selectedUTXOs: validPreSelected,
     showCoinControl: true,
   };

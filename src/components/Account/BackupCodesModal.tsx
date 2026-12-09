@@ -26,9 +26,14 @@ export const BackupCodesModal: React.FC<BackupCodesModalProps> = ({
           <h3 className="text-lg font-medium text-sanctuary-900 dark:text-sanctuary-100">
             {backupCodes.length > 0 ? 'New Backup Codes' : 'Regenerate Backup Codes'}
           </h3>
+          {/* Not closable while regenerating: a success replaces the old
+              codes, and the new ones are shown only once, in this modal. */}
           <button
+            type="button"
+            aria-label="Close"
             onClick={onClose}
-            className="p-1 text-sanctuary-400 hover:text-sanctuary-600 dark:hover:text-sanctuary-300 rounded"
+            disabled={is2FALoading}
+            className="p-1 text-sanctuary-400 hover:text-sanctuary-600 dark:hover:text-sanctuary-300 rounded disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <X className="w-5 h-5" />
           </button>
@@ -92,6 +97,7 @@ export const BackupCodesModal: React.FC<BackupCodesModalProps> = ({
                 <Button
                   variant="secondary"
                   onClick={onClose}
+                  disabled={is2FALoading}
                   className="flex-1"
                 >
                   Cancel

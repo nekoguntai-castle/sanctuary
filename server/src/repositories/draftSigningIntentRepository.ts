@@ -44,6 +44,8 @@ export async function hasLiveDraftForSigningIntent(
       signingIntentId,
       status: { in: [...ACTIONABLE_DRAFT_STATUS_VALUES] },
       approvalStatus: { notIn: [...RESOLVED_APPROVAL_STATUSES] },
+      // Same boundary as liveDraftWhere (draftRepository) but stricter on
+      // purpose: a draft without an expiry does not hold a signing intent live.
       expiresAt: { gt: now },
     },
     select: { id: true },

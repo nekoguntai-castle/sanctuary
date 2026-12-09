@@ -118,6 +118,9 @@ describe('TransactionSummary', () => {
 
     expect(screen.getByText('Resume Draft')).toBeInTheDocument();
     expect(screen.getByText('Saved Draft - Parameters Locked')).toBeInTheDocument();
+    expect(screen.getByText(
+      'A saved draft cannot be edited. To change it, delete the draft and start a new transaction.',
+    )).toBeInTheDocument();
     expect(screen.getByTestId('tx-flow-preview')).toHaveTextContent('final');
     expect(screen.getByText('Payjoin (fallback)')).toBeInTheDocument();
     expect(screen.getAllByText('500 sats').length).toBeGreaterThanOrEqual(1);

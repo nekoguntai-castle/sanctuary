@@ -2,7 +2,10 @@
  * Rate Limit Middleware
  *
  * Express middleware for distributed rate limiting.
- * Uses Redis when available with automatic fallback to in-memory.
+ * Redis-backed; there is no in-memory fallback. When the rate limit service
+ * refuses a request because Redis could not answer, the middleware responds
+ * 503, never 429. Which policies refuse is decided in the service
+ * (`onBackendError` in services/rateLimiting/policies.ts), not here.
  *
  * ## Usage
  *
@@ -114,7 +117,7 @@ export function rateLimit(policyName: string, options?: RateLimitOptions): Reque
       next();
     } catch (error) {
       log.error('Rate limit middleware error', { policy: policyName, error: getErrorMessage(error) });
-      // Fail closed - block request on error for security
+      // The service refused: the limiter backend could not answer. 503, not 429.
       res.status(503).json({
         error: 'Service Unavailable',
         message: 'Rate limiting service temporarily unavailable. Please try again.',
@@ -151,7 +154,7 @@ export function rateLimitByUser(policyName: string, options?: RateLimitOptions):
         return next();
       } catch (error) {
         log.error('Rate limit middleware error', { policy: policyName, error: getErrorMessage(error) });
-        // Fail closed - block request on error for security
+        // The service refused: the limiter backend could not answer. 503, not 429.
         return res.status(503).json({
           error: 'Service Unavailable',
           message: 'Rate limiting service temporarily unavailable. Please try again.',
@@ -172,7 +175,7 @@ export function rateLimitByUser(policyName: string, options?: RateLimitOptions):
       next();
     } catch (error) {
       log.error('Rate limit middleware error', { policy: policyName, error: getErrorMessage(error) });
-      // Fail closed - block request on error for security
+      // The service refused: the limiter backend could not answer. 503, not 429.
       res.status(503).json({
         error: 'Service Unavailable',
         message: 'Rate limiting service temporarily unavailable. Please try again.',
@@ -210,7 +213,7 @@ export function rateLimitByIpAndKey(
       next();
     } catch (error) {
       log.error('Rate limit middleware error', { policy: policyName, error: getErrorMessage(error) });
-      // Fail closed - block request on error for security
+      // The service refused: the limiter backend could not answer. 503, not 429.
       res.status(503).json({
         error: 'Service Unavailable',
         message: 'Rate limiting service temporarily unavailable. Please try again.',
@@ -246,7 +249,7 @@ export function rateLimitByKey(
       next();
     } catch (error) {
       log.error('Rate limit middleware error', { policy: policyName, error: getErrorMessage(error) });
-      // Fail closed - block request on error for security
+      // The service refused: the limiter backend could not answer. 503, not 429.
       res.status(503).json({
         error: 'Service Unavailable',
         message: 'Rate limiting service temporarily unavailable. Please try again.',

@@ -7,6 +7,7 @@
 
 import { useState, useMemo, useCallback, useLayoutEffect } from 'react';
 import type { Transaction } from '../../../types';
+import { isTransactionConfirmed } from '@sanctuary/shared/constants/transactions';
 import { isConsolidation } from '../../../utils/transaction';
 
 // ---------------------------------------------------------------------------
@@ -118,7 +119,7 @@ const matchesConfirmationFilter = (
     case 'all':
       return true;
     case 'unconfirmed':
-      return tx.confirmations <= 0;
+      return !isTransactionConfirmed(tx);
     case 'confirmed':
       return tx.confirmations >= confirmationThreshold;
     case 'deep':

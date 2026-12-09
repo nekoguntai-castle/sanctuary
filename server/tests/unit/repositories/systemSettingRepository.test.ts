@@ -188,6 +188,16 @@ describe('systemSettingRepository', () => {
     });
   });
 
+  it('rejects generic writes and deletes of the encryption key check value', async () => {
+    const key = 'operational.encryption.key-check.v1';
+    await expect(set(key, 'v1:forged')).rejects.toThrow('cannot be changed through generic settings');
+    await expect(setMany([{ key, value: 'v1:forged' }]))
+      .rejects.toThrow('cannot be changed through generic settings');
+    await expect(deleteSetting(key)).rejects.toThrow('cannot be changed through generic settings');
+    await expect(deleteByPrefix('operational.encryption.')).rejects.toThrow('cannot be deleted');
+    expect(prisma.systemSetting.upsert).not.toHaveBeenCalled();
+  });
+
   it('rejects generic writes and deletes of operational runtime metadata', async () => {
     await expect(set('operational.feature-runtime.generation', '0'))
       .rejects.toThrow('cannot be changed through generic settings');

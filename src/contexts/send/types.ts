@@ -98,11 +98,12 @@ export interface TransactionState {
   payjoinUrl: string | null;
   /** The BIP21 address the endpoint came with; read the URL through getBoundPayjoinUrl. */
   payjoinAddress: string | null;
-  payjoinStatus: PayjoinAttemptStatus;
 
   // Signing state
   signingDeviceId: string | null;
   expandedDeviceId: string | null;
+  // Resume seeds only: a draft's signers and working PSBT (possibly partially signed) as stored.
+  // useSendTransactionActions adopts them once and owns the live values; nothing renders these.
   signedDevices: Set<string>;
   unsignedPsbt: string | null;
   showPsbtOptions: boolean;
@@ -116,10 +117,6 @@ export interface TransactionState {
   // sent to the broadcast endpoint (server verifies it independently). Not a
   // draft-persisted field; it travels only through this client-side state.
   replacesTxid: string | null;
-
-  // UI state
-  isSubmitting: boolean;
-  error: string | null;
 }
 
 // ============================================================================
@@ -150,7 +147,6 @@ export type TransactionAction =
 
   // Payjoin
   | { type: 'SET_PAYJOIN_URL'; url: string | null; address: string | null }
-  | { type: 'SET_PAYJOIN_STATUS'; status: PayjoinAttemptStatus }
 
   // Coin control
   | { type: 'TOGGLE_COIN_CONTROL' }
@@ -177,13 +173,9 @@ export type TransactionAction =
   // Signing
   | { type: 'SET_SIGNING_DEVICE'; deviceId: string | null }
   | { type: 'SET_EXPANDED_DEVICE'; deviceId: string | null }
-  | { type: 'MARK_DEVICE_SIGNED'; deviceId: string }
-  | { type: 'SET_UNSIGNED_PSBT'; psbt: string | null }
   | { type: 'TOGGLE_PSBT_OPTIONS' }
   | { type: 'SET_SHOW_PSBT_OPTIONS'; show: boolean }
   | { type: 'SET_PSBT_DEVICE_ID'; deviceId: string | null }
-  | { type: 'CLEAR_SIGNATURES' }
-  | { type: 'SET_SIGNED_DEVICES'; deviceIds: string[] }
 
   // Draft
   | { type: 'LOAD_DRAFT'; draft: Partial<SerializableTransactionState> }
@@ -191,8 +183,6 @@ export type TransactionAction =
   | { type: 'SET_DRAFT_MODE'; isDraft: boolean }
 
   // UI
-  | { type: 'SET_SUBMITTING'; isSubmitting: boolean }
-  | { type: 'SET_ERROR'; error: string | null }
   | { type: 'RESET' };
 
 // ============================================================================
@@ -219,7 +209,6 @@ export interface SerializableTransactionState {
   decoyCount: number;
   payjoinUrl: string | null;
   payjoinAddress: string | null;
-  payjoinStatus: PayjoinAttemptStatus;
   signingDeviceId: string | null;
   expandedDeviceId: string | null;
   signedDevices: string[];
@@ -229,8 +218,6 @@ export interface SerializableTransactionState {
   draftId: string | null;
   isDraftMode: boolean;
   replacesTxid: string | null;
-  isSubmitting: boolean;
-  error: string | null;
 }
 
 // ============================================================================

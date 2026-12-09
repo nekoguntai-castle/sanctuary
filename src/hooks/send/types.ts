@@ -81,6 +81,7 @@ export interface UseSendTransactionActionsResult {
   isSavingDraft: boolean;
   error: string | null;
   txData: TransactionData | null;
+  /** The working PSBT, which may already be partially or fully signed. */
   unsignedPsbt: string | null;
   signedRawTx: string | null;  // Raw tx hex from Trezor signing
   signedDevices: Set<string>;

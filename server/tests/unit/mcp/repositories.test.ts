@@ -16,6 +16,7 @@ const prisma = vi.hoisted(() => ({
   transaction: { findMany: vi.fn(), findFirst: vi.fn(), aggregate: vi.fn(), groupBy: vi.fn() },
   address: { count: vi.fn(), findMany: vi.fn(), findFirst: vi.fn() },
   draftTransaction: { count: vi.fn() },
+  systemSetting: { findUnique: vi.fn() },
   $queryRaw: vi.fn(),
 }));
 
@@ -278,6 +279,27 @@ describe('MCP repositories', () => {
     }));
   });
 
+
+  it('counts spendable UTXOs with the operator confirmation threshold the wallet spends with', async () => {
+    prisma.uTXO.aggregate.mockResolvedValue({ _count: { id: 0 }, _sum: { amount: null } });
+    prisma.systemSetting.findUnique.mockResolvedValueOnce({ key: 'confirmationThreshold', value: '3' });
+
+    await readRepository.getUtxoSummary('wallet-1');
+
+    expect(prisma.systemSetting.findUnique).toHaveBeenCalledWith({ where: { key: 'confirmationThreshold' } });
+    expect(prisma.uTXO.aggregate).toHaveBeenCalledWith({
+      where: { walletId: 'wallet-1', spent: false, frozen: false, confirmations: { gte: 3 }, draftLock: null },
+      _count: { id: true },
+      _sum: { amount: true },
+    });
+    // The unconfirmed bucket stays a plain zero-confirmation count.
+    expect(prisma.uTXO.aggregate).toHaveBeenCalledWith({
+      where: { walletId: 'wallet-1', spent: false, confirmations: 0 },
+      _count: { id: true },
+      _sum: { amount: true },
+    });
+  });
+
   it('wraps transaction, UTXO, and address parity read queries', async () => {
     prisma.transaction.groupBy.mockResolvedValueOnce([{ type: 'received', _count: { id: 1 } }]);
     prisma.transaction.aggregate.mockResolvedValueOnce({ _count: { id: 1 }, _sum: { fee: 10n } });
@@ -323,7 +345,7 @@ describe('MCP repositories', () => {
 
     await readRepository.getUtxoSummary('wallet-1');
     expect(prisma.uTXO.aggregate).toHaveBeenCalledWith({
-      where: { walletId: 'wallet-1', spent: false, frozen: false, confirmations: { gt: 0 }, draftLock: null },
+      where: { walletId: 'wallet-1', spent: false, frozen: false, confirmations: { gte: 1 }, draftLock: null },
       _count: { id: true },
       _sum: { amount: true },
     });

@@ -13,6 +13,7 @@ import { isMultisigType, type Transaction, type Wallet } from "../../../types";
 import { Amount } from "../../Amount";
 import { LabelBadges } from "../../LabelSelector";
 import type { ClickableCellProps, TransactionCellProps } from "./types";
+import { isTransactionConfirmed } from "@sanctuary/shared/constants/transactions";
 
 const MULTISIG_BADGE_CLASS =
   "bg-warning-100 text-warning-800 border border-warning-200 dark:bg-warning-500/10 dark:border-warning-500/20";
@@ -184,7 +185,7 @@ function ConfirmationStatus({
     );
   }
 
-  if (confirmations > 0) {
+  if (isTransactionConfirmed({ confirmations })) {
     return (
       <span className="inline-flex items-center text-primary-600 dark:text-primary-400">
         <Clock className="w-3.5 h-3.5 mr-1" />

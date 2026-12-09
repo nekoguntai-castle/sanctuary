@@ -137,6 +137,47 @@ describe('Rate Limit Policies', () => {
     });
   });
 
+  describe('onBackendError', () => {
+    const entries = Object.entries(getRateLimitPolicies());
+
+    it.each(entries)('%s denies exactly when it guards auth or MCP', (name, policy) => {
+      const expected = name.startsWith('auth:') || name.startsWith('mcp:') ? 'deny' : 'allow';
+
+      expect(policy.onBackendError).toBe(expected);
+    });
+
+    it('pins the reviewed classification', () => {
+      const byName = Object.fromEntries(entries.map(([name, policy]) => [name, policy.onBackendError]));
+
+      expect(byName).toEqual({
+        'auth:login': 'deny',
+        'auth:register': 'deny',
+        'auth:2fa': 'deny',
+        'auth:2fa-account': 'deny',
+        'auth:password-change': 'deny',
+        'auth:step-up-password': 'deny',
+        'auth:email-verify': 'deny',
+        'auth:email-resend': 'deny',
+        'auth:email-resend-pending': 'deny',
+        'auth:email-update': 'deny',
+        'mcp:default': 'deny',
+        'api:default': 'allow',
+        'api:heavy': 'allow',
+        'api:public': 'allow',
+        'sync:trigger': 'allow',
+        'sync:batch': 'allow',
+        'tx:create': 'allow',
+        'tx:broadcast': 'allow',
+        'ai:analyze': 'allow',
+        'ai:summarize': 'allow',
+        'admin:default': 'allow',
+        'payjoin:create': 'allow',
+        'ws:connect': 'allow',
+        'ws:message': 'allow',
+      });
+    });
+  });
+
   describe('auth:login policy', () => {
     it('should have correct configuration', () => {
       const policy = getRateLimitPolicies()['auth:login'];
@@ -408,6 +449,7 @@ describe('Rate Limit Policies', () => {
         limit: 50,
         windowSeconds: 120,
         keyStrategy: 'user',
+        onBackendError: 'allow',
         message: 'Custom rate limit exceeded',
       });
 
@@ -424,6 +466,7 @@ describe('Rate Limit Policies', () => {
         limit: 10,
         windowSeconds: 60,
         keyStrategy: 'ip+user',
+        onBackendError: 'allow',
         message: 'Test message',
         skipFailedRequests: true,
       });
@@ -437,6 +480,7 @@ describe('Rate Limit Policies', () => {
         limit: 5,
         windowSeconds: 30,
         keyStrategy: 'ip',
+        onBackendError: 'allow',
         message: 'Minimal policy',
       });
 

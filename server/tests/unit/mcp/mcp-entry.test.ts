@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => {
     initializeOpenTelemetry: vi.fn(),
     shutdownOpenTelemetry: vi.fn(),
     validateEncryptionKey: vi.fn(),
+    verifyEncryptionKeyBinding: vi.fn(),
     connectWithRetry: vi.fn(),
     disconnect: vi.fn(),
     startDatabaseHealthCheck: vi.fn(),
@@ -66,6 +67,10 @@ vi.mock('../../../src/utils/tracing/otel', () => ({
 
 vi.mock('../../../src/utils/encryption', () => ({
   validateEncryptionKey: mocks.validateEncryptionKey,
+}));
+
+vi.mock('../../../src/services/encryptionKeyBinding', () => ({
+  verifyEncryptionKeyBinding: mocks.verifyEncryptionKeyBinding,
 }));
 
 vi.mock('../../../src/models/prisma', () => ({
@@ -127,6 +132,7 @@ describe('MCP entrypoint (P1-6 & P2-12)', () => {
     mocks.initializeOpenTelemetry.mockResolvedValue(undefined);
     mocks.shutdownOpenTelemetry.mockResolvedValue(undefined);
     mocks.validateEncryptionKey.mockResolvedValue(undefined);
+    mocks.verifyEncryptionKeyBinding.mockResolvedValue(undefined);
     mocks.connectWithRetry.mockResolvedValue(undefined);
     mocks.disconnect.mockResolvedValue(undefined);
     mocks.startDatabaseHealthCheck.mockResolvedValue(undefined);
@@ -156,6 +162,13 @@ describe('MCP entrypoint (P1-6 & P2-12)', () => {
       expect(mocks.validateEncryptionKey.mock.invocationCallOrder[0]).toBeLessThan(
         mocks.connectWithRetry.mock.invocationCallOrder[0],
       );
+      expect(mocks.verifyEncryptionKeyBinding).toHaveBeenCalledOnce();
+      expect(mocks.connectWithRetry.mock.invocationCallOrder[0]).toBeLessThan(
+        mocks.verifyEncryptionKeyBinding.mock.invocationCallOrder[0],
+      );
+      expect(mocks.verifyEncryptionKeyBinding.mock.invocationCallOrder[0]).toBeLessThan(
+        mocks.initializeRedis.mock.invocationCallOrder[0],
+      );
       expect(mocks.startRemoteElectrumConfigChanges).toHaveBeenCalledOnce();
       expect(mocks.initializeRedis.mock.invocationCallOrder[0]).toBeLessThan(
         mocks.startRemoteElectrumConfigChanges.mock.invocationCallOrder[0],
@@ -173,6 +186,27 @@ describe('MCP entrypoint (P1-6 & P2-12)', () => {
       expect(mocks.disconnect.mock.invocationCallOrder[0]).toBeLessThan(
         mocks.shutdownOpenTelemetry.mock.invocationCallOrder[0],
       );
+    } finally {
+      processOnSpy.mockRestore();
+    }
+  });
+
+  it('exits non-zero without listening when the encryption key does not match the database', async () => {
+    const processOnSpy = vi.spyOn(process, 'on').mockImplementation((() => process) as any);
+    mocks.verifyEncryptionKeyBinding.mockRejectedValueOnce(
+      new Error('The configured ENCRYPTION_KEY/ENCRYPTION_SALT are not the ones this database was encrypted with.'),
+    );
+
+    try {
+      await import('../../../src/mcp-entry');
+      await vi.waitFor(() => expect(mocks.exitNow).toHaveBeenCalledWith(1));
+
+      expect(mocks.logger.error).toHaveBeenCalledWith(
+        'Failed to start MCP server',
+        { error: expect.stringContaining('not the ones this database was encrypted with') },
+      );
+      expect(mocks.initializeRedis).not.toHaveBeenCalled();
+      expect(mocks.httpServer.listen).not.toHaveBeenCalled();
     } finally {
       processOnSpy.mockRestore();
     }

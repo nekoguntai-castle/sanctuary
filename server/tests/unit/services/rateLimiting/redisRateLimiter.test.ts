@@ -49,18 +49,11 @@ describe('RedisRateLimiter', () => {
     expect(result.retryAfter).toBe(4);
   });
 
-  it('consume fails open when redis eval throws', async () => {
-    vi.spyOn(Date, 'now').mockReturnValue(1000);
+  // The limiter must not decide what a failure means; the service does.
+  it('consume rejects when redis eval throws', async () => {
     redis.eval.mockRejectedValueOnce(new Error('redis down'));
 
-    const result = await limiter.consume('user-1', 5, 6, 1);
-
-    expect(result).toEqual({
-      allowed: true,
-      remaining: 5,
-      limit: 5,
-      resetAt: 7000,
-    });
+    await expect(limiter.consume('user-1', 5, 6, 1)).rejects.toThrow('redis down');
   });
 
   it('check returns allowed result', async () => {
@@ -96,18 +89,11 @@ describe('RedisRateLimiter', () => {
     expect(result.retryAfter).toBe(7);
   });
 
-  it('check fails open when redis eval throws', async () => {
-    vi.spyOn(Date, 'now').mockReturnValue(3000);
-    redis.eval.mockRejectedValueOnce(new Error('redis down'));
+  it('check and getRemaining reject when redis eval throws', async () => {
+    redis.eval.mockRejectedValue(new Error('redis down'));
 
-    const result = await limiter.check('user-1', 6, 8);
-
-    expect(result).toEqual({
-      allowed: true,
-      remaining: 6,
-      limit: 6,
-      resetAt: 11000,
-    });
+    await expect(limiter.check('user-1', 6, 8)).rejects.toThrow('redis down');
+    await expect(limiter.getRemaining('user-1', 6, 8)).rejects.toThrow('redis down');
   });
 
   it('reset removes both rate-limit and sequence keys', async () => {

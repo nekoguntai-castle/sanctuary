@@ -310,7 +310,6 @@ export interface SyncServiceTestContext {
 
 export function resetSyncServiceState(syncService: SyncService): void {
   syncService['isRunning'] = false;
-  syncService['state'].pendingRetries = new Map();
   syncService['subscriptionsEnabled'] = false;
   syncService['subscriptionOwnership'] = 'disabled';
 

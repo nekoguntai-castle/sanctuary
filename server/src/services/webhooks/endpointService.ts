@@ -1,8 +1,8 @@
 import type { WebhookDelivery, WebhookEndpoint } from '../../generated/prisma/client';
 import { queueWebhookDeliveryNotification } from '../../infrastructure';
-import { SystemSettingKeys, systemSettingRepository, webhookRepository } from '../../repositories';
-import { DEFAULT_DEEP_CONFIRMATION_THRESHOLD, PENDING_CONFIRMATION_CANDIDATE_THRESHOLD } from '../../constants';
-import { SystemSettingSchemas } from '../../utils/safeJson';
+import { webhookRepository } from '../../repositories';
+import { PENDING_CONFIRMATION_CANDIDATE_THRESHOLD } from '../../constants';
+import { getSetting } from '../systemSettingsRegistry';
 import { encrypt } from '../../utils/encryption';
 import { ConflictError, ForbiddenError, InvalidInputError } from '../../errors';
 import {
@@ -469,11 +469,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 async function assertConfirmationThresholdTracked(filters: unknown): Promise<void> {
   const threshold = parseFilterConfig(filters).confirmationThreshold;
   if (threshold === undefined) return;
-  const deep = await systemSettingRepository.getParsed(
-    SystemSettingKeys.DEEP_CONFIRMATION_THRESHOLD,
-    SystemSettingSchemas.number,
-    DEFAULT_DEEP_CONFIRMATION_THRESHOLD,
-  );
+  const deep = await getSetting('deepConfirmationThreshold');
   const tracked = Math.min(deep, PENDING_CONFIRMATION_CANDIDATE_THRESHOLD);
   if (threshold > tracked) {
     throw new InvalidInputError(

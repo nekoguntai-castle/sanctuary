@@ -48,15 +48,12 @@ export function registerSyncServiceLifecycleQueueTests(context: SyncServiceTestC
       expect(context.syncService['isRunning']).toBe(false);
     });
 
-    it('clears pending retry timers on stop without touching distributed locks', async () => {
+    it('stops without touching distributed locks', async () => {
       await context.syncService.start();
       mockReleaseLock.mockClear();
-      const retryTimer = setTimeout(() => undefined, 60_000);
-      context.syncService['state'].pendingRetries.set('wallet-retry', retryTimer);
 
       await context.syncService.stop();
 
-      expect(context.syncService['state'].pendingRetries.size).toBe(0);
       expect(mockReleaseLock).not.toHaveBeenCalled();
     });
 
@@ -70,6 +67,8 @@ export function registerSyncServiceLifecycleQueueTests(context: SyncServiceTestC
       expect(context.syncService['state']).not.toHaveProperty('syncQueue');
       expect(context.syncService['state']).not.toHaveProperty('activeSyncs');
       expect(context.syncService['state']).not.toHaveProperty('activeLocks');
+      expect(context.syncService['state']).not.toHaveProperty('pendingRetries');
+      expect(context.syncService['state']).not.toHaveProperty('subscribedToHeaders');
     });
 
     it('should reset stuck syncs on start', async () => {
@@ -121,10 +120,6 @@ export function registerSyncServiceLifecycleQueueTests(context: SyncServiceTestC
       await expect(context.syncService.syncNow('wallet-1')).rejects.toThrow(
         'Immediate wallet sync is retired; use durable sync intent admission',
       );
-    });
-
-    it('keeps inline execution locks retired', async () => {
-      await expect(context.syncService.acquireSyncLock('wallet-1')).resolves.toBe(false);
     });
   });
 

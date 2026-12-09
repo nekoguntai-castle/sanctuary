@@ -7,7 +7,7 @@
 import apiClient from './client';
 import { DraftTransactionSchema, DraftTransactionsResponseSchema } from '@sanctuary/shared/schemas/transactionResponses';
 import type { PsbtSigningContext } from '@sanctuary/shared/schemas/psbtSigningContext';
-import type { DraftLifecycleStatus } from '@sanctuary/shared/constants/drafts';
+import type { ApprovalStatus, DraftLifecycleStatus } from '@sanctuary/shared/constants/drafts';
 
 export type DraftIntegerValue = number | string;
 export type DraftTextValue = string | null;
@@ -38,7 +38,7 @@ export interface DraftInputRequest {
   amount: DraftIntegerValue;
 }
 
-export type DraftApprovalStatus = 'not_required' | 'pending' | 'approved' | 'rejected' | 'vetoed' | 'expired';
+export type DraftApprovalStatus = ApprovalStatus;
 
 export interface DraftTransaction {
   id: string;

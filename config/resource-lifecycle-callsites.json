@@ -2522,6 +2522,20 @@
       "safetyContract": "The test owns a private bounded fixture and removes only resources created for that test invocation."
     },
     {
+      "path": "tests/install/unit/install-existing-database.test.sh",
+      "resourceClass": "temporary_artifact",
+      "operation": "cleanup",
+      "disposition": "exempt",
+      "safetyContract": "The test owns a private bounded fixture and removes only resources created for that test invocation."
+    },
+    {
+      "path": "tests/install/unit/install-release-checkout.test.sh",
+      "resourceClass": "temporary_artifact",
+      "operation": "cleanup",
+      "disposition": "exempt",
+      "safetyContract": "The test owns a private bounded fixture and removes only resources created for that test invocation."
+    },
+    {
       "path": "tests/install/unit/install-unit-suite-runner.test.sh",
       "resourceClass": "temporary_artifact",
       "operation": "cleanup",
@@ -2586,6 +2600,13 @@
     },
     {
       "path": "tests/install/unit/upgrade-helpers.test.sh",
+      "resourceClass": "temporary_artifact",
+      "operation": "cleanup",
+      "disposition": "exempt",
+      "safetyContract": "The test owns a private bounded fixture and removes only resources created for that test invocation."
+    },
+    {
+      "path": "tests/install/unit/uninstall-truthfulness.test.sh",
       "resourceClass": "temporary_artifact",
       "operation": "cleanup",
       "disposition": "exempt",

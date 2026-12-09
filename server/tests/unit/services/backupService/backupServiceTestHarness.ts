@@ -131,9 +131,14 @@ vi.mock('../../../../src/services/featureFlagService', () => ({
   },
 }));
 
+/** Key check value of the instance under test (see services/encryptionKeyBinding). */
+export const LIVE_ENCRYPTION_KEY_CHECK = `v1:${'a'.repeat(64)}`;
+
 vi.mock('../../../../src/utils/encryption', () => ({
   isEncrypted: vi.fn().mockReturnValue(false),
   decrypt: vi.fn().mockImplementation((v) => v),
+  getEncryptionKeyCheckValue: vi.fn(() => `v1:${'a'.repeat(64)}`),
+  isSupportedEncryptionKeyCheckValue: vi.fn((value: string) => /^v1:[0-9a-f]{64}$/.test(value)),
 }));
 
 vi.mock('../../../../src/services/ai/config', () => ({

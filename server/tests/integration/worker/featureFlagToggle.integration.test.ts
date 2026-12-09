@@ -258,6 +258,11 @@ describe('feature flag admin + worker integration', () => {
       stopDatabaseHealthCheck: vi.fn(),
     }));
 
+    // models/prisma is mocked without a client, so the key check has no
+    // database to read; the binding has its own unit tests.
+    vi.doMock('../../../src/services/encryptionKeyBinding', () => ({
+      verifyEncryptionKeyBinding: vi.fn(async () => undefined),
+    }));
 
 
     vi.doMock('../../../src/services/workerHeartbeatRegistry', () => ({

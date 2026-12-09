@@ -202,4 +202,12 @@ describe('AI provider profile settings adapter', () => {
       ),
     ).toThrow('AI provider credential updates must reference existing profiles and valid secrets');
   });
+
+  // The settings registry rejects these at the admin update boundary; the
+  // adapter keeps its own check for any other caller.
+  it.each([[[]], ['not-profiles']])('rejects invalid provider profile replacements: %j', (aiProviderProfiles) => {
+    expect(() => normalizeAIProviderProfileSettingsUpdate({ aiProviderProfiles }, {})).toThrow(
+      'AI provider profiles must be a non-empty array of valid profiles',
+    );
+  });
 });

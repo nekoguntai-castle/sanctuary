@@ -8,10 +8,9 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { requireWalletAccess } from '../../middleware/walletAccess';
 import { validate } from '../../middleware/validate';
-import { systemSettingRepository, utxoRepository, transactionRepository } from '../../repositories';
+import { utxoRepository, transactionRepository, isSpendableUtxo } from '../../repositories';
 import { checkWalletAccess } from '../../services/accessControl';
-import { SystemSettingSchemas } from '../../utils/safeJson';
-import { DEFAULT_CONFIRMATION_THRESHOLD } from '../../constants';
+import { getSetting } from '../../services/systemSettingsRegistry';
 import { bigIntToNumberOrZero } from '../../utils/errors';
 import { extractPagination, setTruncationHeaders } from '../../utils/pagination';
 import { asyncHandler } from '../../errors/errorHandler';
@@ -34,7 +33,7 @@ router.get('/wallets/:walletId/utxos', requireWalletAccess('view'), asyncHandler
   const { effectiveLimit, effectiveOffset } = pagination;
 
   // Get confirmation threshold setting
-  const confirmationThreshold = await systemSettingRepository.getParsed('confirmationThreshold', SystemSettingSchemas.number, DEFAULT_CONFIRMATION_THRESHOLD);
+  const confirmationThreshold = await getSetting('confirmationThreshold');
 
   const [summary, utxos] = await Promise.all([
     utxoRepository.aggregateUnspent(walletId),
@@ -52,13 +51,13 @@ router.get('/wallets/:walletId/utxos', requireWalletAccess('view'), asyncHandler
   // Use transaction blockTime for the UTXO date (when it was created on blockchain)
   const serializedUtxos = utxos.map(utxo => {
     const blockTime = txBlockTimes.get(utxo.txid);
-    const isLockedByDraft = !!utxo.draftLock;
     return {
       ...utxo,
       amount: Number(utxo.amount),
       blockHeight: utxo.blockHeight ? Number(utxo.blockHeight) : null,
-      // Spendable if not frozen, not locked by draft, and has enough confirmations
-      spendable: !utxo.frozen && !isLockedByDraft && utxo.confirmations >= confirmationThreshold,
+      // Same definition transaction building uses (unspent, unfrozen, deep
+      // enough, not draft-locked); the listing only loads unspent rows.
+      spendable: isSpendableUtxo(utxo, { threshold: confirmationThreshold, excludeLocked: true }),
       // Display-only: blockTime ?? createdAt. Tax/age (utxoRepository.aggregateUnspentByConfirmationTime)
       // instead treats a missing block time as age 0 (short-term).
       createdAt: blockTime ? blockTime.toISOString() : utxo.createdAt.toISOString(),

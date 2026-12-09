@@ -3,9 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   acquireLock,
   capturedLogs,
-  extendLock,
   mockHardTerminate,
   releaseLock,
+  renewLock,
   type WorkerJobQueueAccessor,
 } from './workerJobQueueTestHarness';
 import {
@@ -18,7 +18,10 @@ import {
 } from '../../../../src/worker/workerJobQueue/jobFailureClassification';
 import { hasSupportedSyncJobContractVersion } from '../../../../src/jobs/syncJobContract';
 import type { JobExecutionContext } from '../../../../src/jobs/types';
+import type { LockRenewalResult } from '../../../../src/infrastructure/distributedLock';
 import { registerWorkerJobQueueInternalLockConfigContracts } from './workerJobQueue.internal-lock-config.contracts';
+
+const OWNERSHIP_MISMATCH: LockRenewalResult = { status: 'lost', loss: 'ownership_mismatch' };
 
 export const registerWorkerJobQueueInternalLockContracts = (getQueue: WorkerJobQueueAccessor) => {
   let queue: ReturnType<WorkerJobQueueAccessor>;
@@ -800,7 +803,7 @@ export const registerWorkerJobQueueInternalLockContracts = (getQueue: WorkerJobQ
         expiresAt: Date.now() + 1200,
         isLocal: false,
       } as any);
-      vi.mocked(extendLock).mockResolvedValueOnce(null);
+      vi.mocked(renewLock).mockResolvedValueOnce(OWNERSHIP_MISMATCH);
 
       queue.registerHandler('sync', {
         name: 'locked-lost',
@@ -837,12 +840,15 @@ export const registerWorkerJobQueueInternalLockContracts = (getQueue: WorkerJobQ
         expiresAt: Date.now() + 1800,
         isLocal: false,
       } as any);
-      vi.mocked(extendLock).mockResolvedValueOnce({
-        key: 'lock:refresh-success',
-        token: 'token-refreshed',
-        expiresAt: Date.now() + 3600,
-        isLocal: false,
-      } as any);
+      vi.mocked(renewLock).mockResolvedValueOnce({
+        status: 'extended',
+        lock: {
+          key: 'lock:refresh-success',
+          token: 'token-refreshed',
+          expiresAt: Date.now() + 3600,
+          isLocal: false,
+        },
+      });
 
       let refreshCallback: (() => Promise<void>) | undefined;
       const fakeTimer = { unref: vi.fn() } as any;
@@ -875,7 +881,7 @@ export const registerWorkerJobQueueInternalLockContracts = (getQueue: WorkerJobQ
       resolveHandler?.({ ok: true });
 
       await expect(runPromise).resolves.toEqual({ ok: true });
-      expect(vi.mocked(extendLock)).toHaveBeenCalledWith(
+      expect(vi.mocked(renewLock)).toHaveBeenCalledWith(
         expect.objectContaining({ key: 'lock:refresh-success' }),
         1800
       );
@@ -883,15 +889,15 @@ export const registerWorkerJobQueueInternalLockContracts = (getQueue: WorkerJobQ
       setTimeoutSpy.mockRestore();
     });
 
-    it('does not terminate or stale-release when handler settlement wins an in-flight refresh race', async () => {
+    it('does not terminate or stale-release when handler settlement wins an in-flight mismatched refresh', async () => {
       vi.mocked(acquireLock).mockResolvedValueOnce({
         key: 'lock:handler-wins',
         token: 'token-handler-wins',
         expiresAt: Date.now() + 1800,
         isLocal: false,
       } as any);
-      let resolveRefresh: ((value: null) => void) | undefined;
-      vi.mocked(extendLock).mockImplementationOnce(
+      let resolveRefresh: ((value: LockRenewalResult) => void) | undefined;
+      vi.mocked(renewLock).mockImplementationOnce(
         () => new Promise((resolve) => { resolveRefresh = resolve; })
       );
       let refreshCallback: (() => void) | undefined;
@@ -920,7 +926,7 @@ export const registerWorkerJobQueueInternalLockContracts = (getQueue: WorkerJobQ
       resolveHandler?.({ committed: true });
       await Promise.resolve();
       await Promise.resolve();
-      resolveRefresh?.(null);
+      resolveRefresh?.(OWNERSHIP_MISMATCH);
 
       await expect(runPromise).resolves.toEqual({ committed: true });
       expect(mockHardTerminate).not.toHaveBeenCalled();
@@ -930,7 +936,7 @@ export const registerWorkerJobQueueInternalLockContracts = (getQueue: WorkerJobQ
       setTimeoutSpy.mockRestore();
     });
 
-    it('does not terminate or stale-release when an in-flight refresh rejects after settlement', async () => {
+    it('does not terminate, and releases by token, when an in-flight refresh rejects after settlement', async () => {
       vi.mocked(acquireLock).mockResolvedValueOnce({
         key: 'lock:handler-wins-error',
         token: 'token-handler-wins-error',
@@ -938,7 +944,7 @@ export const registerWorkerJobQueueInternalLockContracts = (getQueue: WorkerJobQ
         isLocal: false,
       } as any);
       let rejectRefresh: ((error: Error) => void) | undefined;
-      vi.mocked(extendLock).mockImplementationOnce(
+      vi.mocked(renewLock).mockImplementationOnce(
         () => new Promise((_resolve, reject) => { rejectRefresh = reject; })
       );
       let refreshCallback: (() => void) | undefined;
@@ -967,8 +973,10 @@ export const registerWorkerJobQueueInternalLockContracts = (getQueue: WorkerJobQ
 
       await expect(runPromise).resolves.toEqual({ committed: true });
       expect(mockHardTerminate).not.toHaveBeenCalled();
-      expect(releaseLock).not.toHaveBeenCalledWith(
-        expect.objectContaining({ key: 'lock:handler-wins-error' })
+      // An unconfirmed renewal is not a mismatch: the confirmed token is still
+      // released, which is a compare-and-delete and cannot remove another owner's key.
+      expect(releaseLock).toHaveBeenCalledWith(
+        expect.objectContaining({ token: 'token-handler-wins-error' })
       );
       setTimeoutSpy.mockRestore();
     });
@@ -980,8 +988,8 @@ export const registerWorkerJobQueueInternalLockContracts = (getQueue: WorkerJobQ
         expiresAt: Date.now() + 1800,
         isLocal: false,
       } as any);
-      let resolveRefresh: ((value: null) => void) | undefined;
-      vi.mocked(extendLock).mockImplementationOnce(
+      let resolveRefresh: ((value: LockRenewalResult) => void) | undefined;
+      vi.mocked(renewLock).mockImplementationOnce(
         () => new Promise((resolve) => { resolveRefresh = resolve; })
       );
       let refreshCallback: (() => void) | undefined;
@@ -1012,7 +1020,7 @@ export const registerWorkerJobQueueInternalLockContracts = (getQueue: WorkerJobQ
       await Promise.resolve();
       await Promise.resolve();
       refreshCallback?.();
-      resolveRefresh?.(null);
+      resolveRefresh?.(OWNERSHIP_MISMATCH);
 
       await rejection;
       expect(capturedSignal?.aborted).toBe(true);
@@ -1034,7 +1042,7 @@ export const registerWorkerJobQueueInternalLockContracts = (getQueue: WorkerJobQ
         expiresAt: Date.now() + 30,
         isLocal: false,
       } as any);
-      vi.mocked(extendLock).mockResolvedValueOnce(null);
+      vi.mocked(renewLock).mockResolvedValueOnce(OWNERSHIP_MISMATCH);
       const returningTerminator = vi.fn(() => undefined) as any;
 
       const runPromise = processJobWithLock(
@@ -1103,7 +1111,7 @@ export const registerWorkerJobQueueInternalLockContracts = (getQueue: WorkerJobQ
         isLocal: false,
       } as any);
       let resolveRefresh: ((value: any) => void) | undefined;
-      vi.mocked(extendLock).mockImplementationOnce(
+      vi.mocked(renewLock).mockImplementationOnce(
         () => new Promise((resolve) => { resolveRefresh = resolve; })
       );
       const callbacks: Array<() => void> = [];
@@ -1129,13 +1137,16 @@ export const registerWorkerJobQueueInternalLockContracts = (getQueue: WorkerJobQ
       await Promise.resolve();
       callbacks[0]?.();
       callbacks[0]?.();
-      expect(extendLock).toHaveBeenCalledTimes(1);
+      expect(renewLock).toHaveBeenCalledTimes(1);
 
       resolveRefresh?.({
-        key: 'lock:serialized',
-        token: 'token-refreshed',
-        expiresAt: Date.now() + 1800,
-        isLocal: false,
+        status: 'extended',
+        lock: {
+          key: 'lock:serialized',
+          token: 'token-refreshed',
+          expiresAt: Date.now() + 1800,
+          isLocal: false,
+        },
       });
       await Promise.resolve();
       await Promise.resolve();
@@ -1147,21 +1158,20 @@ export const registerWorkerJobQueueInternalLockContracts = (getQueue: WorkerJobQ
       setTimeoutSpy.mockRestore();
     });
 
-    it('aborts when lock refresh throws and ignores later refresh ticks', async () => {
+    it.each([
+      ['an Error', new Error('refresh failed'), 'refresh failed'],
+      ['a non-Error value', 'refresh failed as string', 'refresh failed as string'],
+    ])('retries a refresh that throws %s and aborts only at the lease deadline', async (_label, thrown, logged) => {
+      vi.useFakeTimers();
       vi.mocked(acquireLock).mockResolvedValueOnce({
         key: 'lock:refresh-error',
         token: 'token-error',
         expiresAt: Date.now() + 1800,
         isLocal: false,
       } as any);
-      vi.mocked(extendLock).mockRejectedValueOnce(new Error('refresh failed'));
-
-      let refreshCallback: (() => Promise<void>) | undefined;
-      const fakeTimer = { unref: vi.fn() } as any;
-      const setTimeoutSpy = vi.spyOn(global, 'setTimeout').mockImplementation((cb: any) => {
-        refreshCallback = cb;
-        return fakeTimer;
-      });
+      // Refresh at 600 ms, retries at 850 ms and 1350 ms; the 450 ms margin puts
+      // the deadline at 1350 ms, before the second retry can run.
+      vi.mocked(renewLock).mockRejectedValueOnce(thrown).mockRejectedValueOnce(thrown);
 
       queue.registerHandler('sync', {
         name: 'locked-refresh-error',
@@ -1180,55 +1190,27 @@ export const registerWorkerJobQueueInternalLockContracts = (getQueue: WorkerJobQ
       });
       const rejection = expect(runPromise).rejects.toThrow('Lock lost for sync:locked-refresh-error');
 
-      await Promise.resolve();
-      await Promise.resolve();
-      await refreshCallback?.();
+      await vi.advanceTimersByTimeAsync(1349);
+      expect(renewLock).toHaveBeenCalledTimes(2);
+      expect(mockHardTerminate).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(1);
       await rejection;
-      await refreshCallback?.();
       expect(mockHardTerminate).toHaveBeenCalledOnce();
-
-      setTimeoutSpy.mockRestore();
-    });
-
-    it('aborts when lock refresh throws a non-Error value', async () => {
-      vi.mocked(acquireLock).mockResolvedValueOnce({
-        key: 'lock:refresh-non-error',
-        token: 'token-non-error',
-        expiresAt: Date.now() + 1800,
-        isLocal: false,
-      } as any);
-      vi.mocked(extendLock).mockRejectedValueOnce('refresh failed as string');
-
-      let refreshCallback: (() => Promise<void>) | undefined;
-      const fakeTimer = { unref: vi.fn() } as any;
-      const setTimeoutSpy = vi.spyOn(global, 'setTimeout').mockImplementation((cb: any) => {
-        refreshCallback = cb;
-        return fakeTimer;
-      });
-
-      queue.registerHandler('sync', {
-        name: 'locked-refresh-non-error',
-        queue: 'sync',
-        handler: vi.fn(() => new Promise(() => undefined)),
-        lockOptions: {
-          lockKey: () => 'lock:refresh-non-error',
-          lockTtlMs: 1800,
+      expect(capturedLogs).toContainEqual({
+        level: 'error',
+        message: 'Lost distributed lock; terminating worker: sync:locked-refresh-error',
+        meta: {
+          jobId: 'j-refresh-error',
+          lockKey: 'lock:refresh-error',
+          loss: 'renewal_lost',
+          error: logged,
         },
       });
-
-      const runPromise = (queue as any).processJob('sync', {
-        id: 'j-refresh-non-error',
-        name: 'locked-refresh-non-error',
-        data: {},
-      });
-      const rejection = expect(runPromise).rejects.toThrow('Lock lost for sync:locked-refresh-non-error');
-
-      await Promise.resolve();
-      await Promise.resolve();
-      await refreshCallback?.();
-      await rejection;
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(renewLock).toHaveBeenCalledTimes(2);
       expect(mockHardTerminate).toHaveBeenCalledOnce();
 
-      setTimeoutSpy.mockRestore();
+      vi.useRealTimers();
     });
 };

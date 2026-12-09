@@ -62,6 +62,10 @@ vi.mock('../../../src/services/startupManager', () => ({
   getStartupStatus: vi.fn(),
 }));
 
+vi.mock('../../../src/services/encryptionKeyBinding', () => ({
+  getEncryptionKeyBindingStatus: vi.fn(() => ({ ok: true, state: 'verified' })),
+}));
+
 vi.mock('node:fs/promises', () => ({
   statfs: vi.fn(),
 }));
@@ -85,6 +89,7 @@ import { jobQueue } from '../../../src/jobs';
 import { getCacheInvalidationStatus } from '../../../src/services/cacheInvalidation';
 import { isSupportPackageGenerationFenced } from '../../../src/services/supportPackage/generationFence';
 import { getStartupStatus } from '../../../src/services/startupManager';
+import { getEncryptionKeyBindingStatus } from '../../../src/services/encryptionKeyBinding';
 import { statfs } from 'node:fs/promises';
 
 // Import the router after mocks
@@ -413,6 +418,27 @@ describe('Health API', () => {
         message: 'Support package generation is fenced; restart the API service to clear',
         details: { fenced: true },
       });
+    });
+
+    it('reports whether the encryption key was verified against the database, without the value', async () => {
+      (getStartupStatus as Mock).mockReturnValue({
+        started: true,
+        overallSuccess: true,
+        services: [],
+      });
+
+      const verified = await request(app).get('/api/v1/health');
+      expect(verified.body.components.startup.status).toBe('healthy');
+      expect(verified.body.components.startup.details.encryptionKeyCheckOk).toBe(true);
+
+      (getEncryptionKeyBindingStatus as Mock).mockReturnValueOnce({
+        ok: false,
+        state: 'unsupported-stored-value',
+      });
+      const unverified = await request(app).get('/api/v1/health');
+      expect(unverified.body.components.startup.details.encryptionKeyCheckOk).toBe(false);
+      expect(JSON.stringify(unverified.body.components.startup)).not.toContain('v1:');
+      expect(Object.keys(unverified.body.components.startup.details)).not.toContain('state');
     });
 
     it('should report startup as degraded when not started', async () => {

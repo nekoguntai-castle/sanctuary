@@ -4,10 +4,9 @@
  * Fee and transaction size estimation utilities.
  */
 
-import { systemSettingRepository, walletRepository } from '../../repositories';
-import { DEFAULT_DUST_THRESHOLD } from '../../constants';
+import { walletRepository } from '../../repositories';
+import { getSetting } from '../systemSettingsRegistry';
 import { getErrorMessage } from '../../utils/errors';
-import { SystemSettingSchemas } from '../../utils/safeJson';
 import { selectUTXOsExact } from './utxoSelection';
 import { addressToOutputScript, getNetwork } from './utils';
 import { normalizeLegacyBitcoinNetwork } from './networks';
@@ -21,7 +20,7 @@ import {
  * Get dust threshold from system settings
  */
 export async function getDustThreshold(): Promise<number> {
-  return systemSettingRepository.getParsed('dustThreshold', SystemSettingSchemas.number, DEFAULT_DUST_THRESHOLD);
+  return getSetting('dustThreshold');
 }
 
 /**

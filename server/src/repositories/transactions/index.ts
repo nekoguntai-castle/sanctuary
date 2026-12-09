@@ -6,6 +6,7 @@ export * from './core';
 export * from './exportPage';
 export * from './sync';
 export * from './visibility';
+export * from './confirmationState';
 
 export const transactionRepository = {
   ...core,

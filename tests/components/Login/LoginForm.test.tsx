@@ -33,6 +33,9 @@ const defaultProps = {
   isBootLoading: false,
   error: null as string | null,
   notice: null as string | null,
+  signOutUnconfirmed: false,
+  isRetryingSignOut: false,
+  onRetrySignOut: vi.fn(),
   showResendVerification: false,
   isResendingVerification: false,
   resendFeedback: null as { kind: 'success' | 'error'; message: string } | null,
@@ -206,5 +209,42 @@ describe('LoginForm', () => {
       expect(screen.getByText('Too many requests.')).toBeInTheDocument();
       expect(screen.queryByText('A new email has been sent.')).not.toBeInTheDocument();
     });
+  });
+
+  describe('unconfirmed sign-out notice', () => {
+    it('is hidden after an ordinary sign-out', () => {
+      renderForm();
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Try signing out again' })).not.toBeInTheDocument();
+    });
+
+    it('says the session may still be active and offers a retry', () => {
+      const onRetrySignOut = vi.fn();
+      renderForm({ signOutUnconfirmed: true, onRetrySignOut });
+
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'You are signed out here, but sign-out could not be confirmed with the server. Your session may still be active on this device.',
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Try signing out again' }));
+      expect(onRetrySignOut).toHaveBeenCalledTimes(1);
+    });
+
+    it('blocks sign-in while the retry is on the wire, and the retry while a sign-in is', () => {
+      const { rerender } = renderForm({ signOutUnconfirmed: true, isRetryingSignOut: true });
+      expect(screen.getByRole('button', { name: 'Sign In' })).toBeDisabled();
+
+      rerender(<LoginForm {...defaultProps} signOutUnconfirmed isLoading />);
+      expect(screen.getByRole('button', { name: 'Try signing out again' })).toBeDisabled();
+    });
+  });
+
+  it('is read-only and busy while a submit is in flight', () => {
+    renderForm({ isLoading: true, isRegisterMode: true });
+
+    expect(screen.getByLabelText('Username')).toHaveAttribute('readonly');
+    expect(screen.getByLabelText('Email')).toHaveAttribute('readonly');
+    expect(screen.getByLabelText('Password')).toHaveAttribute('readonly');
+    expect(screen.getByLabelText('Username').closest('form')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByRole('button', { name: 'Already have an account? Sign in' })).toBeDisabled();
   });
 });

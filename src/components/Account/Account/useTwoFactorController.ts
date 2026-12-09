@@ -9,6 +9,7 @@ import {
   canVerifySetupCode,
   getTwoFactorErrorMessage,
 } from './twoFactorHelpers';
+import type { TwoFactorSetupStep } from '../types';
 import type { TwoFactorController } from './types';
 
 export const useTwoFactorController = (): TwoFactorController => {
@@ -16,7 +17,10 @@ export const useTwoFactorController = (): TwoFactorController => {
   const twoFactorEnabled = user?.twoFactorEnabled ?? false;
   const managementRequests = useLatestRequest();
   const managementPending = useRef(false);
-  const [showSetupModal, setShowSetupModal] = useState(false);
+  // True from the regenerate request until its reply. The server swaps the
+  // codes as soon as it accepts the request, so the modal must stay to show them.
+  const regenerating = useRef(false);
+  const [setupStep, setSetupStep] = useState<TwoFactorSetupStep>('idle');
   const [showDisableModal, setShowDisableModal] = useState(false);
   const [showBackupCodesModal, setShowBackupCodesModal] = useState(false);
   const [setupData, setSetupData] = useState<{ secret: string; qrCodeDataUrl: string } | null>(null);
@@ -40,7 +44,7 @@ export const useTwoFactorController = (): TwoFactorController => {
       const data = await twoFactorApi.setup2FA();
       if (!managementRequests.isCurrent(owner)) return;
       setSetupData(data);
-      setShowSetupModal(true);
+      setSetupStep('scanning');
     } catch (error) {
       if (managementRequests.isCurrent(owner)) {
         setTwoFactorError(getTwoFactorErrorMessage(error, 'Failed to start 2FA setup'));
@@ -54,22 +58,32 @@ export const useTwoFactorController = (): TwoFactorController => {
   const verifyAndEnable = async () => {
     if (!canVerifySetupCode(setupVerifyCode) || managementPending.current) return;
     managementPending.current = true;
-    const owner = managementRequests.begin();
+    managementRequests.begin();
     setIs2FALoading(true);
     setTwoFactorError(null);
+    setSetupStep('verifying');
 
+    // The reply is applied without an ownership check. `closeSetup` refuses to
+    // run while verifying, so nothing here can retire the request; if it were
+    // dropped, 2FA would be on with backup codes nobody has seen.
     try {
       const result = await enableTwoFactor(setupVerifyCode);
-      if (!managementRequests.isCurrent(owner) || result === null) return;
+      if (result === null) {
+        // The session layer declined (duplicate or retired session): nothing changed.
+        setSetupStep('scanning');
+        return;
+      }
       setBackupCodes(result.backupCodes);
       setSetupVerifyCode('');
       setSetupData(null);
+      setSetupStep('showingCodes');
     } catch (error) {
-      if (managementRequests.isCurrent(owner)) setTwoFactorError(getTwoFactorErrorMessage(error, 'Invalid verification code'));
+      setTwoFactorError(getTwoFactorErrorMessage(error, 'Invalid verification code'));
+      setSetupStep('scanning');
     } finally {
       // Only the admitted operation reaches finally; duplicates cannot release it.
       managementPending.current = false;
-      if (managementRequests.isCurrent(owner)) setIs2FALoading(false);
+      setIs2FALoading(false);
     }
   };
 
@@ -98,26 +112,27 @@ export const useTwoFactorController = (): TwoFactorController => {
   const regenerateBackupCodes = async () => {
     if (!canRegenerateBackupCodes(disablePassword, regenerateToken) || managementPending.current) return;
     managementPending.current = true;
-    const owner = managementRequests.begin();
+    managementRequests.begin();
+    regenerating.current = true;
     setIs2FALoading(true);
     setTwoFactorError(null);
 
+    // As in verifyAndEnable: `closeBackupCodes` refuses to run while this is
+    // in flight, and the reply is applied without an ownership check.
     try {
       const result = await twoFactorApi.regenerateBackupCodes({
         password: disablePassword,
         token: regenerateToken,
       });
-      if (!managementRequests.isCurrent(owner)) return;
       setBackupCodes(result.backupCodes);
       setDisablePassword('');
       setRegenerateToken('');
     } catch (error) {
-      if (managementRequests.isCurrent(owner)) {
-        setTwoFactorError(getTwoFactorErrorMessage(error, 'Failed to regenerate backup codes'));
-      }
+      setTwoFactorError(getTwoFactorErrorMessage(error, 'Failed to regenerate backup codes'));
     } finally {
+      regenerating.current = false;
       managementPending.current = false;
-      if (managementRequests.isCurrent(owner)) setIs2FALoading(false);
+      setIs2FALoading(false);
     }
   };
 
@@ -138,9 +153,10 @@ export const useTwoFactorController = (): TwoFactorController => {
   };
 
   const closeSetup = () => {
+    if (setupStep === 'verifying') return;
     managementRequests.invalidate();
     setIs2FALoading(false);
-    setShowSetupModal(false);
+    setSetupStep('idle');
     setSetupData(null);
     setSetupVerifyCode('');
     setBackupCodes([]);
@@ -162,6 +178,7 @@ export const useTwoFactorController = (): TwoFactorController => {
   };
 
   const closeBackupCodes = () => {
+    if (regenerating.current) return;
     managementRequests.invalidate();
     setIs2FALoading(false);
     setShowBackupCodesModal(false);
@@ -177,7 +194,8 @@ export const useTwoFactorController = (): TwoFactorController => {
 
   return {
     twoFactorEnabled,
-    showSetupModal,
+    setupStep,
+    showSetupModal: setupStep !== 'idle',
     showDisableModal,
     showBackupCodesModal,
     setupData,

@@ -13,7 +13,9 @@ const {
   memoryCache,
   mockRedisEventBusInstance,
   mockRedisEventBusCtor,
+  mockUninitializedAccessInc,
 } = vi.hoisted(() => ({
+  mockUninitializedAccessInc: vi.fn(),
   mockGetConfig: vi.fn(),
   mockGetErrorMessage: vi.fn((err: unknown, fallback?: string) =>
     err instanceof Error ? err.message : (fallback || 'unknown')
@@ -106,6 +108,10 @@ vi.mock('../../../src/utils/logger', () => ({
 
 vi.mock('../../../src/utils/errors', () => ({
   getErrorMessage: mockGetErrorMessage,
+}));
+
+vi.mock('../../../src/observability/metrics/infrastructureMetrics', () => ({
+  redisUninitializedAccessTotal: { inc: mockUninitializedAccessInc },
 }));
 
 vi.mock('../../../src/services/cache/cacheService', () => ({
@@ -488,6 +494,58 @@ describe('infrastructure/redis', () => {
     expect(redisInfra.getRedisClient()).toBeNull();
     expect(redisInfra.getDistributedCache()).toBe(memoryCache as any);
     expect(redisInfra.getDistributedEventBus()).toBe(localEventBus as any);
+  });
+
+  // The process-local fallback is kept (a late publish during shutdown must not
+  // crash), but handing it out must be loud and counted, not a warning per call.
+  describe('process-local fallback visibility', () => {
+    const errorsFor = (accessor: string) =>
+      mockLogger.error.mock.calls.filter(([, meta]) => meta?.accessor === accessor);
+
+    it('logs at error once per accessor and counts every access before initialization', async () => {
+      const redisInfra = await loadRedisInfra();
+      mockLogger.error.mockClear();
+      mockUninitializedAccessInc.mockClear();
+
+      redisInfra.getDistributedCache();
+      redisInfra.getNamespacedCache('token-revocation');
+      redisInfra.getDistributedEventBus();
+      redisInfra.getDistributedEventBus();
+
+      expect(errorsFor('cache')).toHaveLength(1);
+      expect(errorsFor('eventBus')).toHaveLength(1);
+      expect(mockLogger.error).toHaveBeenCalledWith(
+        'Redis not initialized: returning a process-local fallback that other processes cannot see',
+        { accessor: 'cache' },
+      );
+      expect(mockUninitializedAccessInc.mock.calls).toEqual([
+        [{ accessor: 'cache' }],
+        [{ accessor: 'cache' }],
+        [{ accessor: 'eventBus' }],
+        [{ accessor: 'eventBus' }],
+      ]);
+    });
+
+    it('stays silent while initialized and logs again after shutdown', async () => {
+      const redisInfra = await loadRedisInfra();
+      redisInfra.getDistributedCache();
+      await redisInfra.initializeRedis();
+      mockLogger.error.mockClear();
+      mockUninitializedAccessInc.mockClear();
+
+      redisInfra.getDistributedCache();
+      redisInfra.getDistributedEventBus();
+      expect(mockLogger.error).not.toHaveBeenCalled();
+      expect(mockUninitializedAccessInc).not.toHaveBeenCalled();
+
+      await redisInfra.shutdownRedis();
+      mockLogger.error.mockClear();
+      redisInfra.getDistributedCache();
+      redisInfra.getDistributedCache();
+
+      expect(errorsFor('cache')).toHaveLength(1);
+      expect(mockUninitializedAccessInc).toHaveBeenCalledTimes(2);
+    });
   });
 
   it('P2-2: resets all Redis latches and disconnects main client even if shutdown throws', async () => {

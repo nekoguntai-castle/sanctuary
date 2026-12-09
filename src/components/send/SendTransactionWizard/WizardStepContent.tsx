@@ -1,28 +1,24 @@
 import { TypeSelection, OutputsStep, ReviewStep } from '../steps';
 import type { WizardStep } from '../../../contexts/send';
-import type { TransactionData, UseSendTransactionActionsResult } from '../../../hooks/send/useSendTransactionActions';
+import type { UseSendTransactionActionsResult } from '../../../hooks/send/useSendTransactionActions';
 
 interface WizardStepContentProps {
   actions: UseSendTransactionActionsResult;
   currentStep: WizardStep;
-  effectiveTxData: TransactionData | null;
   isDraftMode: boolean;
   isMultiSig: boolean;
   onSaveDraft: () => void;
   onSign: () => void;
   onSignAndBroadcast: () => void;
-  unsignedPsbt: string | null;
 }
 
 function renderReviewStep({
   actions,
-  effectiveTxData,
   isDraftMode,
   isMultiSig,
   onSaveDraft,
   onSign,
   onSignAndBroadcast,
-  unsignedPsbt,
 }: Omit<WizardStepContentProps, 'currentStep'>) {
   return (
     <ReviewStep
@@ -33,8 +29,8 @@ function renderReviewStep({
       signing={actions.isSigning}
       broadcasting={actions.isBroadcasting || actions.isCreating || actions.isPayjoinBusy}
       savingDraft={actions.isSavingDraft}
-      txData={effectiveTxData}
-      unsignedPsbt={unsignedPsbt}
+      txData={actions.txData}
+      unsignedPsbt={actions.unsignedPsbt}
       signedDevices={actions.signedDevices}
       payjoinStatus={actions.payjoinStatus}
       payjoinUsbBlocked={actions.payjoinUsbBlocked}
@@ -56,7 +52,7 @@ export function WizardStepContent(props: WizardStepContentProps) {
     case 'type':
       return <TypeSelection />;
     case 'outputs':
-      return <OutputsStep />;
+      return <OutputsStep payjoinStatus={props.actions.payjoinStatus} />;
     case 'review':
       return renderReviewStep(props);
     default:

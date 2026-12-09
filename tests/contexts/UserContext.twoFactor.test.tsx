@@ -6,7 +6,7 @@ import { useUserTwoFactorActions } from '../../src/contexts/useUserTwoFactorActi
 import type { User } from '../../src/types';
 import { triggerLogout } from '../../src/api/refresh';
 
-const api = vi.hoisted(() => ({ me: vi.fn(), login: vi.fn(), logout: vi.fn(), enable: vi.fn(), disable: vi.fn(), preferences: vi.fn() }));
+const api = vi.hoisted(() => ({ me: vi.fn(), login: vi.fn(), logout: vi.fn(async () => ({ confirmed: true })), enable: vi.fn(), disable: vi.fn(), preferences: vi.fn() }));
 vi.mock('../../src/api/auth', async original => ({ ...await original(), getCurrentUser: api.me, login: api.login, logout: api.logout, updatePreferences: api.preferences }));
 vi.mock('../../src/api/twoFactor', async original => ({ ...await original(), enable2FA: api.enable, disable2FA: api.disable }));
 vi.mock('../../src/contexts/useUserTheme', () => ({ useUserTheme: () => {} }));
@@ -28,7 +28,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   api.me.mockResolvedValue({ ...user });
   api.login.mockResolvedValue({ user: { ...user } });
-  api.logout.mockResolvedValue(undefined);
+  api.logout.mockResolvedValue({ confirmed: true });
   api.enable.mockResolvedValue(codes);
   api.disable.mockResolvedValue({ success: true });
 });

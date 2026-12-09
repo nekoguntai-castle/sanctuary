@@ -25,6 +25,7 @@ import {
   stopRemoteElectrumConfigChanges,
 } from './services/bitcoin/remoteElectrumConfigChanges';
 import { validateEncryptionKey } from './utils/encryption';
+import { verifyEncryptionKeyBinding } from './services/encryptionKeyBinding';
 import { createLogger } from './utils/logger';
 import { getErrorMessage } from './utils/errors';
 import { exitNow } from './utils/processExit';
@@ -48,6 +49,9 @@ async function startMcpServer(): Promise<void> {
   await otelPromise;
 
   await connectWithRetry();
+  // MCP reads encrypted node and provider credentials, so it enforces the
+  // same key check as the backend and worker.
+  await verifyEncryptionKeyBinding();
   await startDatabaseHealthCheck();
   await initializeRedis();
   initializeDistributedLock('redis-required');

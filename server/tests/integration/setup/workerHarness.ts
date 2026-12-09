@@ -178,6 +178,12 @@ export const createWorkerTestHarness = async (
     validateEncryptionKey: vi.fn(async () => undefined),
   }));
 
+  // The key is not derived here (see above), so there is nothing to compare
+  // against the database; the binding has its own unit tests.
+  vi.doMock('../../../src/services/encryptionKeyBinding', () => ({
+    verifyEncryptionKeyBinding: vi.fn(async () => undefined),
+  }));
+
 
   vi.doMock('../../../src/infrastructure', () => ({
     initializeDistributedLock: vi.fn(() => undefined),
