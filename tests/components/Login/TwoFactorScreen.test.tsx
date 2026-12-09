@@ -72,6 +72,14 @@ describe('TwoFactorScreen', () => {
     expect(screen.getByRole('button', { name: /Verifying/i })).toBeInTheDocument();
   });
 
+  it('is read-only and cannot be left while the code is being verified', () => {
+    renderScreen({ isLoading: true, twoFactorCode: '123456' });
+
+    expect(screen.getByLabelText('Verification Code')).toHaveAttribute('readonly');
+    expect(screen.getByLabelText('Verification Code').closest('form')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByRole('button', { name: /Back to login/i })).toBeDisabled();
+  });
+
   it('calls onSubmit when form is submitted', () => {
     const onSubmit = vi.fn((e) => e.preventDefault());
     renderScreen({ onSubmit, twoFactorCode: '123456' });

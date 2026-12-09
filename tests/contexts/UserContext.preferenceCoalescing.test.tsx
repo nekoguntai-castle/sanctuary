@@ -142,7 +142,7 @@ describe('preference write coalescing', () => {
     const user = userEvent.setup();
     const inFlight = deferred<authApi.User>();
     vi.mocked(authApi.updatePreferences).mockReturnValue(inFlight.promise);
-    vi.mocked(authApi.logout).mockResolvedValue(undefined as never);
+    vi.mocked(authApi.logout).mockResolvedValue({ confirmed: true });
 
     await renderLoggedIn(user);
 
@@ -171,7 +171,7 @@ describe('preference write coalescing', () => {
     const user = userEvent.setup();
     const inFlight = deferred<authApi.User>();
     vi.mocked(authApi.updatePreferences).mockReturnValue(inFlight.promise);
-    vi.mocked(authApi.logout).mockResolvedValue(undefined as never);
+    vi.mocked(authApi.logout).mockResolvedValue({ confirmed: true });
 
     await renderLoggedIn(user);
 
@@ -197,7 +197,7 @@ describe('preference write coalescing', () => {
   it('flushes a buffered write before logout tears the session down', async () => {
     const user = userEvent.setup();
     vi.mocked(authApi.updatePreferences).mockResolvedValue(mockUser);
-    vi.mocked(authApi.logout).mockResolvedValue(undefined as never);
+    vi.mocked(authApi.logout).mockResolvedValue({ confirmed: true });
 
     await renderLoggedIn(user);
 

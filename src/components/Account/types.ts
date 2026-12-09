@@ -28,7 +28,20 @@ export interface TwoFactorSectionProps {
   onShowBackupCodesModal: () => void;
 }
 
+/**
+ * Where the 2FA setup flow is.
+ *
+ * - `idle`: the modal is closed.
+ * - `scanning`: the QR code is shown and a code can be entered.
+ * - `verifying`: the code is with the server. The modal cannot be closed,
+ *   because a success enables 2FA and returns backup codes shown only once.
+ * - `showingCodes`: 2FA is enabled and its backup codes are on screen.
+ */
+export type TwoFactorSetupStep = 'idle' | 'scanning' | 'verifying' | 'showingCodes';
+
 export interface SetupTwoFactorModalProps {
+  /** The modal is only rendered while the flow is open. */
+  step: Exclude<TwoFactorSetupStep, 'idle'>;
   setupData: { secret: string; qrCodeDataUrl: string } | null;
   setupVerifyCode: string;
   backupCodes: string[];

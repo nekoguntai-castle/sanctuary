@@ -1,21 +1,29 @@
 import { BackupCodesModal } from '../BackupCodesModal';
 import { DisableTwoFactorModal } from '../DisableTwoFactorModal';
 import { SetupTwoFactorModal } from '../SetupTwoFactorModal';
+import type { TwoFactorSetupStep } from '../types';
 import type { TwoFactorController } from './types';
 
 export function AccountModals({ twoFactor }: { twoFactor: TwoFactorController }) {
   return (
     <>
-      {twoFactor.showSetupModal && <SetupModal twoFactor={twoFactor} />}
+      {twoFactor.setupStep !== 'idle' && <SetupModal twoFactor={twoFactor} step={twoFactor.setupStep} />}
       {twoFactor.showDisableModal && <DisableModal twoFactor={twoFactor} />}
       {twoFactor.showBackupCodesModal && <BackupModal twoFactor={twoFactor} />}
     </>
   );
 }
 
-function SetupModal({ twoFactor }: { twoFactor: TwoFactorController }) {
+function SetupModal({
+  twoFactor,
+  step,
+}: {
+  twoFactor: TwoFactorController;
+  step: Exclude<TwoFactorSetupStep, 'idle'>;
+}) {
   return (
     <SetupTwoFactorModal
+      step={step}
       setupData={twoFactor.setupData}
       setupVerifyCode={twoFactor.setupVerifyCode}
       backupCodes={twoFactor.backupCodes}

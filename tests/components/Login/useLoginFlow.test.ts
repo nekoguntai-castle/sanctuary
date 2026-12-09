@@ -11,7 +11,9 @@ const mockClearNotice = vi.fn();
 // boot-loading flag without re-mocking the module.
 const mockUserContextState = {
   isLoading: false,
+  authPhase: 'anonymous',
 };
+const mockRetryLogout = vi.fn();
 
 vi.mock('../../../src/contexts/UserContext', () => ({
   useUser: () => ({
@@ -21,6 +23,8 @@ vi.mock('../../../src/contexts/UserContext', () => ({
     cancel2FA: mockCancel2FA,
     twoFactorPending: false,
     isLoading: mockUserContextState.isLoading,
+    authPhase: mockUserContextState.authPhase,
+    retryLogout: mockRetryLogout,
     error: null,
     notice: null,
     clearError: mockClearError,
@@ -43,7 +47,9 @@ describe('useLoginFlow', () => {
     vi.clearAllMocks();
     // Reset the mutable UserContext state before every test.
     mockUserContextState.isLoading = false;
+    mockUserContextState.authPhase = 'anonymous';
     mockLogin.mockResolvedValue({ success: true });
+    mockRegister.mockResolvedValue({ success: true });
     vi.mocked(getRegistrationStatus).mockResolvedValue({ enabled: true });
     // Mock fetch for health check
     global.fetch = vi.fn().mockResolvedValue({ ok: true, status: 200 });
@@ -238,6 +244,45 @@ describe('useLoginFlow', () => {
     expect(mockRegister).toHaveBeenCalledWith('bob', 'password123', 'bob@test.com');
   });
 
+  // The form used to be rebuilt after every submit, which reset it to sign-in
+  // as a side effect. It now stays mounted, so the reset is explicit.
+  it('returns to sign-in with the username kept when registration awaits email verification', async () => {
+    mockRegister.mockResolvedValue({ success: true, pendingVerification: true, message: 'Check your email' });
+    const { result } = renderHook(() => useLoginFlow());
+    await waitForInitialChecks(result);
+
+    act(() => result.current.toggleMode());
+    act(() => result.current.setUsername('bob'));
+    act(() => result.current.setPassword('password123'));
+    act(() => result.current.setEmail('bob@test.com'));
+
+    const mockEvent = { preventDefault: vi.fn() } as unknown as React.FormEvent;
+    await act(() => result.current.handleSubmit(mockEvent));
+
+    expect(result.current.isRegisterMode).toBe(false);
+    expect(result.current.username).toBe('bob');
+    expect(result.current.password).toBe('');
+    expect(result.current.email).toBe('');
+  });
+
+  it('keeps the registration form as typed when registration fails', async () => {
+    mockRegister.mockResolvedValue({ success: false, message: 'Username taken' });
+    const { result } = renderHook(() => useLoginFlow());
+    await waitForInitialChecks(result);
+
+    act(() => result.current.toggleMode());
+    act(() => result.current.setUsername('bob'));
+    act(() => result.current.setPassword('password123'));
+    act(() => result.current.setEmail('bob@test.com'));
+
+    const mockEvent = { preventDefault: vi.fn() } as unknown as React.FormEvent;
+    await act(() => result.current.handleSubmit(mockEvent));
+
+    expect(result.current.isRegisterMode).toBe(true);
+    expect(result.current.password).toBe('password123');
+    expect(result.current.email).toBe('bob@test.com');
+  });
+
   it('handleSubmit passes the required registration email', async () => {
     const { result } = renderHook(() => useLoginFlow());
     await waitForInitialChecks(result);
@@ -329,6 +374,88 @@ describe('useLoginFlow', () => {
     expect(mockEvent.preventDefault).toHaveBeenCalled();
     expect(mockVerify2FA).not.toHaveBeenCalled();
     expect(mockClearError).not.toHaveBeenCalled();
+  });
+
+  // The form can be mounted while a submit started by an earlier instance is
+  // still in flight (a cross-tab resync unmounts and remounts it).
+  it('reports busy and refuses to submit while UserContext is submitting', async () => {
+    mockUserContextState.authPhase = 'submitting';
+    const { result } = renderHook(() => useLoginFlow());
+    await waitForInitialChecks(result);
+
+    expect(result.current.isLoading).toBe(true);
+
+    const mockEvent = { preventDefault: vi.fn() } as unknown as React.FormEvent;
+    await act(() => result.current.handleSubmit(mockEvent));
+    await act(() => result.current.handle2FASubmit(mockEvent));
+
+    expect(mockLogin).not.toHaveBeenCalled();
+    expect(mockVerify2FA).not.toHaveBeenCalled();
+  });
+
+  describe('sign-out retry', () => {
+    it('tracks the retry and refuses a sign-in until it settles', async () => {
+      let settleRetry!: () => void;
+      mockRetryLogout.mockReturnValueOnce(new Promise<void>((resolve) => { settleRetry = resolve; }));
+      const { result } = renderHook(() => useLoginFlow());
+      await waitForInitialChecks(result);
+
+      let retry!: Promise<void>;
+      act(() => { retry = result.current.handleRetrySignOut(); });
+      expect(result.current.isRetryingSignOut).toBe(true);
+
+      const mockEvent = { preventDefault: vi.fn() } as unknown as React.FormEvent;
+      await act(() => result.current.handleSubmit(mockEvent));
+      expect(mockLogin).not.toHaveBeenCalled();
+
+      await act(async () => { settleRetry(); await retry; });
+      expect(result.current.isRetryingSignOut).toBe(false);
+    });
+
+    it('releases the retry flag when the retry throws', async () => {
+      mockRetryLogout.mockRejectedValueOnce(new Error('unexpected'));
+      const { result } = renderHook(() => useLoginFlow());
+      await waitForInitialChecks(result);
+
+      await act(async () => {
+        await expect(result.current.handleRetrySignOut()).rejects.toThrow('unexpected');
+      });
+
+      expect(result.current.isRetryingSignOut).toBe(false);
+    });
+  });
+
+  describe('second-factor step', () => {
+    it('drops the password once the server asks for the second factor', async () => {
+      mockLogin.mockResolvedValue({ success: false, requires2FA: true, tempToken: 't' });
+      const { result } = renderHook(() => useLoginFlow());
+      await waitForInitialChecks(result);
+      act(() => result.current.setUsername('alice'));
+      act(() => result.current.setPassword('password123'));
+
+      const mockEvent = { preventDefault: vi.fn() } as unknown as React.FormEvent;
+      await act(() => result.current.handleSubmit(mockEvent));
+
+      expect(result.current.username).toBe('alice');
+      expect(result.current.password).toBe('');
+    });
+
+    it('clears a refused code and keeps an accepted one out of the way', async () => {
+      const { result } = renderHook(() => useLoginFlow());
+      await waitForInitialChecks(result);
+      const mockEvent = { preventDefault: vi.fn() } as unknown as React.FormEvent;
+
+      // No input is mounted in a bare hook: the refocus must tolerate that.
+      mockVerify2FA.mockResolvedValueOnce(false);
+      act(() => result.current.setTwoFactorCode('111111'));
+      await act(() => result.current.handle2FASubmit(mockEvent));
+      expect(result.current.twoFactorCode).toBe('');
+
+      mockVerify2FA.mockResolvedValueOnce(true);
+      act(() => result.current.setTwoFactorCode('222222'));
+      await act(() => result.current.handle2FASubmit(mockEvent));
+      expect(result.current.twoFactorCode).toBe('222222');
+    });
   });
 
   describe('unverified email resend', () => {

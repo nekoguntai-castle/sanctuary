@@ -16,9 +16,12 @@ export function useLoginFlow() {
     verify2FA,
     cancel2FA,
     twoFactorPending,
+    authPhase,
     isLoading: isBootLoading,
     error,
     notice,
+    signOutUnconfirmed,
+    retryLogout,
     clearError,
     clearNotice,
   } = useUser();
@@ -32,31 +35,24 @@ export function useLoginFlow() {
   const twoFactorInputRef = useRef<HTMLInputElement>(null);
   const apiCheckGenerationRef = useRef(0);
   const [darkMode, setDarkMode] = useState(false);
-  // Track the submit state locally in addition to reading the boot
-  // loading flag from UserContext.
+  // Two flags from UserContext, kept apart on purpose:
   //
-  // ADR 0001 / 0002 Phase 4/6 UX invariants:
+  //   - `isBootLoading` is true only while the session is being read from the
+  //     server (boot `/auth/me`, or the re-read after another tab logs in).
+  //     AppRoutes shows the skeleton then, so this form is normally not even
+  //     mounted. The flag still disables the submit button and the handlers,
+  //     so a login can never race the probe, and the label stays "Sign In".
   //
-  //   - During the boot `/auth/me` check, the submit button must be
-  //     disabled so the user cannot fire a login API call that races
-  //     the boot authentication probe. A raced login against a session
-  //     that is actually already authenticated can produce a confusing
-  //     error flash or a benign double-request.
+  //   - A submit (`authPhase === 'submitting'`) does NOT unmount this form.
+  //     The fields, the error and the "resend verification email" offer below
+  //     all rely on that. While it runs, the button shows "Signing in..." and
+  //     the form is read-only.
   //
-  //   - During the boot check, the button label must still read
-  //     "Sign In" (not "Signing in..."). The user has not clicked
-  //     anything yet; showing "Signing in..." is confusing and also
-  //     breaks the E2E test `auth.spec.ts:14` which looks for
-  //     `getByRole('button', { name: /sign in/i })`.
-  //
-  //   - During actual submission (after the user clicks Sign In), the
-  //     button must be disabled AND show the "Signing in..." label.
-  //
-  // Splitting into `isBootLoading` (from UserContext) and `isSubmitting`
-  // (local) lets LoginForm/TwoFactorScreen pass the former as `disabled`
-  // and the latter as `isLoading`, so the text and spinner reflect only
-  // real submissions while the button stays un-pressable during boot.
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  // `isSubmitting` is this form's own submit. The context phase is also read
+  // so a form mounted while a submit is still in flight shows it as busy.
+  const [localSubmitting, setLocalSubmitting] = useState(false);
+  const isSubmitting = localSubmitting || authPhase === 'submitting';
+  const [isRetryingSignOut, setIsRetryingSignOut] = useState(false);
 
   // Set when the last sign-in was refused because the email is unverified;
   // offers a credentialed resend (the user has no session to resend with).
@@ -132,24 +128,36 @@ export function useLoginFlow() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     // Belt-and-suspenders: the submit button is already disabled via
-    // the Button `disabled` prop during boot, but refuse to fire the
-    // login/register API call here too so an Enter keypress on the form
-    // cannot sneak past the button state and race the /auth/me probe.
-    if (isBootLoading || isSubmitting) return;
+    // the Button `disabled` prop, but refuse to fire the login/register
+    // API call here too so an Enter keypress on the form cannot sneak past
+    // the button state and race the /auth/me probe, a second submit, or a
+    // sign-out retry (whose response would clear the new session's cookies).
+    if (isBootLoading || isSubmitting || isRetryingSignOut) return;
     clearError();
     clearNotice();
     setEmailVerificationRequired(false);
     setResendFeedback(null);
-    setIsSubmitting(true);
+    setLocalSubmitting(true);
     try {
       if (isRegisterMode) {
-        await register(username, password, email);
+        const result = await register(username, password, email);
+        if (result.pendingVerification) {
+          // The account exists but cannot sign in until the email is
+          // verified. Return to sign-in with the username kept, so the form
+          // does not invite registering the same account twice.
+          setIsRegisterMode(false);
+          setPassword('');
+          setEmail('');
+        }
       } else {
         const result = await login(username, password);
         setEmailVerificationRequired(result.emailVerificationRequired === true);
+        // The form stays mounted behind the second-factor step, and the
+        // password is not needed again once it has been accepted.
+        if (result.requires2FA) setPassword('');
       }
     } finally {
-      setIsSubmitting(false);
+      setLocalSubmitting(false);
     }
   };
 
@@ -158,11 +166,16 @@ export function useLoginFlow() {
     if (isBootLoading || isSubmitting) return;
     clearError();
     clearNotice();
-    setIsSubmitting(true);
+    setLocalSubmitting(true);
     try {
-      await verify2FA(twoFactorCode);
+      const verified = await verify2FA(twoFactorCode);
+      if (!verified) {
+        // A refused code is never worth editing: start the next one clean.
+        setTwoFactorCode('');
+        twoFactorInputRef.current?.focus();
+      }
     } finally {
-      setIsSubmitting(false);
+      setLocalSubmitting(false);
     }
   };
 
@@ -179,6 +192,15 @@ export function useLoginFlow() {
       });
     } finally {
       setIsResendingVerification(false);
+    }
+  };
+
+  const handleRetrySignOut = async () => {
+    setIsRetryingSignOut(true);
+    try {
+      await retryLogout();
+    } finally {
+      setIsRetryingSignOut(false);
     }
   };
 
@@ -215,6 +237,8 @@ export function useLoginFlow() {
     isBootLoading,
     error,
     notice,
+    signOutUnconfirmed,
+    isRetryingSignOut,
     emailVerificationRequired,
     isResendingVerification,
     resendFeedback,
@@ -230,6 +254,7 @@ export function useLoginFlow() {
     handle2FASubmit,
     handleCancel2FA,
     handleResendVerification,
+    handleRetrySignOut,
     toggleMode,
   };
 }

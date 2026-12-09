@@ -134,6 +134,7 @@ describe('UserProvider preference writes and identity-keyed effects', () => {
     const user = await renderSignedIn();
     const devicesBaseline = callCount(devicesApi.getDevices);
 
+    vi.mocked(authApi.logout).mockResolvedValue({ confirmed: true });
     await user.click(screen.getByTestId('logout'));
     await waitFor(() => expect(screen.getByTestId('auth')).toHaveTextContent('false'));
     vi.mocked(authApi.login).mockResolvedValue({ user: { ...mockUser, id: 'user-2' } } as never);

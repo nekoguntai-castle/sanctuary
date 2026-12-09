@@ -77,6 +77,7 @@ describe('Login Component', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockLogin.mockResolvedValue({ success: true });
+    mockRegister.mockResolvedValue({ success: true });
     mockFetch.mockResolvedValue({ ok: true });
 
     // Mock matchMedia for system theme detection
@@ -352,6 +353,7 @@ describe('Login Component - 2FA Flow', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockLogin.mockResolvedValue({ success: true });
+    mockRegister.mockResolvedValue({ success: true });
     mockFetch.mockResolvedValue({ ok: true });
 
     Object.defineProperty(window, 'matchMedia', {
@@ -458,6 +460,7 @@ describe('Login Component - Error Display', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockLogin.mockResolvedValue({ success: true });
+    mockRegister.mockResolvedValue({ success: true });
     mockFetch.mockResolvedValue({ ok: true });
 
     Object.defineProperty(window, 'matchMedia', {
@@ -501,6 +504,7 @@ describe('Login Component - Loading branches', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockLogin.mockResolvedValue({ success: true });
+    mockRegister.mockResolvedValue({ success: true });
     mockFetch.mockResolvedValue({ ok: true });
 
     Object.defineProperty(window, 'matchMedia', {
@@ -612,7 +616,7 @@ describe('Login Component - Loading branches', () => {
 
     let resolveRegister: (() => void) | undefined;
     mockRegister.mockImplementation(
-      () => new Promise<void>((res) => { resolveRegister = () => res(); })
+      () => new Promise<{ success: boolean }>((res) => { resolveRegister = () => res({ success: true }); })
     );
 
     vi.resetModules();
