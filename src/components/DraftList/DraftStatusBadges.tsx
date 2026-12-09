@@ -10,6 +10,7 @@ import {
   ShieldX,
   type LucideIcon,
 } from 'lucide-react';
+import { isBroadcastApproved } from '@sanctuary/shared/constants/drafts';
 import type { DraftTransaction } from '../../api/drafts';
 import type { ExpirationInfo } from './types';
 import {
@@ -26,13 +27,11 @@ interface DraftStatusBadgesProps {
 
 const statusBadgeBase = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium';
 
-// Mirrors the broadcast allow-list (api/transactions/broadcasting.ts): a draft whose approval
-// is pending, rejected, vetoed or expired is refused at broadcast, so it is not "ready".
-const BROADCAST_APPROVAL_STATUSES = new Set(['not_required', 'approved']);
-
+// Same predicate as the server's broadcast gate (api/transactions/broadcasting.ts): a draft whose
+// approval is pending, rejected, vetoed or expired is refused at broadcast, so it is not "ready".
 // Drafts from older servers carry no approvalStatus; they predate approval workflows.
 const isBroadcastAllowed = (draft: DraftTransaction): boolean =>
-  BROADCAST_APPROVAL_STATUSES.has(draft.approvalStatus ?? 'not_required');
+  isBroadcastApproved(draft.approvalStatus ?? 'not_required');
 
 const APPROVAL_BADGES: Record<string, { label: string; className: string; Icon: LucideIcon }> = {
   pending: { label: 'Awaiting approval', className: 'bg-warning-100 text-warning-700 dark:bg-warning-900/30', Icon: ShieldAlert },

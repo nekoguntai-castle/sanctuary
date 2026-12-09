@@ -330,40 +330,6 @@ describe('User Repository', () => {
     });
   });
 
-  describe('update2FA', () => {
-    it('should enable 2FA with secret', async () => {
-      const updatedUser = { id: 'user-123', twoFactorEnabled: true, twoFactorSecret: 'secret' };
-      (prisma.user.update as Mock).mockResolvedValue(updatedUser);
-
-      const result = await userRepository.update2FA('user-123', {
-        twoFactorEnabled: true,
-        twoFactorSecret: 'secret',
-      });
-
-      expect(result).toEqual(updatedUser);
-      expect(prisma.user.update).toHaveBeenCalledWith({
-        where: { id: 'user-123' },
-        data: { twoFactorEnabled: true, twoFactorSecret: 'secret' },
-      });
-    });
-
-    it('should disable 2FA and clear secret', async () => {
-      const updatedUser = { id: 'user-123', twoFactorEnabled: false, twoFactorSecret: null };
-      (prisma.user.update as Mock).mockResolvedValue(updatedUser);
-
-      const result = await userRepository.update2FA('user-123', {
-        twoFactorEnabled: false,
-        twoFactorSecret: null,
-      });
-
-      expect(result).toEqual(updatedUser);
-      expect(prisma.user.update).toHaveBeenCalledWith({
-        where: { id: 'user-123' },
-        data: { twoFactorEnabled: false, twoFactorSecret: null },
-      });
-    });
-  });
-
   describe('findAllWithWalletAssociations', () => {
     it('should return users with wallet associations', async () => {
       const users = [

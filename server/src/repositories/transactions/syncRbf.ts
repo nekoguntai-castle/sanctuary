@@ -66,6 +66,11 @@ const reconcilePendingRbfChunk = async (
 };
 
 /**
+ * "Pending" in this module is `confirmations = 0 AND rbfStatus = 'active'`,
+ * not the canonical `unconfirmedTransactionSql` (confirmationState.ts): a row
+ * whose recorded block is above the authoritative tip has a zero count and
+ * stays a replacement candidate here although it is not in the pending list.
+ *
  * Reconcile pending replacements entirely inside PostgreSQL. Clientless calls
  * commit each bounded chunk in its own 60-second transaction so large wallets
  * make durable progress while every update remains covered by the wallet

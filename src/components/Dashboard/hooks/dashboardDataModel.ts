@@ -22,6 +22,7 @@ import { toTabNetwork } from '../../../app/networks';
 import { toClientFeeEstimate } from '../../../app/feeTiers';
 import type { SoundEvent } from '../../../hooks/useNotificationSound';
 import { getErrorMessage } from '@sanctuary/shared/utils/errors';
+import { isTransactionConfirmed } from '@sanctuary/shared/constants/transactions';
 
 export interface DashboardFeeEstimate {
   fast: number;
@@ -126,7 +127,7 @@ export function mapRecentTransaction(transaction: RecentTransaction): DashboardT
     amount,
     fee: transaction.fee ? numericValue(transaction.fee) : undefined,
     confirmations: transaction.confirmations,
-    confirmed: transaction.confirmations > 0,
+    confirmed: isTransactionConfirmed(transaction),
     blockHeight: transaction.blockHeight,
     timestamp: transaction.blockTime ? new Date(transaction.blockTime).getTime() : Date.now(),
     label: transaction.label || '',

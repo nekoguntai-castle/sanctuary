@@ -10,6 +10,7 @@ import { userRepository } from '../../../repositories';
 import { createLogger } from '../../../utils/logger';
 import { verify2FAToken } from '../../../utils/jwt';
 import * as twoFactorService from '../../../services/twoFactorService';
+import { hasActiveTwoFactor } from '../../../services/twoFactorState';
 import { verifyAndConsumeTotp } from './consumeVerifiedTotp';
 import { auditService, AuditAction, AuditCategory, getClientInfo } from '../../../services/auditService';
 import { validate } from '../../../middleware/validate';
@@ -86,7 +87,7 @@ export function createVerifyRouter(twoFactorLimiter: RequestHandler): Router {
 
     const user = await userRepository.findById(decoded.userId);
 
-    if (!user || !user.twoFactorEnabled || !user.twoFactorSecret) {
+    if (!user || !hasActiveTwoFactor(user)) {
       throw new UnauthorizedError('Invalid authentication state');
     }
 

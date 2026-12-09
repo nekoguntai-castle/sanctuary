@@ -14,6 +14,8 @@ import {
   isPrivacyGrade,
   isPublicTransactionType,
   isRbfStatus,
+  isTransactionConfirmed,
+  isTransactionInBlock,
   isUtxoSelectionStrategy,
   normalizeTransactionTypeAlias,
 } from '@sanctuary/shared/constants/transactions';
@@ -67,5 +69,28 @@ describe('transaction type constants', () => {
     expect(isRbfStatus('pending')).toBe(false);
     expect(isPrivacyGrade('excellent')).toBe(true);
     expect(isPrivacyGrade('unknown')).toBe(false);
+  });
+
+  it('separates the block fact from the confirmation count', () => {
+    // [confirmations, blockHeight, inBlock, confirmed] over every storable state.
+    const table: Array<[number, number | null | undefined, boolean, boolean]> = [
+      [0, null, false, false],
+      [0, undefined, false, false],
+      [0, 0, false, false],
+      [0, 850_000, true, false],
+      [1, 850_000, true, true],
+      [144, 850_000, true, true],
+    ];
+    for (const [confirmations, blockHeight, inBlock, confirmed] of table) {
+      expect(isTransactionInBlock({ blockHeight })).toBe(inBlock);
+      expect(isTransactionConfirmed({ confirmations })).toBe(confirmed);
+    }
+  });
+
+  it('fails closed on values no writer stores', () => {
+    expect(isTransactionInBlock({ blockHeight: -1 })).toBe(false);
+    expect(isTransactionInBlock({})).toBe(false);
+    expect(isTransactionConfirmed({ confirmations: -1 })).toBe(false);
+    expect(isTransactionConfirmed({ confirmations: Number.NaN })).toBe(false);
   });
 });

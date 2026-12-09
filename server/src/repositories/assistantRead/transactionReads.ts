@@ -1,5 +1,6 @@
 import type { Prisma } from '../../generated/prisma/client';
 import prisma from '../../models/prisma';
+import { PENDING_TRANSACTION_WHERE } from '../transactions/confirmationState';
 import { LIVE_TRANSACTION_WHERE, withLiveTransactionWhere } from '../transactions/visibility';
 
 export async function getTransactionStats(walletId: string) {
@@ -39,8 +40,7 @@ export async function findPendingTransactions(walletId: string, limit: number) {
   return prisma.transaction.findMany({
     where: {
       walletId,
-      rbfStatus: { not: 'replaced' },
-      OR: [{ blockHeight: 0 }, { blockHeight: null }],
+      ...PENDING_TRANSACTION_WHERE,
     },
     include: { transactionLabels: { include: { label: true } } },
     orderBy: { createdAt: 'desc' },

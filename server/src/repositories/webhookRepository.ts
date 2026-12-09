@@ -183,7 +183,10 @@ export async function updateEndpoint(
       // destination is live and old deliveries are still claimable.
       // Retire pending, failed, and pre-rotation dead deliveries in the same
       // transaction so neither automatic claims nor manual replays can send
-      // pre-rotation payloads under the new destination or signing secret.
+      // those payloads under the new destination or signing secret.
+      // Already-delivered rows are NOT retired, which leaves one known gap
+      // (see isReplayRefused): after a secret-only rotation a delivered row
+      // can still be replayed manually and is signed with the current secret.
       await tx.webhookDelivery.updateMany({
         where: { endpointId, status: { in: ['pending', 'failed', 'dead'] } },
         data: {
@@ -409,6 +412,13 @@ interface ReplayStateRow {
  * A delivery records an event for one destination and signing identity. It is
  * not replayable once an endpoint change retired it, or when it was recorded
  * for a URL the endpoint no longer points at.
+ *
+ * Known gap: the URL is snapshotted per delivery (`targetUrl`) but the signing
+ * secret is not, and `updateEndpoint` retires only pending/failed/dead rows.
+ * A `delivered` row therefore stays replayable after a secret-only rotation,
+ * and the send path signs it with the endpoint's current secret. Closing it
+ * needs a per-endpoint identity-change marker (a column) or rewriting
+ * delivered history to `dead`; neither is done here.
  */
 function isReplayRefused(row: ReplayStateRow): boolean {
   if (row.status === 'dead' && row.lastError === DELIVERY_ENDPOINT_CHANGED_REASON) return true;

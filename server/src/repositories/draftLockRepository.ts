@@ -167,7 +167,11 @@ export async function findConflicts(
 }
 
 /**
- * Resolve UTXO references (txid:vout) to IDs within a wallet
+ * Resolve UTXO references (txid:vout) to IDs within a wallet.
+ * Narrower than `spendableUtxoWhere` (utxoRepository) on purpose: it only
+ * answers "does this unspent, unfrozen coin exist", with no depth or lock
+ * test. Depth was decided when the draft's inputs were selected, and lock
+ * conflicts are detected by the lock insert that follows.
  */
 export async function resolveUtxoRefs(
   walletId: string,

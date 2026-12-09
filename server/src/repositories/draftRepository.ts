@@ -14,6 +14,7 @@ import {
   BROADCASTED_DRAFT_STATUS,
   type DraftLifecycleStatus,
   type DraftStatus,
+  type ApprovalStatus,
 } from '@sanctuary/shared/constants/drafts';
 import { buildWalletAccessWhere } from './accessControl';
 import { RESOLVED_APPROVAL_STATUSES } from './approvalStatuses';
@@ -50,7 +51,7 @@ export interface CreateDraftInput {
   signedPsbtBase64?: string | null;
   signedDeviceIds?: string[];
   status?: DraftStatus;
-  approvalStatus?: string;
+  approvalStatus?: ApprovalStatus;
   fee: bigint;
   totalInput: bigint;
   totalOutput: bigint;
@@ -82,7 +83,7 @@ export type DraftDbClient = Pick<typeof prisma, 'draftTransaction'>;
 
 export interface UpdateApprovalStatusOptions {
   /** Allowed current approvalStatus values for atomic compare-and-swap. */
-  allowedFrom?: readonly string[];
+  allowedFrom?: readonly ApprovalStatus[];
   /** Optional approver user ID recorded when transitioning to `'approved'`. */
   approvedBy?: string | null;
   /** Optional transaction client. */
@@ -224,6 +225,26 @@ function buildAgentDraftWhereForUser(
   };
 }
 
+/**
+ * Draft expiry, written once. A draft is live while it has no expiry or its
+ * `expiresAt` is strictly in the future, and expired from the exact instant of
+ * `expiresAt` (`isDraftExpired` in shared/constants/drafts is the row form).
+ * The two builders are exact complements, so the sweeps delete precisely the
+ * drafts the update and broadcast gates already refuse.
+ */
+export function liveDraftWhere(now: Date = new Date()) {
+  return {
+    OR: [
+      { expiresAt: null },
+      { expiresAt: { gt: now } },
+    ],
+  } satisfies Prisma.DraftTransactionWhereInput;
+}
+
+export function expiredDraftWhere(now: Date = new Date()) {
+  return { expiresAt: { lte: now } } satisfies Prisma.DraftTransactionWhereInput;
+}
+
 function buildPendingAgentDraftWhereForUser(
   userId: string,
   draftId?: string
@@ -232,10 +253,7 @@ function buildPendingAgentDraftWhereForUser(
     ...buildAgentDraftWhereForUser(userId, draftId),
     status: { in: [...ACTIONABLE_DRAFT_STATUS_VALUES] },
     approvalStatus: { notIn: [...RESOLVED_APPROVAL_STATUSES] },
-    OR: [
-      { expiresAt: null },
-      { expiresAt: { gte: new Date() } },
-    ],
+    ...liveDraftWhere(),
   };
 }
 
@@ -287,7 +305,7 @@ export async function findExpired(): Promise<DraftTransaction[]> {
   return prisma.draftTransaction.findMany({
     where: {
       status: { in: [...ACTIONABLE_DRAFT_STATUS_VALUES] },
-      expiresAt: { lt: new Date() },
+      ...expiredDraftWhere(),
     },
   });
 }
@@ -374,10 +392,7 @@ function buildDraftUpdateWhere(
     id: draftId,
     status: { in: [...ACTIONABLE_DRAFT_STATUS_VALUES] },
     approvalStatus: { notIn: [...RESOLVED_APPROVAL_STATUSES] },
-    OR: [
-      { expiresAt: null },
-      { expiresAt: { gt: now } },
-    ],
+    ...liveDraftWhere(now),
     ...(expectedUpdatedAt !== undefined && { updatedAt: expectedUpdatedAt }),
   };
 }
@@ -438,7 +453,7 @@ export async function deleteExpired(): Promise<number> {
   const result = await prisma.draftTransaction.deleteMany({
     where: {
       status: { in: [...ACTIONABLE_DRAFT_STATUS_VALUES] },
-      expiresAt: { lt: new Date() },
+      ...expiredDraftWhere(),
     },
   });
   return result.count;
@@ -461,7 +476,7 @@ function isDraftDbClient(
  */
 export async function updateApprovalStatus(
   draftId: string,
-  approvalStatus: string,
+  approvalStatus: ApprovalStatus,
   optionsOrClient?: DraftDbClient | UpdateApprovalStatusOptions
 ): Promise<boolean> {
   const options: UpdateApprovalStatusOptions = isDraftDbClient(optionsOrClient)
@@ -529,7 +544,7 @@ export async function getSupportStats(now: Date = new Date()): Promise<DraftSupp
     prisma.draftTransaction.count(),
     prisma.draftTransaction.groupBy({ by: ['status'], _count: { _all: true } }),
     prisma.draftTransaction.groupBy({ by: ['approvalStatus'], _count: { _all: true } }),
-    prisma.draftTransaction.count({ where: { expiresAt: { lt: now } } }),
+    prisma.draftTransaction.count({ where: expiredDraftWhere(now) }),
     prisma.draftTransaction.count({ where: { agentId: { not: null } } }),
     prisma.draftTransaction.count({ where: { isRBF: true } }),
   ]);

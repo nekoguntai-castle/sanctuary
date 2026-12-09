@@ -19,13 +19,7 @@ export type PolicyEnforcement = 'enforce' | 'monitor';
 
 export type PolicySourceType = 'system' | 'group' | 'wallet';
 
-export type ApprovalStatus =
-  | 'not_required'
-  | 'pending'
-  | 'approved'
-  | 'rejected'
-  | 'vetoed'
-  | 'expired';
+export type { ApprovalStatus } from '@sanctuary/shared/constants/drafts';
 
 export type ApprovalRequestStatus =
   | 'pending'

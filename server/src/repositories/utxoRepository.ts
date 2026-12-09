@@ -149,6 +149,61 @@ export async function countUnspentUnfrozen(walletId: string): Promise<number> {
 const CONFIRMED_UTXO_WHERE: Prisma.UTXOWhereInput = { confirmations: { gt: 0 } };
 const UNCONFIRMED_UTXO_WHERE: Prisma.UTXOWhereInput = { confirmations: 0 };
 
+/** Confirmation depth and draft-lock terms of the spendable-UTXO contract. */
+export interface SpendableUtxoOptions {
+  /**
+   * Minimum confirmations. Wallet spending passes the operator's
+   * `confirmationThreshold` setting. Omit it only where depth is deliberately
+   * not part of the question (CPFP spends an unconfirmed parent output).
+   */
+  threshold?: number;
+  /** Exclude coins reserved by a draft; false only for an explicit coin-control pick. */
+  excludeLocked: boolean;
+}
+
+/**
+ * Canonical "spendable UTXO" filter: unspent, unfrozen, at least `threshold`
+ * confirmations deep, and (unless the caller pinned coins) not draft-locked.
+ * Every Prisma read that answers "can the wallet spend this coin" builds its
+ * where-clause here so the definition is written once.
+ */
+export function spendableUtxoWhere(
+  walletId: string,
+  options: SpendableUtxoOptions,
+): Prisma.UTXOWhereInput {
+  const where: Prisma.UTXOWhereInput = {
+    walletId,
+    spent: false,
+    frozen: false,
+  };
+  if (options.threshold !== undefined) {
+    where.confirmations = { gte: options.threshold };
+  }
+  if (options.excludeLocked) {
+    where.draftLock = null;
+  }
+  return where;
+}
+
+/** Row form of {@link spendableUtxoWhere} for already-loaded UTXOs. */
+export function isSpendableUtxo(
+  utxo: { spent: boolean; frozen: boolean; confirmations: number; draftLock?: unknown },
+  options: SpendableUtxoOptions,
+): boolean {
+  if (utxo.spent || utxo.frozen) return false;
+  if (options.threshold !== undefined && !(utxo.confirmations >= options.threshold)) return false;
+  return !(options.excludeLocked && utxo.draftLock != null);
+}
+
+/**
+ * Depth a coin needs before the payjoin receiver contributes it. This is the
+ * receiver's own rule (`selectContributionUtxo` in services/payjoin/receiver.ts
+ * asks for `minConfirmations: 1`), not the operator's spend threshold: BIP 78
+ * lets a receiver add any confirmed coin, and eligibility must report what the
+ * receiver will actually do.
+ */
+const PAYJOIN_CONTRIBUTION_MIN_CONFIRMATIONS = 1;
+
 /**
  * Count UTXOs by eligibility categories for payjoin
  * Returns counts for: eligible, total, frozen, unconfirmed, locked
@@ -162,7 +217,10 @@ export async function countEligibility(walletId: string): Promise<{
 }> {
   const [eligible, total, frozen, unconfirmed, locked] = await Promise.all([
     prisma.uTXO.count({
-      where: { walletId, spent: false, frozen: false, ...CONFIRMED_UTXO_WHERE, draftLock: null },
+      where: spendableUtxoWhere(walletId, {
+        threshold: PAYJOIN_CONTRIBUTION_MIN_CONFIRMATIONS,
+        excludeLocked: true,
+      }),
     }),
     prisma.uTXO.count({
       where: { walletId, spent: false },
@@ -416,23 +474,11 @@ export async function findAvailableForSpending(
     excludeDraftLocked?: boolean;
   }
 ): Promise<UTXO[]> {
-  const where: Prisma.UTXOWhereInput = {
-    walletId,
-    spent: false,
-    frozen: false,
-  };
-
-  /* v8 ignore next -- confirmation filtering is covered through wallet sync/service callers */
-  if (options?.minConfirmations !== undefined) {
-    where.confirmations = { gte: options.minConfirmations };
-  }
-
-  if (options?.excludeDraftLocked) {
-    where.draftLock = null;
-  }
-
   return prisma.uTXO.findMany({
-    where,
+    where: spendableUtxoWhere(walletId, {
+      threshold: options?.minConfirmations,
+      excludeLocked: options?.excludeDraftLocked === true,
+    }),
     orderBy: { amount: 'desc' },
   });
 }
@@ -748,13 +794,15 @@ export async function findByOutpoint(
 /**
  * Find the wallet's largest spendable, unspent, unlocked, unfrozen output
  * of a given parent txid (for CPFP when the caller omits an explicit vout).
+ * No confirmation threshold on purpose: CPFP exists to spend an output of a
+ * parent that is still unconfirmed.
  */
 export async function findLargestSpendableByTxid(
   walletId: string,
   txid: string
 ): Promise<UTXO | null> {
   return prisma.uTXO.findFirst({
-    where: { walletId, txid, spent: false, frozen: false, draftLock: null },
+    where: { ...spendableUtxoWhere(walletId, { excludeLocked: true }), txid },
     orderBy: { amount: 'desc' },
   });
 }

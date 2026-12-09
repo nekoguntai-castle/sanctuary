@@ -26,7 +26,12 @@ function decodeOutputAddresses(txHex: string, network: BitcoinNetwork): string[]
   }
 }
 
-/** The wallet's own row settles a confirmation without a network call. */
+/**
+ * The wallet's own row settles a confirmation without a network call.
+ * Either fact counts (a positive count OR a recorded block), which is wider
+ * than both shared predicates in `@sanctuary/shared/constants/transactions`:
+ * a parent already in a block needs no CPFP even while its count is 0.
+ */
 async function isConfirmedInWalletRow(txid: string, walletId?: string): Promise<boolean> {
   if (!walletId) return false;
   const row = await transactionRepository.findByTxid(txid, walletId);

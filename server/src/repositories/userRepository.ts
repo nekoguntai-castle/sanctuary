@@ -295,19 +295,6 @@ export async function searchByUsername(query: string, take = 10) {
 }
 
 /**
- * Update 2FA settings
- */
-export async function update2FA(
-  id: string,
-  data: { twoFactorEnabled: boolean; twoFactorSecret?: string | null }
-): Promise<User> {
-  return prisma.user.update({
-    where: { id },
-    data,
-  });
-}
-
-/**
  * Consume a 2FA backup-code JSON update only if it still matches the value that
  * was verified. This prevents concurrent requests from reusing the same
  * one-time backup code after both pass bcrypt comparison against the same
@@ -535,7 +522,6 @@ export const userRepository = {
   updateEmail,
   updatePreferencesAtomically,
   searchByUsername,
-  update2FA,
   consumeBackupCodesIfUnchanged,
   setTwoFactorSecretIfDisabled,
   enableTwoFactorIfSecretMatches,
