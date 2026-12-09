@@ -146,6 +146,11 @@ export function TransactionSummary({
             Saved Draft - Parameters Locked
           </div>
         )}
+        {isDraftMode && (
+          <p className="text-xs text-sanctuary-500 mt-2">
+            A saved draft cannot be edited. To change it, delete the draft and start a new transaction.
+          </p>
+        )}
       </div>
 
       {/* Transaction Flow Visualization */}

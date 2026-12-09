@@ -7,7 +7,7 @@
 
 import { reduceCoinControl } from './reducerParts/coinControl';
 import { reduceDecoys } from './reducerParts/decoys';
-import { reduceDraft } from './reducerParts/draft';
+import { isLockedInDraftMode, reduceDraft } from './reducerParts/draft';
 import { reduceFees } from './reducerParts/fees';
 import { reduceNavigation } from './reducerParts/navigation';
 import { reduceOutputCollection, reduceOutputEditing, reduceOutputMetadata } from './reducerParts/outputs';
@@ -59,7 +59,6 @@ export function createInitialState(defaultFeeRate = 1): TransactionState {
     // Payjoin
     payjoinUrl: null,
     payjoinAddress: null,
-    payjoinStatus: 'idle',
 
     // Signing state
     signingDeviceId: null,
@@ -73,10 +72,6 @@ export function createInitialState(defaultFeeRate = 1): TransactionState {
     draftId: null,
     isDraftMode: false,
     replacesTxid: null,
-
-    // UI state
-    isSubmitting: false,
-    error: null,
   };
 }
 
@@ -88,14 +83,6 @@ function reduceUi(
   state: TransactionState,
   action: TransactionAction
 ): ReducerResult {
-  if (action.type === 'SET_SUBMITTING') {
-    return { ...state, isSubmitting: action.isSubmitting };
-  }
-
-  if (action.type === 'SET_ERROR') {
-    return { ...state, error: action.error };
-  }
-
   if (action.type === 'RESET') {
     return createInitialState(state.feeRate);
   }
@@ -126,6 +113,10 @@ export function transactionReducer(
   state: TransactionState,
   action: TransactionAction
 ): TransactionState {
+  if (isLockedInDraftMode(state, action)) {
+    return state;
+  }
+
   for (const reduceAction of actionReducers) {
     const nextState = reduceAction(state, action);
     if (nextState) {

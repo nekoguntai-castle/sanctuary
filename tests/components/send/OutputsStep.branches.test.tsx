@@ -102,7 +102,6 @@ function makeContext(overrides: Record<string, unknown> = {}) {
       scanningOutputIndex: null,
       payjoinUrl: null,
       payjoinAddress: null,
-      payjoinStatus: 'idle',
     },
     dispatch: mockDispatch,
     wallet: { id: 'wallet-1', name: 'Main', network: 'mainnet' },
@@ -418,6 +417,15 @@ describe('OutputsStep branch coverage', () => {
     render(<OutputsStep />);
     await waitFor(() => expect(capture.outputRows[0]).toBeDefined());
     expect(capture.outputRows[0].payjoinUrl).toBe('https://payjoin.example');
+    expect(capture.outputRows[0].payjoinStatus).toBe('idle');
+  });
+
+  it('shows the rows the payjoin status its owner reports, not a reducer copy', async () => {
+    vi.mocked(SendContext.useSendTransaction).mockReturnValue(makeContext() as never);
+
+    render(<OutputsStep payjoinStatus="failed" />);
+    await waitFor(() => expect(capture.outputRows[0]).toBeDefined());
+    expect(capture.outputRows[0].payjoinStatus).toBe('failed');
   });
 
   it('handles scan toggles, BTC amount conversion, blur cleanup, and display formatting branches', async () => {

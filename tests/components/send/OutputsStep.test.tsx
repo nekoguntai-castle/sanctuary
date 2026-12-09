@@ -127,7 +127,6 @@ describe('OutputsStep', () => {
       decoyCount: 2,
       scanningOutputIndex: null,
       payjoinUrl: null,
-      payjoinStatus: 'idle' as const,
     },
     dispatch: mockDispatch,
     wallet: { id: 'wallet-1', name: 'Test Wallet', network: 'mainnet' },

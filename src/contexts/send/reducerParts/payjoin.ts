@@ -45,9 +45,5 @@ export function reducePayjoin(
     return { ...state, payjoinUrl: action.url, payjoinAddress: action.address };
   }
 
-  if (action.type === 'SET_PAYJOIN_STATUS') {
-    return { ...state, payjoinStatus: action.status };
-  }
-
   return undefined;
 }

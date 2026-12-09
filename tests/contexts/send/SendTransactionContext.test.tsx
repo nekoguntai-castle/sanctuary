@@ -14,6 +14,7 @@ useSendTransaction,
 useSendTransactionDispatch,
 } from '../../../src/contexts/send/SendTransactionContext';
 import type { Device,FeeEstimate,UTXO,Wallet } from '../../../src/types';
+import { buildInitialState } from '../../../src/components/send/SendTransactionPage/sendTransactionPageHelpers';
 
 // Test fixtures
 const mockWallet: Wallet = {
@@ -475,6 +476,56 @@ describe('SendTransactionContext', () => {
       expect(contextValue?.state.transactionType).toBe('standard');
       expect(contextValue?.state.outputs[0].address).toBe('bc1qtest');
       expect(contextValue?.state.feeRate).toBe(15);
+    });
+
+    it('locks a resumed draft on Review: no Back, no step jump, no edit', async () => {
+      const user = userEvent.setup();
+      renderWithProvider(<TestConsumer />, {
+        initialState: {
+          currentStep: 'review',
+          completedSteps: ['type', 'outputs'],
+          transactionType: 'standard',
+          outputs: [{ address: 'bc1qdraft', amount: '50000', sendMax: false }],
+          outputsValid: [true],
+          feeRate: 15,
+          draftId: 'draft-1',
+          unsignedPsbt: 'cHNidP8draft',
+        },
+      });
+
+      expect(screen.getByTestId('can-go-back')).toHaveTextContent('false');
+      expect(screen.getByTestId('can-jump-outputs')).toHaveTextContent('false');
+
+      for (const attempt of ['prev', 'go-to-outputs', 'go-to-type', 'set-output-amount', 'set-fee-rate', 'toggle-rbf']) {
+        await user.click(screen.getByTestId(attempt));
+      }
+
+      expect(screen.getByTestId('current-step')).toHaveTextContent('review');
+      expect(screen.getByTestId('first-output-amount')).toHaveTextContent('50000');
+      expect(screen.getByTestId('fee-rate')).toHaveTextContent('15');
+      expect(screen.getByTestId('rbf-enabled')).toHaveTextContent('true');
+    });
+
+    it('starts a send with pre-selected coins as a new, editable transaction', async () => {
+      const user = userEvent.setup();
+      const initialState = buildInitialState({
+        addresses: [],
+        preSelectedUTXOs: ['tx1:0'],
+        showInfo: vi.fn(),
+        utxos: mockUtxos,
+        walletType: 'single_sig',
+      });
+      let contextValue: ReturnType<typeof useSendTransaction> | undefined;
+      renderWithProvider(<TestConsumer onMount={(ctx) => { contextValue = ctx; }} />, { initialState });
+
+      expect(contextValue?.state.isDraftMode).toBe(false);
+      expect(screen.getByTestId('selected-utxos-count')).toHaveTextContent('1');
+
+      await user.click(screen.getByTestId('set-standard'));
+      await user.click(screen.getByTestId('set-fee-rate'));
+
+      expect(screen.getByTestId('tx-type')).toHaveTextContent('standard');
+      expect(screen.getByTestId('fee-rate')).toHaveTextContent('42');
     });
     });
   }

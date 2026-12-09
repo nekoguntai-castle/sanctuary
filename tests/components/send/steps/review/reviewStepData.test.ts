@@ -2,9 +2,12 @@ import * as bitcoin from 'bitcoinjs-lib';
 import { describe, expect, it } from 'vitest';
 import type { TransactionData } from '../../../../../src/hooks/send/types';
 import type { TransactionState } from '../../../../../src/contexts/send/types';
+import { UNATTRIBUTED_SIGNATURE_ID } from '../../../../../src/hooks/send/types';
 import {
   buildReviewFlowData,
+  canBroadcastReviewTransaction,
   getReviewChangeAmount,
+  hasEnoughReviewSignatures,
   toBitcoinJsNetwork,
 } from '../../../../../src/components/send/steps/review/reviewStepData';
 import {
@@ -224,5 +227,33 @@ describe('toBitcoinJsNetwork', () => {
     ['signet', bitcoin.networks.testnet],
   ] as const)('maps %s', (network, expected) => {
     expect(toBitcoinJsNetwork(network)).toBe(expected);
+  });
+});
+
+describe('review signature sufficiency', () => {
+  const signers = (...ids: string[]) => new Set(ids);
+  const txData = {} as TransactionData;
+
+  it('needs one signature of any origin for a single-sig wallet', () => {
+    expect(hasEnoughReviewSignatures(false, signers(), 1)).toBe(false);
+    expect(hasEnoughReviewSignatures(false, signers('device-1'), 1)).toBe(true);
+    expect(hasEnoughReviewSignatures(false, signers(UNATTRIBUTED_SIGNATURE_ID), 1)).toBe(true);
+  });
+
+  it('counts only attributed signers toward a multisig quorum', () => {
+    expect(hasEnoughReviewSignatures(true, signers('device-1'), 2)).toBe(false);
+    expect(hasEnoughReviewSignatures(true, signers('device-1', 'device-2'), 2)).toBe(true);
+    expect(hasEnoughReviewSignatures(true, signers(UNATTRIBUTED_SIGNATURE_ID), 2)).toBe(false);
+    // The unattributed upload may be device-1 signing again: it never tops up the count.
+    expect(hasEnoughReviewSignatures(true, signers('device-1', UNATTRIBUTED_SIGNATURE_ID), 2)).toBe(false);
+    expect(hasEnoughReviewSignatures(true, signers(UNATTRIBUTED_SIGNATURE_ID), 1)).toBe(false);
+    expect(hasEnoughReviewSignatures(true, signers('device-1', 'device-2', UNATTRIBUTED_SIGNATURE_ID), 2)).toBe(true);
+  });
+
+  it('enables Broadcast only for a built transaction with enough signatures', () => {
+    expect(canBroadcastReviewTransaction(txData, true)).toBe(true);
+    expect(canBroadcastReviewTransaction(txData, false)).toBe(false);
+    expect(canBroadcastReviewTransaction(null, true)).toBe(false);
+    expect(canBroadcastReviewTransaction(undefined, true)).toBe(false);
   });
 });
