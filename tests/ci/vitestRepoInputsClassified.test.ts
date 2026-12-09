@@ -87,6 +87,17 @@ const ROOT_FILE_LITERAL_RE = /(['"`])(\.?[A-Za-z0-9_][A-Za-z0-9_.-]*)\1/g;
  * package manifest and lockfile of each install root it finds.
  */
 const DIRECTORY_EXPANSIONS: Record<string, readonly string[]> = {
+  // tests/config/deploymentStateManifest.test.ts reads every Compose overlay.
+  "docker/compose": [
+    "docker/compose/monitoring.yml",
+    "docker/compose/offline-core.yml",
+    "docker/compose/offline-monitoring.yml",
+    "docker/compose/offline-tor.yml",
+    "docker/compose/prod.yml",
+    "docker/compose/ssl.yml",
+    "docker/compose/test.yml",
+    "docker/compose/tor.yml",
+  ],
   "docs/site": ["docs/site/package.json", "docs/site/package-lock.json"],
   "scripts/verify-addresses": [
     "scripts/verify-addresses/package.json",

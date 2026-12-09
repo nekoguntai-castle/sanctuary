@@ -97,6 +97,13 @@ sudo install -m 0640 -o 1001 -g 1001 /etc/letsencrypt/live/yourdomain/fullchain.
 sudo install -m 0640 -o 1001 -g 1001 /etc/letsencrypt/live/yourdomain/privkey.pem "${SANCTUARY_SSL_DIR}/privkey.pem"
 ```
 
+## Backing Up Runtime Secrets
+
+The scheduled host database dump and the in-app backup do not include the env
+file or the TLS key. Only the pre-upgrade archive does, and only at upgrade
+time. See [what each backup covers](../reference/deployment-state.md#what-each-backup-covers)
+for the manual steps.
+
 ## Verification
 
 After migration, the full working-tree secret scan should be clean:

@@ -40,6 +40,7 @@ Lookup tables, checklists, and specs.
 
 - [CI strategy](reference/ci-cd-strategy.md) — Forgejo branch protection, test-only workflows, and path-aware validation
 - [Repository mirroring](reference/repository-mirroring.md) — Forgejo-to-GitHub branch policy, credentials, verification, and rotation
+- [Deployment state inventory](reference/deployment-state.md) — every file, directory and volume a deployment creates, which backup covers it, and what uninstall does with it
 - [Release distribution](reference/release-distribution.md) — trusted-operator Forgejo/GitHub Release publication
 - [Frontend architecture](reference/frontend-architecture.md) — React/Vite architecture and frontend packaging
 - [Hardware wallet integration](reference/hardware-wallet-integration.md) — hardware wallet feature specification

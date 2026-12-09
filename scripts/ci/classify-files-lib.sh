@@ -52,6 +52,7 @@ is_root_vitest_input_file() {
     scripts/run-integration-tests.sh|\
     scripts/setup.sh|\
     start.sh|\
+    uninstall.sh|\
     scripts/ci/lib/browser-container-ownership.d.mts|\
     scripts/ci/lib/browser-container-security.mjs|\
     scripts/ci/run-sandboxed-playwright.mjs|\
@@ -62,6 +63,7 @@ is_root_vitest_input_file() {
     .nvmrc|\
     config/address-key-corpus-sources.json|\
     config/browser-toolchain.json|\
+    config/deployment-state-manifest.json|\
     config/hardware-physical-evidence-trust.json|\
     config/hardware-wallet-implementation-inventory.json|\
     config/jade-emulator-proof.json|\
@@ -73,8 +75,12 @@ is_root_vitest_input_file() {
     config/trezor-emulator-proof.json|\
     docker-compose.yml|\
     docker/compose/monitoring.yml|\
+    docker/compose/offline-core.yml|\
+    docker/compose/offline-monitoring.yml|\
+    docker/compose/offline-tor.yml|\
     docker/compose/prod.yml|\
     docker/compose/ssl.yml|\
+    docker/compose/test.yml|\
     docker/compose/tor.yml|\
     docker/monitoring/alert_rules.yml|\
     docker/monitoring/grafana/dashboards/sanctuary-wallet-sync.json|\
@@ -87,6 +93,7 @@ is_root_vitest_input_file() {
     docker/tor/payjoin-ingress.conf|\
     docker/tor/torrc|\
     docs/architecture/containers.md|\
+    docs/reference/deployment-state.md|\
     docs/site/package-lock.json|\
     docs/site/package.json|\
     docs/site/src/plugins/remark-mermaid-click-rewrite.mjs|\

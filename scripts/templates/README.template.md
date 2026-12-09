@@ -606,7 +606,11 @@ For systems where you can't or don't want to run Docker:
 
 ### Environment Variables
 
-Create a `.env` file in the project root (or run `./scripts/setup.sh` to generate one automatically). When setup runs again on an upgrade, it regenerates the keys it owns and keeps any other key you added in an `# OPERATOR SETTINGS` section (the last definition of a repeated key wins; multi-line quoted values are not preserved):
+`./scripts/setup.sh` (run by `./install.sh`) generates the environment file at `~/.config/sanctuary/sanctuary.env`. Set `SANCTUARY_ENV_FILE` to use another path. A `.env` file in the project root is read only when that file does not exist; it is the location older installations used. When setup runs again on an upgrade, it regenerates the keys it owns and keeps any other key you added in an `# OPERATOR SETTINGS` section (the last definition of a repeated key wins; multi-line quoted values are not preserved).
+
+**The environment file wins over the shell.** `./start.sh` and `./scripts/ownership/run-operator-compose.sh` load the file after the shell environment, so a value given on the command line (`LOG_LEVEL=debug ./start.sh`) is replaced by the file's value for every key the file contains. The generated file always contains the ports, `LOG_LEVEL` and `BITCOIN_NETWORK`. To change a setting, edit the file and run `./start.sh`.
+
+The file holds these keys, among others:
 
 ```bash
 # HTTPS port (default: 8443) - main application
@@ -663,19 +667,19 @@ Sanctuary uses a structured logging system with configurable verbosity levels:
 
 **Setting the log level:**
 
+Set `LOG_LEVEL` in the environment file (`~/.config/sanctuary/sanctuary.env`), then apply it:
+
 ```bash
-# Verbose debugging (see all WebSocket subscriptions, sync operations, etc.)
-LOG_LEVEL=debug ./scripts/ownership/run-operator-compose.sh up --no-build
+# In the environment file, one of:
+#   LOG_LEVEL=debug   verbose debugging (WebSocket subscriptions, sync operations, ...)
+#   LOG_LEVEL=info    normal operation (default)
+#   LOG_LEVEL=warn    warnings and errors only
+#   LOG_LEVEL=error   errors only
 
-# Normal operation (default)
-LOG_LEVEL=info ./scripts/ownership/run-operator-compose.sh up --no-build
-
-# Quiet mode (warnings and errors only)
-LOG_LEVEL=warn ./scripts/ownership/run-operator-compose.sh up --no-build
-
-# Minimal output (errors only)
-LOG_LEVEL=error ./scripts/ownership/run-operator-compose.sh up --no-build
+./scripts/ownership/run-operator-compose.sh up -d --no-build
 ```
+
+A `LOG_LEVEL=debug` prefix on the command line has no effect once the environment file exists, because the file's `LOG_LEVEL` replaces it.
 
 **Log format:**
 ```
@@ -716,26 +720,29 @@ HTTPS is required for WebUSB to work directly in the browser (for hardware walle
 - **All content is served exclusively over HTTPS**
 - **HTTP requests are automatically redirected to HTTPS**
 
-The default `docker-compose.yml` stack is already HTTPS-only. The only thing you need is a certificate pair in `docker/nginx/ssl/` (generated automatically by `./scripts/setup.sh` or manually with the steps below).
+The default `docker-compose.yml` stack is already HTTPS-only. The only thing you need is a certificate pair, `fullchain.pem` and `privkey.pem`, in the TLS directory. The TLS directory is `~/.config/sanctuary/ssl/` unless `SANCTUARY_SSL_DIR` names another one. `./scripts/setup.sh` generates a self-signed pair there; the steps below do it by hand.
+
+`docker/nginx/ssl/` inside the checkout is the location older installations used. `./start.sh` falls back to it only when the TLS directory holds no certificate. `./scripts/ownership/run-operator-compose.sh` does not fall back: it mounts `~/.config/sanctuary/ssl/` unless `SANCTUARY_SSL_DIR` is set.
 
 **Option 1: Self-Signed Certificates (Development)**
 
 ```bash
-# Generate self-signed certificates
-cd docker/nginx/ssl
-chmod +x generate-certs.sh
-./generate-certs.sh localhost
-cd ../../..
+# Generate self-signed certificates in the TLS directory
+SANCTUARY_SSL_DIR="$HOME/.config/sanctuary/ssl" bash docker/nginx/ssl/generate-certs.sh localhost
 
-# Run with HTTPS (port 8443) + HTTP redirect (port 8080)
-HTTPS_PORT=8443 HTTP_PORT=8080 ./scripts/ownership/run-operator-compose.sh up -d --build
+# Start with HTTPS (port 8443) + HTTP redirect (port 8080)
+./start.sh
 ```
 
 Access at `https://localhost:8443` (or `http://localhost:8080` which redirects to HTTPS). Your browser will warn about the self-signed certificate—click "Advanced" and proceed.
 
-For standard ports (requires root/admin):
+For standard ports (requires root/admin), set them in the environment file (`~/.config/sanctuary/sanctuary.env`) and start again. A `HTTPS_PORT=443` prefix on the command line is replaced by the file's value:
 ```bash
-HTTPS_PORT=443 HTTP_PORT=80 ./scripts/ownership/run-operator-compose.sh up -d --build
+# In the environment file:
+#   HTTPS_PORT=443
+#   HTTP_PORT=80
+
+./start.sh
 ```
 
 **Option 2: mkcert (Locally-Trusted Certificates)**
@@ -751,16 +758,19 @@ For a better local development experience without certificate warnings:
 # Install local CA (one time)
 mkcert -install
 
-# Generate certificates
-mkcert -key-file docker/nginx/ssl/privkey.pem -cert-file docker/nginx/ssl/fullchain.pem localhost 127.0.0.1
+# Generate certificates in the TLS directory
+mkdir -p "$HOME/.config/sanctuary/ssl"
+mkcert -key-file "$HOME/.config/sanctuary/ssl/privkey.pem" \
+  -cert-file "$HOME/.config/sanctuary/ssl/fullchain.pem" \
+  localhost 127.0.0.1
 
-# Run with HTTPS
-HTTPS_PORT=8443 HTTP_PORT=8080 ./scripts/ownership/run-operator-compose.sh up -d --build
+# Start with HTTPS
+./start.sh
 ```
 
 **Option 3: Let's Encrypt (Production)**
 
-For production deployments with a domain name, replace the certificates in `docker/nginx/ssl/` with your Let's Encrypt certificates:
+For production deployments with a domain name, replace the certificates in the TLS directory (`SANCTUARY_SSL_DIR`, default `~/.config/sanctuary/ssl/`) with your Let's Encrypt certificates:
 - `fullchain.pem` — Your certificate chain
 - `privkey.pem` — Your private key
 
@@ -1288,9 +1298,10 @@ This usually means the runtime `POSTGRES_PASSWORD` in `~/.config/sanctuary/sanct
 
 ### Port already in use
 ```bash
-# Change the port in .env
-HTTPS_PORT=9443
-HTTP_PORT=9080
+# Change the ports in the environment file (~/.config/sanctuary/sanctuary.env):
+#   HTTPS_PORT=9443
+#   HTTP_PORT=9080
+# then apply them:
 ./scripts/ownership/run-operator-compose.sh up -d --no-build
 ```
 

@@ -175,6 +175,15 @@ run_unit_suites() {
     if ! run_test_suite "Upgrade Staleness Unit Tests" "$SCRIPT_DIR/unit/upgrade-staleness.test.sh"; then
         suite_failed=true
     fi
+    if ! run_test_suite "Install Release Checkout Unit Tests" "$SCRIPT_DIR/unit/install-release-checkout.test.sh"; then
+        suite_failed=true
+    fi
+    if ! run_test_suite "Install Existing Database Unit Tests" "$SCRIPT_DIR/unit/install-existing-database.test.sh"; then
+        suite_failed=true
+    fi
+    if ! run_test_suite "Uninstall Truthfulness Unit Tests" "$SCRIPT_DIR/unit/uninstall-truthfulness.test.sh"; then
+        suite_failed=true
+    fi
     if ! run_test_suite "Install Scope Classifier Unit Tests" "$SCRIPT_DIR/unit/install-scope.test.sh"; then
         suite_failed=true
     fi
