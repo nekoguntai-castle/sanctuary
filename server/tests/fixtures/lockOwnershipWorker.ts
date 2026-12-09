@@ -2,7 +2,6 @@ import { appendFile } from 'node:fs/promises';
 import type { Job } from 'bullmq';
 import {
   acquireLock,
-  extendLock,
   getRedisClient,
   initializeDistributedLock,
   initializeRedis,
@@ -38,7 +37,11 @@ async function runStaleWorker(): Promise<never> {
   await processJobWithLock(
     'maintenance:stale-proof',
     {
-      lockOptions: { lockKey: () => lockKey, lockTtlMs: 30 },
+      // The renewal below hangs until the parent says 'lose'. A hung renewal is
+      // bounded by the lease deadline (TTL minus a quarter-TTL margin), so the
+      // TTL must leave the parent time to start the new owner first: the first
+      // renewal starts at 3 s and the deadline falls at 6.75 s.
+      lockOptions: { lockKey: () => lockKey, lockTtlMs: 9_000 },
       handler: async () => {
         notify({ type: 'handler-started' });
         setTimeout(() => {
@@ -52,10 +55,10 @@ async function runStaleWorker(): Promise<never> {
       lockOperations: {
         acquire: acquireLock,
         release: releaseLock,
-        extend: async () => {
+        renew: async () => {
           notify({ type: 'refresh-started' });
           await loseGate;
-          return null;
+          return { status: 'lost', loss: 'ownership_mismatch' };
         },
       },
     },

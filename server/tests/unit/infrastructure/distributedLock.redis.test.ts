@@ -28,6 +28,8 @@ import {
   initializeDistributedLock,
   isLocked,
   LockAuthorityUnavailableError,
+  recordLockOwnershipLoss,
+  recordLockRenewalRecovery,
   releaseLock,
   renewLock,
   shutdownDistributedLock,
@@ -178,49 +180,53 @@ describe('distributedLock Redis behavior', () => {
     await expect(extendLock(lock, 9000)).resolves.toBeNull();
   });
 
-  it('returns typed renewal loss and records the fixed ownership-mismatch scope once', async () => {
+  it.each([
+    ['authority unavailable', false, undefined, 'renewal_lost'],
+    ['renewal command error', true, new Error('redis secret error'), 'renewal_lost'],
+    ['ownership mismatch', true, 0, 'ownership_mismatch'],
+  ] as const)('returns a typed loss on %s and counts it only for a caller that gives up', async (_label, connected, evalOutcome, loss) => {
+    mockIsRedisConnected.mockReturnValue(connected);
+    const arrangeEval = (): void => {
+      if (evalOutcome instanceof Error) mockEval.mockRejectedValueOnce(evalOutcome);
+      else if (evalOutcome !== undefined) mockEval.mockResolvedValueOnce(evalOutcome);
+    };
     const lock: DistributedLock = {
       key: 'sync:wallet:private-wallet-id',
       token: 'private-token',
       expiresAt: Date.now() + 1000,
       isLocal: false,
     };
-    mockEval.mockResolvedValueOnce(0);
 
-    await expect(renewLock(lock, 9000)).resolves.toEqual({
-      status: 'lost',
-      loss: 'ownership_mismatch',
-    });
+    // renewLock leaves counting to its caller, which may retry.
+    arrangeEval();
+    await expect(renewLock(lock, 9000)).resolves.toEqual({ status: 'lost', loss });
+    expect(await metricsService.getMetrics()).not.toContain(
+      'sanctuary_wallet_sync_lock_loss_total{',
+    );
+
+    // extendLock callers give up on the first failure, so it counts each one.
+    arrangeEval();
+    await expect(extendLock(lock, 9000)).resolves.toBeNull();
+    recordLockRenewalRecovery(lock.key);
 
     const metrics = await metricsService.getMetrics();
     expect(metrics).toContain(
-      'sanctuary_wallet_sync_lock_loss_total{scope="wallet_sync",loss="ownership_mismatch"} 1',
+      `sanctuary_wallet_sync_lock_loss_total{scope="wallet_sync",loss="${loss}"} 1`,
+    );
+    expect(metrics).toContain(
+      'sanctuary_wallet_sync_lock_renewal_recovered_total{scope="wallet_sync"} 1',
     );
     expect(metrics).not.toContain('private-wallet-id');
     expect(metrics).not.toContain('private-token');
+    expect(metrics).not.toContain('redis secret error');
   });
 
-  it.each([
-    ['authority unavailable', null, false],
-    ['renewal command error', { set: mockSet, eval: mockEval, exists: mockExists }, true],
-  ])('classifies %s as a typed renewal loss', async (_label, client, connected) => {
-    mockGetRedisClient.mockReturnValue(client);
-    mockIsRedisConnected.mockReturnValue(connected);
-    if (client) mockEval.mockRejectedValueOnce(new Error('redis secret error'));
+  it('counts an acted-on loss by fixed scope for a retrying caller', async () => {
+    recordLockOwnershipLoss('maintenance:cleanup-audit-log', 'renewal_lost');
 
-    await expect(renewLock({
-      key: 'maintenance:cleanup-audit-log',
-      token: 'private-token',
-      expiresAt: Date.now() + 1000,
-      isLocal: false,
-    }, 9000)).resolves.toEqual({ status: 'lost', loss: 'renewal_lost' });
-
-    const metrics = await metricsService.getMetrics();
-    expect(metrics).toContain(
+    expect(await metricsService.getMetrics()).toContain(
       'sanctuary_wallet_sync_lock_loss_total{scope="worker_maintenance",loss="renewal_lost"} 1',
     );
-    expect(metrics).not.toContain('redis secret error');
-    expect(metrics).not.toContain('private-token');
   });
 
   it.each([

@@ -11,6 +11,9 @@ export const registerWorkerJobQueueInternalLockConfigContracts = (
 ) => {
   it('schedules refresh strictly before short lock TTL expiry', async () => {
     const queue = getQueue();
+    // The refresh is due a third of the TTL after the lock was requested, so
+    // the clock must not move while the mocked acquisition answers.
+    vi.useFakeTimers();
     vi.mocked(acquireLock).mockResolvedValueOnce({
       key: 'lock:short-ttl',
       token: 'token-short-ttl',
@@ -33,6 +36,7 @@ export const registerWorkerJobQueueInternalLockConfigContracts = (
 
     expect(setTimeoutSpy).toHaveBeenCalledWith(expect.any(Function), 3);
     setTimeoutSpy.mockRestore();
+    vi.useRealTimers();
   });
 
   it('uses default lock TTL when lockTtlMs is not provided', async () => {

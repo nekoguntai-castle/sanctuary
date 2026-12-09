@@ -343,6 +343,7 @@ vi.mock('../../../src/observability/metrics/helpers', () => ({
 vi.mock('../../../src/observability/metrics/walletSyncMetrics', () => ({
   classifyDistributedLockScope: vi.fn(() => 'other'),
   recordWalletSyncLockLoss: vi.fn(),
+  recordWalletSyncLockRenewalRecovery: vi.fn(),
   enterWalletSyncStage: vi.fn(() => vi.fn()),
   recordWalletSyncFallback: vi.fn(),
   recordWalletSyncBudgetExpiry: vi.fn(),

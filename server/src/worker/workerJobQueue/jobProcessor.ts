@@ -4,14 +4,22 @@
  * A cooperative AbortSignal lets handlers stop at safe boundaries. Definitive
  * ownership loss is stronger: the process terminates synchronously because an
  * arbitrary JavaScript promise cannot be cancelled safely.
+ *
+ * A renewal that could not be confirmed is not yet a loss: the lease last
+ * confirmed still runs, so the renewal is retried until shortly before that
+ * lease can expire, and only then is ownership given up.
  */
 
 import { DelayedError, UnrecoverableError, type Job } from 'bullmq';
 import {
   acquireLock,
-  extendLock,
+  recordLockOwnershipLoss,
+  recordLockRenewalRecovery,
   releaseLock,
+  renewLock,
   type DistributedLock,
+  type LockRenewalLoss,
+  type LockRenewalResult,
 } from '../../infrastructure/distributedLock';
 import { createLogger } from '../../utils/logger';
 import { getErrorMessage } from '../../utils/errors';
@@ -33,16 +41,30 @@ export const MAX_UNFINISHED_DELIVERIES = 2;
 // The job's own enqueue timestamp is the honest clock: it needs no payload
 // mutation, survives DLQ replay, and cannot be left stale by a later attempt.
 
+/** First retry delay after a renewal that could not be confirmed; doubles per retry. */
+const RENEWAL_RETRY_INITIAL_DELAY_MS = 250;
+export const RENEWAL_RETRY_MAX_DELAY_MS = 5_000;
+/**
+ * How long before the confirmed lease can expire an unconfirmed renewal is
+ * given up. It absorbs a late timer on a busy event loop and the time the
+ * process takes to die. Short locks use a quarter of their TTL instead.
+ */
+export const LEASE_SAFETY_MARGIN_MS = 15_000;
+
 // Legal paths are owned -> settling -> settled for normal completion and
-// owned -> lost for fatal ownership loss. Only settling may release a token.
-type OwnershipState = 'owned' | 'settling' | 'lost' | 'settled';
+// owned -> lost for an ownership mismatch, or when a renewal is still
+// unanswered at the lease deadline. A renewal that cannot be confirmed moves
+// owned -> uncertain, which returns to owned when a retry is confirmed, goes
+// to lost on a mismatch or at the lease deadline, and goes to settling when
+// the handler finishes first. Only settling may release a token.
+type OwnershipState = 'owned' | 'uncertain' | 'settling' | 'lost' | 'settled';
 
 export interface JobProcessorDependencies {
   hardTerminate?: HardTerminate;
   shutdownSignal?: AbortSignal;
   lockOperations?: {
     acquire: typeof acquireLock;
-    extend: typeof extendLock;
+    renew: (lock: DistributedLock, ttlMs: number) => Promise<LockRenewalResult>;
     release: typeof releaseLock;
   };
 }
@@ -197,9 +219,11 @@ export async function processJobWithLock(
   }
   const lockOperations = dependencies.lockOperations ?? {
     acquire: acquireLock,
-    extend: extendLock,
+    renew: renewLock,
     release: releaseLock,
   };
+  // Sampled before the request, so the lease it measures cannot outlast the key.
+  let leaseRequestedAt = performance.now();
   let lock = await lockOperations.acquire(lockKey, { ttlMs: lockTtlMs });
   if (!lock) {
     const walletId = readWalletId(job.data);
@@ -285,13 +309,26 @@ export async function processJobWithLock(
   // Refresh near one-third of the TTL, clamped strictly below even very short
   // test TTLs so the first refresh cannot be scheduled at or after expiry.
   const refreshIntervalMs = Math.max(1, Math.min(lockTtlMs - 1, Math.floor(lockTtlMs / 3)));
+  const leaseSafetyMarginMs = Math.min(LEASE_SAFETY_MARGIN_MS, Math.ceil(lockTtlMs / 4));
   let state: OwnershipState = 'owned';
   let refreshTimer: NodeJS.Timeout | null = null;
   let refreshInFlight: Promise<void> | null = null;
+  let leaseDeadlineTimer: NodeJS.Timeout | null = null;
+  let leaseDeadlineAt = 0;
+  let leaseDeadlineReached = false;
+  let resolveLeaseDeadline: (() => void) | undefined;
+  const leaseDeadline = new Promise<void>((resolve) => { resolveLeaseDeadline = resolve; });
+  let retryTimer: NodeJS.Timeout | null = null;
+  let wakeRetryWait: (() => void) | null = null;
+  let lastRenewalError: unknown;
   const acquiredLockProof = Object.freeze({ key: lockKey, token: lock.token });
   const execution = createExecutionContext(
     controller,
-    () => state === 'owned' && lock !== null ? acquiredLockProof : undefined,
+    // The proof stays valid while a renewal is unconfirmed: the confirmed
+    // lease is still running, and the job is stopped before it can end.
+    () => (state === 'owned' || state === 'uncertain') && lock !== null
+      ? acquiredLockProof
+      : undefined,
   );
 
   const stopRefreshTimer = (): void => {
@@ -300,48 +337,160 @@ export async function processJobWithLock(
     refreshTimer = null;
   };
 
-  const loseOwnership = (cause?: unknown): never => {
+  const stopLeaseDeadline = (): void => {
+    if (!leaseDeadlineTimer) return;
+    clearTimeout(leaseDeadlineTimer);
+    leaseDeadlineTimer = null;
+  };
+
+  const endRetryWait = (): void => {
+    if (retryTimer) clearTimeout(retryTimer);
+    retryTimer = null;
+    wakeRetryWait?.();
+    wakeRetryWait = null;
+  };
+
+  const waitForRetry = (delayMs: number): Promise<void> => new Promise((resolve) => {
+    wakeRetryWait = resolve;
+    retryTimer = setTimeout(endRetryWait, delayMs);
+    retryTimer.unref?.();
+  });
+
+  const loseOwnership = (loss: LockRenewalLoss, cause?: unknown): never => {
     const error = new LockOwnershipLostError(handlerKey, job.id, cause);
     state = 'lost';
     lock = null;
     stopRefreshTimer();
+    stopLeaseDeadline();
+    endRetryWait();
     controller.abort(error);
     fatal.reject(error);
-    log.error(`Lost distributed lock; terminating worker: ${handlerKey}`, {
-      jobId: job.id,
-      lockKey,
-      error: cause instanceof Error ? cause.message : cause === undefined ? undefined : String(cause),
-    });
-    hardTerminate(1);
+    try {
+      recordLockOwnershipLoss(lockKey, loss);
+      log.error(`Lost distributed lock; terminating worker: ${handlerKey}`, {
+        jobId: job.id,
+        lockKey,
+        loss,
+        error: cause instanceof Error ? cause.message : cause === undefined ? undefined : String(cause),
+      });
+    } finally {
+      // Reporting must never be able to keep a worker without its lock alive.
+      hardTerminate(1);
+    }
     throw error;
   };
 
-  const refreshOwnership = async (): Promise<void> => {
-    let refreshed: DistributedLock | null = null;
-    try {
-      // A refresh is only started while ownership and a lock token are present.
-      const ownedLock = lock as DistributedLock;
-      refreshed = await lockOperations.extend(ownedLock, lockTtlMs);
-    } catch (error) {
-      if (state === 'owned') {
-        loseOwnership(error);
-      }
-      lock = null;
-      return;
-    }
-
-    if (!refreshed) {
-      if (state === 'owned') {
-        loseOwnership();
-      }
-      lock = null;
-      return;
-    }
-    lock = refreshed;
+  // The last moment this worker may still be running the job without a
+  // confirmed renewal. Mutual exclusion needs it to be strictly before the
+  // Redis key can expire, because another worker may acquire the lock then.
+  //
+  // The key cannot expire before (when the last confirmed acquire or renewal
+  // was requested) + TTL: Redis starts the TTL when it executes the command,
+  // which is never earlier than the request. Two measures of that bound are
+  // kept and the earlier one wins. The lock's own `expiresAt` is that bound on
+  // the wall clock, which a clock step can move. `leaseRequestedAt` is this
+  // file's sample on the monotonic clock, taken before the request was issued.
+  // A recorded expiry that is not a finite number falls back to the monotonic
+  // bound.
+  //
+  // The timer is armed when a renewal starts and outlives every attempt, so
+  // an attempt or retry that never answers cannot carry the job past it.
+  const armLeaseDeadline = (ownedLock: DistributedLock): void => {
+    const monotonicRemainingMs = lockTtlMs - (performance.now() - leaseRequestedAt);
+    const recordedRemainingMs = ownedLock.expiresAt - Date.now();
+    const remainingMs = recordedRemainingMs < monotonicRemainingMs
+      ? recordedRemainingMs
+      : monotonicRemainingMs;
+    const delayMs = Math.max(0, remainingMs - leaseSafetyMarginMs);
+    leaseDeadlineAt = performance.now() + delayMs;
+    leaseDeadlineTimer = setTimeout(() => {
+      leaseDeadlineTimer = null;
+      leaseDeadlineReached = true;
+      resolveLeaseDeadline?.();
+      endRetryWait();
+    }, delayMs);
+    leaseDeadlineTimer.unref?.();
   };
 
+  const attemptRenewal = async (ownedLock: DistributedLock): Promise<LockRenewalResult> => {
+    lastRenewalError = undefined;
+    try {
+      return await lockOperations.renew(ownedLock, lockTtlMs);
+    } catch (error) {
+      // renewLock reports a transport failure as a result and does not throw.
+      // A throw says nothing about who holds the key, so it is unconfirmed too.
+      lastRenewalError = error;
+      return { status: 'lost', loss: 'renewal_lost' };
+    }
+  };
+
+  const enterUncertainWindow = (loss: LockRenewalLoss): void => {
+    if (state !== 'owned') return;
+    state = 'uncertain';
+    log.warn(`Lock renewal unconfirmed; retrying until the lease deadline: ${handlerKey}`, {
+      jobId: job.id,
+      lockKey,
+      loss,
+      msUntilDeadline: Math.max(0, Math.round(leaseDeadlineAt - performance.now())),
+    });
+  };
+
+  const confirmRenewal = (renewed: DistributedLock, requestedAt: number): void => {
+    lock = renewed;
+    leaseRequestedAt = requestedAt;
+    stopLeaseDeadline();
+    if (state !== 'uncertain') return;
+    state = 'owned';
+    recordLockRenewalRecovery(lockKey);
+    log.info(`Lock renewal recovered: ${handlerKey}`, { jobId: job.id, lockKey });
+  };
+
+  // One renewal, retried while its outcome is unconfirmed. It ends when a
+  // renewal is confirmed, when ownership is lost, or when the handler settles.
+  const refreshOwnership = async (): Promise<void> => {
+    // A refresh is only started while ownership and a lock token are present.
+    const ownedLock = lock as DistributedLock;
+    armLeaseDeadline(ownedLock);
+    let retryDelayMs = RENEWAL_RETRY_INITIAL_DELAY_MS;
+    for (;;) {
+      const requestedAt = performance.now();
+      const result = await Promise.race([attemptRenewal(ownedLock), leaseDeadline]);
+      if (result?.status === 'extended') {
+        confirmRenewal(result.lock, requestedAt);
+        return;
+      }
+      // No result: the lease deadline passed with the attempt unanswered.
+      const loss = result?.status === 'lost' ? result.loss : undefined;
+      const mismatched = loss === 'ownership_mismatch';
+      if (state === 'settling') {
+        // The handler finished first, so nothing is terminated. A mismatch
+        // leaves nothing to release, but another owner held the key while the
+        // handler ran, so it is still counted. Otherwise the last confirmed
+        // token is kept: release is a compare-and-delete, safe without a renewal.
+        if (mismatched) {
+          lock = null;
+          recordLockOwnershipLoss(lockKey, 'ownership_mismatch');
+        }
+        return;
+      }
+      if (mismatched) return loseOwnership('ownership_mismatch');
+      if (!loss) return loseOwnership('renewal_lost', lastRenewalError);
+
+      enterUncertainWindow(loss);
+      await waitForRetry(retryDelayMs);
+      if (state !== 'uncertain') return;
+      if (leaseDeadlineReached) return loseOwnership('renewal_lost', lastRenewalError);
+      retryDelayMs = Math.min(retryDelayMs * 2, RENEWAL_RETRY_MAX_DELAY_MS);
+    }
+  };
+
+  // No deadline timer runs between renewals, so the next one is due one refresh
+  // interval after the confirmed lease was requested, not after it was
+  // answered: a renewal answered late cannot push the next one toward the end
+  // of the lease it confirmed.
   const scheduleRefresh = (): void => {
     if (state !== 'owned') return;
+    const sinceLeaseRequestedMs = performance.now() - leaseRequestedAt;
     refreshTimer = setTimeout(() => {
       refreshTimer = null;
       if (state !== 'owned' || refreshInFlight) return;
@@ -352,7 +501,7 @@ export async function processJobWithLock(
           refreshInFlight = null;
           scheduleRefresh();
         });
-    }, refreshIntervalMs);
+    }, Math.max(0, refreshIntervalMs - sinceLeaseRequestedMs));
     refreshTimer.unref?.();
   };
 
@@ -365,13 +514,17 @@ export async function processJobWithLock(
     try {
       stopRefreshTimer();
 
-      if (state === 'owned') {
+      if (state === 'owned' || state === 'uncertain') {
         state = 'settling';
       }
+      // No further retries; an attempt already in flight is still awaited,
+      // bounded by the lease deadline, and its late result terminates nothing.
+      endRetryWait();
 
       if (state === 'settling' && refreshInFlight) {
         await refreshInFlight;
       }
+      stopLeaseDeadline();
 
       if (state === 'settling' && lock) {
         const ownedLock = lock;

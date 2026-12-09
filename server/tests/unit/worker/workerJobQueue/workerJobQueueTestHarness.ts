@@ -141,7 +141,12 @@ vi.mock('../../../../src/infrastructure', () => ({
 // Mock distributed lock
 vi.mock('../../../../src/infrastructure/distributedLock', () => ({
   acquireLock: vi.fn().mockResolvedValue({ key: 'test', token: 'token' }),
-  extendLock: vi.fn().mockResolvedValue({ key: 'test', token: 'token' }),
+  renewLock: vi.fn().mockResolvedValue({
+    status: 'extended',
+    lock: { key: 'test', token: 'token' },
+  }),
+  recordLockOwnershipLoss: vi.fn(),
+  recordLockRenewalRecovery: vi.fn(),
   releaseLock: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -180,7 +185,7 @@ export const WorkerJobQueue = workerJobQueueModule.WorkerJobQueue;
 export const setupWorkerEventHandlers = eventHandlersModule.setupWorkerEventHandlers;
 export const queueToDlqCategory = eventHandlersModule.queueToDlqCategory;
 export const acquireLock = distributedLockModule.acquireLock;
-export const extendLock = distributedLockModule.extendLock;
+export const renewLock = distributedLockModule.renewLock;
 export const releaseLock = distributedLockModule.releaseLock;
 
 export const createDefaultWorkerJobQueue = (): WorkerJobQueueType => new WorkerJobQueue({
