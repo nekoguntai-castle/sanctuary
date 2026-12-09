@@ -148,7 +148,7 @@ model Wallet {
   // chain-tip progress lives in NetworkHeaderCheckpoint.
   lastSyncedAt          DateTime? // Completion time of the last wallet-history pass
   lastSyncedBlockHeight Int?      // Cached tip height when that pass completed (not the current tip)
-  lastSyncStatus        String?   // success, failed, partial
+  lastSyncStatus        String?   // syncing, success, retrying, failed, resyncing (WALLET_SYNC_STATUS_VALUES)
   lastSyncError         String?   // Error message if failed
   lastSyncFailureClass  String?   // Bounded machine-readable failure classification
   syncInProgress        Boolean   @default(false)

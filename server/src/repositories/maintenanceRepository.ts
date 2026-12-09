@@ -96,21 +96,6 @@ export async function vacuumAnalyze(timeoutMs = 300000): Promise<void> {
 }
 
 /**
- * REINDEX heavily-updated tables on a dedicated connection, with a bounded
- * statement timeout restored to the configured default afterward.
- * Each table is a separate static query for injection safety.
- */
-export async function reindexHeavyTables(timeoutMs = 300000): Promise<string[]> {
-  const tables = ['audit_logs', 'transactions', 'utxos'];
-  await runDedicatedMaintenance(timeoutMs, async (client) => {
-    await client.query('REINDEX TABLE audit_logs');
-    await client.query('REINDEX TABLE transactions');
-    await client.query('REINDEX TABLE utxos');
-  });
-  return tables;
-}
-
-/**
  * Delete orphaned draft transactions (wallet no longer exists)
  */
 export async function deleteOrphanedDrafts(): Promise<number> {
@@ -123,29 +108,6 @@ export async function deleteOrphanedDrafts(): Promise<number> {
 // ============================================================================
 // Maintenance stats
 // ============================================================================
-
-/**
- * Get counts for maintenance dashboard
- */
-export async function getStats(): Promise<{
-  auditLogCount: number;
-  priceDataCount: number;
-  feeEstimateCount: number;
-  draftCount: number;
-  expiredDraftCount: number;
-}> {
-  const now = new Date();
-  const [auditLogCount, priceDataCount, feeEstimateCount, draftCount, expiredDraftCount] =
-    await Promise.all([
-      prisma.auditLog.count(),
-      prisma.priceData.count(),
-      prisma.feeEstimate.count(),
-      prisma.draftTransaction.count(),
-      prisma.draftTransaction.count({ where: { expiresAt: { lt: now } } }),
-    ]);
-
-  return { auditLogCount, priceDataCount, feeEstimateCount, draftCount, expiredDraftCount };
-}
 
 /**
  * Get active user and wallet counts for Prometheus metrics
@@ -403,10 +365,8 @@ export const maintenanceRepository = {
   deleteExpiredRefreshTokens,
   // DB maintenance
   vacuumAnalyze,
-  reindexHeavyTables,
   deleteOrphanedDrafts,
   // Stats
-  getStats,
   getActiveStats,
   // Backup
   exportTable,
