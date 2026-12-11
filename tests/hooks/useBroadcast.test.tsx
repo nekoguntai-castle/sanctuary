@@ -136,6 +136,34 @@ describe('useBroadcast', () => {
     expect(deps.setIsBroadcasting).toHaveBeenLastCalledWith(false);
   });
 
+  it('logs asynchronous invalidation failures without losing acceptance', async () => {
+    const error = new Error('history unavailable');
+    mocks.invalidateQueries.mockRejectedValueOnce(error);
+    const { result } = renderHook(() => useBroadcast(createDeps()));
+    await act(async () => {
+      expect(await result.current.broadcastTransaction()).toBe(true);
+    });
+    expect(mocks.logger.warn).toHaveBeenCalledWith('Could not refresh wallet history after acceptance', { error });
+  });
+
+  it('does not update a closed wallet when navigation rejects after acceptance', async () => {
+    let current = true;
+    mocks.navigate.mockImplementationOnce(async () => {
+      current = false;
+      throw new Error('closed');
+    });
+    const deps = createDeps({
+      beginBroadcast: () => ({ signal: new AbortController().signal, isCurrent: () => current }),
+    });
+    const onFailure = vi.fn();
+    const { result } = renderHook(() => useBroadcast(deps));
+    await act(async () => {
+      expect(await result.current.broadcastTransaction(undefined, undefined, { onFailure })).toBe(false);
+    });
+    expect(onFailure).not.toHaveBeenCalled();
+    expect(deps.setError).not.toHaveBeenCalledWith(expect.stringContaining('Do not resend'));
+  });
+
   it('keeps navigation failures out of the payment failure handler', async () => {
     mocks.navigate.mockRejectedValueOnce(new Error('navigation failed'));
     const deps = createDeps();

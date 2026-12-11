@@ -605,6 +605,7 @@ const AUTHENTICATED_API_RESPONSES: Record<string, MockApiResponse> = {
     totalFees: 0,
     walletBalance: MAINNET_WALLET.balance,
   }),
+  [`GET /wallets/${MAINNET_WALLET_ID}/broadcasts/unresolved`]: mockResponse({ items: [], hasMore: false }),
   [`GET /wallets/${MAINNET_WALLET_ID}/utxos`]: mockResponse({
     utxos: [],
     count: 0,

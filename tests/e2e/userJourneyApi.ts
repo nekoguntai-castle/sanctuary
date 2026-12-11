@@ -387,6 +387,7 @@ const AUTHENTICATED_STATIC_API_RESPONSES: Record<string, MockApiResponse> = {
   [`GET /wallets/${MAINNET_WALLET_ID}`]: mockResponse(MAINNET_WALLET),
   [`GET /wallets/${MAINNET_WALLET_ID}/transactions`]: mockResponse([]),
   [`GET /wallets/${MAINNET_WALLET_ID}/transactions/stats`]: mockResponse(WALLET_TRANSACTION_STATS_RESPONSE),
+  [`GET /wallets/${MAINNET_WALLET_ID}/broadcasts/unresolved`]: mockResponse({ items: [], hasMore: false }),
   [`GET /wallets/${MAINNET_WALLET_ID}/utxos`]: mockResponse({ utxos: [], count: 0, totalBalance: 0 }),
   [`GET /wallets/${MAINNET_WALLET_ID}/privacy`]: mockResponse(WALLET_PRIVACY_RESPONSE),
   [`GET /wallets/${MAINNET_WALLET_ID}/addresses/summary`]: mockResponse({

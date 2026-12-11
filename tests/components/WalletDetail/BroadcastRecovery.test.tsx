@@ -38,6 +38,26 @@ it('keeps uncertain sends visible through a failed refresh and stops polling aft
   expect(list).toHaveBeenCalledTimes(3);
 });
 
+it.each(['resolve', 'reject'])('ignores a late %s after closing the wallet', async (outcome) => {
+  let finish!: () => void;
+  list.mockReturnValueOnce(new Promise((resolve, reject) => {
+    finish = () => outcome === 'resolve' ? resolve(empty) : reject(new Error('aborted'));
+  }));
+  const view = render(<BroadcastRecovery walletId="wallet" />);
+  view.unmount();
+  await act(async () => {
+    finish();
+  });
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('renders a single page without the overflow notice', async () => {
+  list.mockResolvedValueOnce({ hasMore: false, items: [{ txid, status: 'checking' }] });
+  await act(async () => { render(<BroadcastRecovery walletId="wallet" />); });
+  expect(screen.getByText(txid)).toBeVisible();
+  expect(screen.queryByText(/20 newest/)).toBeNull();
+});
+
 it('cancels outstanding work when the wallet closes', async () => {
   list.mockImplementation(() => new Promise(() => {}));
   const view = render(<BroadcastRecovery walletId="wallet" />);

@@ -304,6 +304,9 @@ const getWalletResponse: ShareApiResponder = (
       walletBalance: WALLET.balance,
     });
   }
+  if (requestKey === `GET /wallets/${WALLET_ID}/broadcasts/unresolved`) {
+    return mockResponse({ items: [], hasMore: false });
+  }
   if (requestKey === `GET /wallets/${WALLET_ID}/utxos`) {
     return mockResponse({
       utxos: UTXOS,

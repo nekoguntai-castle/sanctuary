@@ -214,6 +214,7 @@ const MOCK_API_RESPONSES: Record<string, MockApiResponse> = {
     totalFees: 0,
     walletBalance: WALLET.balance,
   }),
+  [`GET /wallets/${WALLET_ID}/broadcasts/unresolved`]: mockResponse({ items: [], hasMore: false }),
   [`GET /wallets/${WALLET_ID}/utxos`]: mockResponse({ utxos: [], count: 0, totalBalance: 0 }),
   [`GET /wallets/${WALLET_ID}/privacy`]: mockResponse({
     utxos: [],

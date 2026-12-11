@@ -16,7 +16,7 @@ Baseline commit `00a8fa347` · [Audit and design decisions](2026-12-11-greenfiel
 | EVT-2 | High | Verified locally | Versioned internal accounting separates debit, external outputs, fee and peer contribution. Preserve existing socket fields. |
 | REC-3 | Medium | Partial | Chrome decoded the plain address QR and confirmed clipboard equality against simulated legacy and current status responses. Live mixed-version deployment remains untested. |
 | ARCH-1 | Medium | Verified locally | Split format dispatch and network selection from the transactional writer. Both import cycles removed. Retained existing import validation and transaction boundaries. |
-| PROD-1 | Medium | Verified locally | Updated maturity claims and [capability matrix](../reference/wallet-capabilities.md). Added wallet-scoped pending status with manual refresh for up to 20 recent unresolved broadcasts. |
+| PROD-1 | Medium | Verified locally | Updated maturity claims and [capability matrix](../reference/wallet-capabilities.md). Added wallet-scoped pending status with automatic refresh for up to 20 recent unresolved broadcasts. |
 | ENV-3 | Medium | Partial | Evaluate Node 26 in an isolated comparison using the same npm version, lockfile, app tests, Prisma generation, Docker builds, CI runner and signer harnesses. Preserve the existing pins until the comparison passes. |
 
 ## Local evidence on 11 December 2026

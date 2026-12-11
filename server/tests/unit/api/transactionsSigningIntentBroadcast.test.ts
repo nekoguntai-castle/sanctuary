@@ -3,6 +3,7 @@ import express, { type Express } from 'express';
 import request from 'supertest';
 
 const mocks = vi.hoisted(() => ({
+  getUnresolvedBroadcasts: vi.fn(),
   validateSignedArtifact: vi.fn(),
   broadcastAndSave: vi.fn(),
   findNetwork: vi.fn(),
@@ -18,6 +19,9 @@ const mocks = vi.hoisted(() => ({
   findHeldPolicyReservations: vi.fn(),
 }));
 
+vi.mock('../../../src/services/bitcoin/signingIntent/broadcastStatus', () => ({
+  getUnresolvedBroadcasts: mocks.getUnresolvedBroadcasts,
+}));
 vi.mock('../../../src/repositories/addressRepository', () => ({
   addressRepository: { findAddressStrings: mocks.findAddressStrings },
 }));
@@ -140,6 +144,17 @@ describe('transaction signing-intent broadcast route', () => {
       broadcasted: true,
       persistenceStatus: 'complete',
     });
+  });
+
+  it('returns pending status for the selected wallet without caching or submitting', async () => {
+    const status = { items: [{ txid: artifact.txid, status: 'checking' }], hasMore: false };
+    mocks.getUnresolvedBroadcasts.mockResolvedValueOnce(status);
+    const response = await request(app).get('/api/v1/wallets/wallet-2/broadcasts/unresolved');
+    expect(response.status).toBe(200);
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.body).toEqual(status);
+    expect(mocks.getUnresolvedBroadcasts).toHaveBeenCalledWith('wallet-2');
+    expect(mocks.broadcastAndSave).not.toHaveBeenCalled();
   });
 
   const body = {

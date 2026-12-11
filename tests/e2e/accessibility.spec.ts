@@ -209,6 +209,7 @@ const A11Y_API_RESPONSES: Record<string, MockApiResponse> = {
   [`GET /wallets/${WALLET_ID}/transactions`]: mockResponse([]),
   [`GET /wallets/${WALLET_ID}/transactions/pending`]: mockResponse([]),
   [`GET /wallets/${WALLET_ID}/transactions/stats`]: mockResponse(WALLET_STATS_RESPONSE),
+  [`GET /wallets/${WALLET_ID}/broadcasts/unresolved`]: mockResponse({ items: [], hasMore: false }),
   [`GET /wallets/${WALLET_ID}/utxos`]: mockResponse({ utxos: [], count: 0, totalBalance: 0 }),
   [`GET /wallets/${WALLET_ID}/privacy`]: mockResponse(WALLET_PRIVACY_RESPONSE),
   [`GET /wallets/${WALLET_ID}/addresses/summary`]: mockResponse({

@@ -101,6 +101,7 @@ is_root_vitest_input_file() {
     scripts/architecture/generate-graphs.mjs|\
     scripts/check-architecture-boundaries.mjs|\
     scripts/check-bitcoin-network-boundaries.mjs|\
+    scripts/check-blocking-io.mjs|\
     scripts/check-safety-catch-guards.mjs|\
     scripts/check-status-writes.mjs|\
     scripts/check-server-cycle-baseline.mjs|\
