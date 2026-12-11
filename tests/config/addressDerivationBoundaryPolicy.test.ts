@@ -37,7 +37,7 @@ describe('address derivation boundary policy', () => {
     ];
     for (const filename of productionRoots.flatMap(sourceFiles)) {
       const source = readFileSync(filename, 'utf8');
-      const relative = path.relative(repoRoot, filename);
+      const relative = path.relative(repoRoot, filename).split(path.sep).join('/');
       if (banned.some(pattern => pattern.test(source)) && !explicitLegacyAllowlist.has(relative)) {
         violations.push(relative);
       }

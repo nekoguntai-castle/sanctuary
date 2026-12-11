@@ -1,4 +1,4 @@
-import { render } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { WalletDetailController } from '../../../src/components/WalletDetail/useWalletDetailController';
 import { WalletDetailLoadedView } from '../../../src/components/WalletDetail/WalletDetailLoadedView';
@@ -11,6 +11,9 @@ const captured = vi.hoisted(() => ({
   onSend: null as null | (() => void),
 }));
 
+vi.mock('../../../src/components/WalletDetail/BroadcastRecovery', () => ({
+  BroadcastRecovery: ({ walletId }: { walletId: string }) => <div data-testid="recovery">{walletId}</div>,
+}));
 vi.mock('../../../src/components/WalletDetail/WalletHeader', () => ({
   WalletHeader: (props: { onSend: () => void }) => {
     captured.onSend = props.onSend;
@@ -80,6 +83,7 @@ describe('WalletDetailLoadedView AI ownership', () => {
       />
     );
 
+    expect(screen.getByTestId('recovery')).toHaveTextContent('wallet-route');
     expect(captured.transactionsTabProps).toMatchObject({
       walletId: 'wallet-route',
       ownershipKey: 'wallet-route:user-7:signet',

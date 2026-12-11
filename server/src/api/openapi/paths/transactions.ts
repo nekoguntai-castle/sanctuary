@@ -95,6 +95,39 @@ const jsonResponse = (description: string, schemaRef: string) => ({
 });
 
 export const transactionPaths = {
+  '/wallets/{walletId}/broadcasts/unresolved': {
+    get: {
+      tags: ['Transactions'],
+      summary: 'List the 20 newest unresolved broadcasts for a wallet the user can view',
+      security: bearerAuth,
+      parameters: [walletIdParameter],
+      responses: {
+        200: {
+          description: 'Accepted awaits local recording. Checking and stalled have uncertain outcomes.',
+          content: { 'application/json': { schema: {
+            type: 'object',
+            required: ['items', 'hasMore'],
+            properties: {
+              hasMore: { type: 'boolean' },
+              items: {
+                type: 'array', maxItems: 20,
+                items: {
+                  type: 'object', required: ['txid', 'status'],
+                  properties: {
+                    txid: { type: 'string', pattern: '^[a-fA-F0-9]{64}$' },
+                    status: { type: 'string', enum: ['accepted', 'checking', 'stalled'] },
+                  },
+                },
+              },
+            },
+          } } },
+        },
+        401: apiErrorResponse,
+        403: apiErrorResponse,
+        404: apiErrorResponse,
+      },
+    },
+  },
   '/wallets/{walletId}/transactions': {
     get: {
       tags: ['Transactions'],

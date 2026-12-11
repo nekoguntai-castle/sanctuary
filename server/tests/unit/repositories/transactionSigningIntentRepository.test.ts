@@ -36,6 +36,7 @@ import {
   releaseRejectedBroadcast,
   markBroadcastStalled,
   markBroadcastWithheld,
+  listUnresolvedBroadcasts,
   listBroadcastsForReconciliation,
   listStalledBroadcastsForLookup,
   claimStalledBroadcastLookup,
@@ -66,6 +67,19 @@ const record = {
 };
 
 describe('transactionSigningIntentRepository', () => {
+  it('selects only the wallet-scoped public recovery fields', async () => {
+    await listUnresolvedBroadcasts('wallet', 21);
+    expect(mocks.findMany).toHaveBeenCalledWith({
+      where: {
+        walletId: 'wallet', broadcastState: { in: ['accepted', 'claimed', 'unknown'] },
+        broadcastTxid: { not: null },
+      },
+      select: { broadcastTxid: true, broadcastState: true, broadcastAttemptCount: true },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: 21,
+    });
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.transaction.mockImplementation(async callback => callback({

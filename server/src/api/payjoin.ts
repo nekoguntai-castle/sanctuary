@@ -13,19 +13,17 @@ import { authenticate, requireAuthenticatedUser } from '../middleware/auth';
 import { requireFeature, isFeatureEnabledAsync } from '../middleware/featureGate';
 import { validate } from '../middleware/validate';
 import { asyncHandler } from '../errors/errorHandler';
-import { ErrorCodes, InvalidInputError, NotFoundError } from '../errors/ApiError';
+import { ErrorCodes, InvalidInputError, NotFoundError, ServiceUnavailableError } from '../errors/ApiError';
 import { findByIdWithAccess } from '../repositories/walletRepository';
 import { findByIdWithAccess as findAddressByIdWithAccess } from '../repositories/addressRepository';
-import { countEligibility } from '../repositories/utxoRepository';
+import { countByWalletId } from '../repositories/utxoRepository';
 import { requireWalletEditAccess } from '../services/accessControl';
 import { createLogger } from '../utils/logger';
-import { getConfig } from '../config';
 import { rateLimitByIpAndKey } from '../middleware/rateLimit';
 import {
   processPayjoinRequest,
   PayjoinErrors,
   parseBip21Uri,
-  generateBip21Uri,
 } from '../services/payjoinService';
 import { parsePayjoinMinFeeRate } from '../services/payjoin/validation';
 import { attemptPayjoinWithSignedOriginal } from '../services/payjoin/attempt';
@@ -36,6 +34,7 @@ import { loadSigningIntent } from '../services/bitcoin/signingIntent/service';
 const log = createLogger('PAYJOIN:ROUTE');
 
 const router = Router();
+const RECEIVE_UNAVAILABLE = 'Payjoin receiving is unavailable because receiver signing is unsupported.';
 export const PAYJOIN_RECEIVER_BODY_LIMIT_BYTES = 100 * 1024;
 
 const ParseUriBodySchema = z.object({
@@ -146,10 +145,8 @@ const parsePayjoinTextBody: RequestHandler = (req, res, next) => {
  */
 router.get('/status', authenticate, asyncHandler(async (_req, res) => {
   const enabled = await isFeatureEnabledAsync('payjoinSupport');
-  const config = getConfig();
-  const configured = !!config.payjoin.publicUrl;
-
-  res.json({ enabled, configured });
+  // Legacy clients use configured to decide whether to advertise receiving.
+  res.json({ enabled, configured: false, receiveSupported: false, receiveReason: RECEIVE_UNAVAILABLE });
 }));
 
 /**
@@ -167,51 +164,25 @@ router.get('/eligibility/:walletId', authenticate, requireFeature('payjoinSuppor
     throw new NotFoundError('Wallet not found or access denied');
   }
 
-  // Count UTXOs by eligibility status
-  const { eligible: eligibleCount, total: totalCount, frozen: frozenCount, unconfirmed: unconfirmedCount, locked: lockedCount } = await countEligibility(walletId);
-
-  // Determine status and reason
-  let status: string;
-  let reason: string | null = null;
-
-  if (eligibleCount > 0) {
-    status = 'ready';
-  } else if (totalCount === 0) {
-    status = 'no-utxos';
-    reason = 'You need bitcoin in this wallet to enable Payjoin.';
-  } else if (frozenCount === totalCount) {
-    status = 'all-frozen';
-    reason = 'All coins are frozen. Unfreeze at least one to enable Payjoin.';
-  } else if (unconfirmedCount > 0 && unconfirmedCount + frozenCount + lockedCount >= totalCount) {
-    status = 'pending-confirmations';
-    reason = 'Waiting for confirmations. Your coins need at least 1 confirmation.';
-  } else if (lockedCount > 0 && lockedCount + frozenCount >= totalCount) {
-    status = 'all-locked';
-    reason = 'All coins are locked by draft transactions.';
-  } else {
-    status = 'unavailable';
-    reason = 'No eligible coins available.';
-  }
-
+  const total = await countByWalletId(walletId, { spent: false });
   res.json({
-    eligible: eligibleCount > 0,
-    status,
-    eligibleUtxoCount: eligibleCount,
-    totalUtxoCount: totalCount,
-    reason,
+    eligible: false,
+    status: 'unavailable',
+    eligibleUtxoCount: 0,
+    totalUtxoCount: total,
+    reason: RECEIVE_UNAVAILABLE,
   });
 }));
 
 /**
  * GET /api/v1/payjoin/address/:addressId/uri
- * Generate a BIP21 URI with Payjoin endpoint for an address
+ * Legacy URI endpoint. Keep access checks but do not issue unsupported receiver links.
  */
 router.get('/address/:addressId/uri', authenticate, requireFeature('payjoinSupport'), validate(
   { query: PayjoinUriQuerySchema },
   { message: 'Invalid Payjoin URI query', code: ErrorCodes.INVALID_INPUT }
-), asyncHandler(async (req, res) => {
+), asyncHandler(async (req) => {
   const { addressId } = req.params;
-  const { amount, label, message } = req.query;
   const userId = requireAuthenticatedUser(req).userId;
 
   // Get address and verify access
@@ -222,23 +193,7 @@ router.get('/address/:addressId/uri', authenticate, requireFeature('payjoinSuppo
   }
   await assertFreshReceiveAddressSafeForDisplay(address.walletId, address);
 
-  // Generate Payjoin URL using configured public URL or fallback to request host
-  const config = getConfig();
-  const baseUrl = config.payjoin.publicUrl || `${req.protocol}://${req.get('host')}`;
-  const payjoinUrl = `${baseUrl}/api/v1/payjoin/${addressId}`;
-
-  const uri = generateBip21Uri(address.address, {
-    amount: amount as number | undefined,
-    label: label as string,
-    message: message as string,
-    payjoinUrl,
-  });
-
-  res.json({
-    uri,
-    address: address.address,
-    payjoinUrl,
-  });
+  throw new ServiceUnavailableError(RECEIVE_UNAVAILABLE);
 }));
 
 /**

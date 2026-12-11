@@ -19,7 +19,7 @@ import { eventService } from '../../eventService';
 import { transactionBroadcastsTotal } from '../../../observability/metrics';
 import { persistTransaction, type PersistTransactionOptions } from './persistTransaction';
 import { assertReplacementLink, selectCandidateOutpoints } from './replacementLink';
-import type { TransactionInputMetadata, TransactionOutputMetadata, BroadcastResult } from './types';
+import type { BroadcastResult } from './types';
 import type { ValidatedBroadcastArtifact } from '../signingIntent/artifactValidation';
 import {
   claimSigningIntentBroadcast,
@@ -386,22 +386,7 @@ const archiveReplayedIntentDrafts = async (walletId: string, intentId: string): 
  */
 export async function broadcastAndSave(
   artifact: ValidatedBroadcastArtifact,
-  metadata: {
-    recipient: string;
-    amount: number;
-    fee: number;
-    label?: string;
-    memo?: string;
-    replacesTxid?: string;
-    utxos: Array<{ txid: string; vout: number }>;
-    draftId?: string; // If broadcasting from a draft, release UTXO locks
-    // Enhanced metadata for full I/O storage
-    inputs?: TransactionInputMetadata[];
-    outputs?: TransactionOutputMetadata[];
-    // Policy usage held for this broadcast; persisted on every claim so a
-    // retry of an unknown outcome can reuse it instead of reserving again.
-    policyReservations?: Array<{ windowId: string; amount: string }>;
-  },
+  metadata: DurableBroadcastMetadata,
   options: BroadcastClaimOptions = {},
 ): Promise<BroadcastResult> {
   const { walletId, rawTx, txid } = artifact;
@@ -492,6 +477,9 @@ export async function broadcastAndSave(
   const intentConsumed = await recordAcceptedIntent(artifact, claim.leaseToken);
 
   const persisted = await persistAcceptedTransaction(walletId, txid, rawTx, metadata, { signingIntentId: artifact.intent.intentId });
+  if (persisted) {
+    await publishPersistedBroadcast(walletId, txid, rawTx, metadata, persisted);
+  }
   if (!persisted || !intentConsumed) {
     return {
       txid,
@@ -511,6 +499,20 @@ export async function broadcastAndSave(
     };
   }
 
+  return { txid, broadcasted: true, persistenceStatus: 'complete' };
+}
+
+/**
+ * The insert winner owns event delivery even if another caller wins the
+ * intent completion update. Replays still repair balances for every wallet.
+ */
+export async function publishPersistedBroadcast(
+  walletId: string,
+  txid: string,
+  rawTx: string,
+  metadata: DurableBroadcastMetadata,
+  persisted: Awaited<ReturnType<typeof persistTransaction>>,
+): Promise<void> {
   if (metadata.draftId && persisted.unlockedCount > 0) {
     log.debug(`Released ${persisted.unlockedCount} UTXO locks for draft ${metadata.draftId}`);
   }
@@ -526,15 +528,15 @@ export async function broadcastAndSave(
     // Send notifications for the broadcast transaction (Telegram + Push)
     // This is async and fire-and-forget to not block the response.
     /* v8 ignore start -- fire-and-forget post-broadcast hook; integration-tested end-to-end, not unit-testable from here */
-    import('../../notifications/dispatch.js').then(({ dispatchTransactionNotifications }) => {
+    void import('../../notifications/dispatch.js').then(({ dispatchTransactionNotifications }) =>
       dispatchTransactionNotifications(walletId, [{
         txid,
         type: persisted.txType,
         amount: BigInt(metadata.amount),
         feeSats: BigInt(metadata.fee),
-      }]).catch(err => {
-        log.warn('Failed to send notifications', { error: getErrorMessage(err) });
-      });
+      }])
+    ).catch(err => {
+      log.warn('Failed to send notifications', { error: getErrorMessage(err) });
     });
     /* v8 ignore stop */
 
@@ -546,7 +548,10 @@ export async function broadcastAndSave(
         type: persisted.txType,
         amount: BigInt(metadata.amount),
         fee: BigInt(metadata.fee),
-        recipients: [{ address: metadata.recipient, amount: BigInt(metadata.amount) }],
+        // Net spend can exclude peer contributions. Report the actual outputs.
+        recipients: persisted.txType === 'consolidation' ? [] : (metadata.outputs ?? [])
+          .filter(output => !output.isOurs && output.address && output.amount > 0)
+          .map(output => ({ address: output.address, amount: BigInt(output.amount) })),
         rawTx,
       });
     });
@@ -572,21 +577,15 @@ export async function broadcastAndSave(
 
     // Send notifications for the receiving wallet.
     /* v8 ignore start -- fire-and-forget post-broadcast hook; integration-tested end-to-end, not unit-testable from here */
-    import('../../notifications/dispatch.js').then(({ dispatchTransactionNotifications }) => {
+    void import('../../notifications/dispatch.js').then(({ dispatchTransactionNotifications }) =>
       dispatchTransactionNotifications(receivingTx.walletId, [{
         txid,
         type: 'received',
         amount: BigInt(receivingTx.amount),
-      }]).catch(err => {
-        log.warn('Failed to send notifications for receiving wallet', { error: getErrorMessage(err) });
-      });
+      }])
+    ).catch(err => {
+      log.warn('Failed to send notifications for receiving wallet', { error: getErrorMessage(err) });
     });
     /* v8 ignore stop */
   }
-
-  return {
-    txid,
-    broadcasted: true,
-    persistenceStatus: 'complete',
-  };
 }

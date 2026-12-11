@@ -51,7 +51,7 @@ describe('Receive payment URI readiness', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(copyToClipboard).mockReset().mockResolvedValue(true);
-    vi.mocked(api.getPayjoinStatus).mockReset().mockResolvedValue({ enabled: true, configured: true });
+    vi.mocked(api.getPayjoinStatus).mockReset().mockResolvedValue({ enabled: true, configured: true, receiveSupported: true });
     vi.mocked(api.checkPayjoinEligibility).mockReset().mockResolvedValue({
       eligible: true, status: 'ready', eligibleUtxoCount: 1, totalUtxoCount: 1, reason: null,
     });
@@ -114,11 +114,32 @@ describe('Receive payment URI readiness', () => {
     expect(screen.getByText(uri('a', '2').uri)).toBeInTheDocument();
   });
 
-  it('preserves current plain-address fallback after generation failure', async () => {
+  it.each([false, undefined])('requires explicit receiver support (%s)', async receiveSupported => {
+    vi.mocked(api.getPayjoinStatus).mockResolvedValueOnce({ enabled: true, configured: true, receiveSupported });
+    await act(async () => { render(<ReceiveModal {...props} />); });
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+    expect(screen.getByText(addresses[0].address)).toBeInTheDocument();
+  });
+
+  it('does not silently round a sub-satoshi request', async () => {
+    const { container } = await openEnabled();
+    await screen.findByText(uri().uri);
+    vi.mocked(api.getPayjoinUri).mockClear();
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '0.000000001' } });
+    expect(api.getPayjoinUri).not.toHaveBeenCalled();
+    expect(qr(container)).not.toBeInTheDocument();
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+  });
+
+  it('requires an explicit switch to plain address after generation failure', async () => {
     const pending = deferred<api.PayjoinUriResponse>();
     vi.mocked(api.getPayjoinUri).mockReturnValueOnce(pending.promise);
     const { user, container } = await openEnabled();
     await settle(pending, true);
+    expect(qr(container)).not.toBeInTheDocument();
+    expect(screen.queryByTitle('Copy')).not.toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('without an amount');
+    await user.click(screen.getByRole('switch'));
     expect(qr(container)).toBeInTheDocument();
     await user.click(screen.getByTitle('Copy'));
     expect(copyToClipboard).toHaveBeenCalledWith(addresses[0].address);

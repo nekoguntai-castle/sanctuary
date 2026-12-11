@@ -74,7 +74,8 @@ test('scopes single-shard mutated files on pull_request', () => {
     ['server/src/middleware/auth.ts', [1, 3]],
     ['server/src/services/accessControl.ts', [1, 3, 4]],
     ['server/src/api/transactions/broadcasting.ts', [3]],
-    ['server/src/services/bitcoin/transactions/broadcasting.ts', [3]],
+    // Reconciliation in shard 4 shares the post-commit publisher with direct sends.
+    ['server/src/services/bitcoin/transactions/broadcasting.ts', [3, 4]],
     ['server/src/services/bitcoin/transactions/broadcastContracts.ts', [3]],
     ['server/src/services/bitcoin/signingIntent/broadcastReconciliation.ts', [4]],
   ];

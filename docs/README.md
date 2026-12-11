@@ -6,7 +6,8 @@ If you're new here, start with the root [`README.md`](https://github.com/nekogun
 
 ## Product
 
-- [PRD](PRD.md) — product requirements and scope
+- [Wallet capabilities and payment recovery](reference/wallet-capabilities.md)
+- [PRD](PRD.md) — historical product requirements and scope
 
 ## Explanation
 

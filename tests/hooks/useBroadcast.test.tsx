@@ -120,6 +120,45 @@ describe('useBroadcast', () => {
     mocks.invalidateQueries.mockResolvedValue(undefined);
   });
 
+  it.each(['complete', 'pending_reconciliation'])('preserves %s after a failed refresh', async persistenceStatus => {
+    mocks.broadcastTransaction.mockResolvedValueOnce({ txid: 'f'.repeat(64), broadcasted: true, persistenceStatus });
+    mocks.refetchQueries.mockRejectedValueOnce(new Error('offline'));
+    const deps = createDeps();
+    const onFailure = vi.fn();
+    const { result } = renderHook(() => useBroadcast(deps));
+    await act(async () => {
+      expect(await result.current.broadcastTransaction(undefined, undefined, { onFailure })).toBe(true);
+    });
+    expect(onFailure).not.toHaveBeenCalled();
+    expect(mocks.broadcastTransaction).toHaveBeenCalledOnce();
+    expect(mocks.navigate).toHaveBeenCalledWith('/wallets/wallet-1');
+    expect(mocks.showWarning).toHaveBeenCalledWith(expect.stringContaining('Do not resend'), 'Wallet refresh failed');
+    expect(deps.setIsBroadcasting).toHaveBeenLastCalledWith(false);
+  });
+
+  it('keeps navigation failures out of the payment failure handler', async () => {
+    mocks.navigate.mockRejectedValueOnce(new Error('navigation failed'));
+    const deps = createDeps();
+    const onFailure = vi.fn();
+    const { result } = renderHook(() => useBroadcast(deps));
+    await act(async () => {
+      expect(await result.current.broadcastTransaction(undefined, undefined, { onFailure })).toBe(true);
+    });
+    expect(onFailure).not.toHaveBeenCalled();
+    expect(deps.setError).toHaveBeenLastCalledWith(expect.stringContaining('Do not resend'));
+  });
+
+  it('directs the sender to wallet activity after a lost response', async () => {
+    mocks.broadcastTransaction.mockRejectedValueOnce(new ApiError('Request timed out', 0));
+    const deps = createDeps();
+    const { result } = renderHook(() => useBroadcast(deps));
+    await act(async () => {
+      expect(await result.current.broadcastTransaction()).toBe(false);
+    });
+    expect(deps.setError).toHaveBeenLastCalledWith(expect.stringContaining('Check payment status'));
+    expect(mocks.broadcastTransaction).toHaveBeenCalledOnce();
+  });
+
   it('returns false when no transaction data is available', async () => {
     const deps = createDeps({ txData: null });
     const { result } = renderHook(() => useBroadcast(deps));

@@ -26,7 +26,7 @@ export const ReceiveValueBox: React.FC<ReceiveValueBoxProps> = ({
     <>
       <div className="w-full">
         <label className="block text-xs font-medium text-sanctuary-500 mb-1">
-          {getReceiveValueLabel(payjoinEnabled)}
+          {loading ? 'Preparing Payjoin request…' : getReceiveValueLabel(payjoinEnabled)}
         </label>
         <div className="flex items-center space-x-2 surface-muted border border-sanctuary-200 dark:border-sanctuary-700 rounded-lg p-3">
           <code className="text-xs font-mono text-sanctuary-700 dark:text-sanctuary-300 break-all flex-1">
@@ -47,9 +47,11 @@ export const ReceiveValueBox: React.FC<ReceiveValueBoxProps> = ({
         </div>
       </div>
 
-      <p className="text-xs text-sanctuary-500 mt-4 text-center">
-        {getReceiveHelpText(payjoinEnabled)}
-      </p>
+      {!loading && (
+        <p className="text-xs text-sanctuary-500 mt-4 text-center">
+          {getReceiveHelpText(payjoinEnabled)}
+        </p>
+      )}
     </>
   );
 };

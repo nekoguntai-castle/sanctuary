@@ -1,3 +1,4 @@
+import { btcAmountToSatoshiString } from '../../../utils/sendAmount';
 import type { Address } from '../../../types';
 import type { PayjoinAvailabilityStatus } from '../../../api/payjoin';
 
@@ -54,13 +55,12 @@ export function getSelectedReceiveAddress(
 }
 
 export function getPayjoinAvailable(status: PayjoinAvailabilityStatus): boolean {
-  return status.enabled && status.configured;
+  return status.enabled && status.configured && status.receiveSupported === true;
 }
 
 export function getPayjoinAmountSats(receiveAmount: string): number | undefined {
-  const parsedAmount = receiveAmount ? parseFloat(receiveAmount) : NaN;
-  if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) return undefined;
-  return Math.round(parsedAmount * 100_000_000);
+  const sats = btcAmountToSatoshiString(receiveAmount);
+  return sats === null ? undefined : Number(sats);
 }
 
 export function getPayjoinUriOptions(receiveAmount: string): { amount: number } | undefined {
@@ -70,10 +70,6 @@ export function getPayjoinUriOptions(receiveAmount: string): { amount: number } 
 
 export function getPayjoinAddressIdentifier(address: Address): string {
   return address.id ?? address.address;
-}
-
-export function getReceiveDisplayValue(payjoinUri: string | null, receiveAddress: string): string {
-  return payjoinUri || receiveAddress;
 }
 
 export function getReceiveValueLabel(payjoinEnabled: boolean): string {

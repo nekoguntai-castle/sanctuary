@@ -13,7 +13,7 @@ vi.mock('../../../../src/services/walletImport/descriptorImport', () => ({
   importFromParsedData: mocks.importFromParsedData,
 }));
 
-import { importWallet } from '../../../../src/services/walletImport/walletImportService';
+import { importWallet } from '../../../../src/services/walletImport/importWallet';
 
 describe('wallet import descriptor policy boundary', () => {
   it('fails closed when descriptor preparation has no complete receive/change policy', async () => {

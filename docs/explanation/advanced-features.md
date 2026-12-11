@@ -182,18 +182,19 @@ Optional change-splitting to reduce address clustering and improve spend privacy
 
 ### 8. Payjoin (BIP78)
 
-Privacy-preserving send and receive flows using BIP78 Payjoin.
+Sanctuary can send to a compatible external Payjoin receiver. Ordinary Bitcoin receiving remains available. Sanctuary cannot sign the receiver input and does not issue Payjoin payment requests.
 
 #### Backend Implementation
 - **File**: `server/src/services/payjoinService.ts`
 
 #### API Endpoints
-- `GET /api/v1/payjoin/eligibility/:walletId` - Check wallet readiness
-- `GET /api/v1/payjoin/address/:addressId/uri` - Generate BIP21 with `pj=` param
+- `GET /api/v1/payjoin/status` - Reports the feature flag in `enabled`. Both `configured` and `receiveSupported` are false even when a public URL is set.
+- `GET /api/v1/payjoin/eligibility/:walletId` - Returns `unavailable` regardless of the wallet's unspent output count.
+- `GET /api/v1/payjoin/address/:addressId/uri` - Returns HTTP 503 for an otherwise valid request.
 - `POST /api/v1/payjoin/parse-uri` - Parse BIP21 with Payjoin
 - `POST /api/v1/payjoin/attempt` - BIP78 round one: takes the **signed** original as `signedPsbt` (base64; the legacy `psbt` field is rejected), verifies it against its signing intent, posts it finalized to the receiver and returns the proposal plus its replacement intent for a second signature. Every failure answers `{ success: false, isPayjoin: false, error }` and the client falls back to the original
 - `POST /api/v1/payjoin/release-original` - Restore the signed original after an abandoned or failed round (`{ restored }`; 409 while the proposal's broadcast is in progress, so both can never be broadcast). Not behind the `payjoinSupport` flag
-- `POST /api/v1/payjoin/:addressId` - Payjoin receiver endpoint (v1, `text/plain` PSBT body, `text/plain` proposal/error response)
+- `POST /api/v1/payjoin/:addressId` - Handles existing receiver links with a BIP78 error response.
 
 Payjoin sends are available only for single-sig native segwit or taproot wallets, never for a draft-bound intent or an approval-required spend, and **not on wallets with an enforced spending-limit or velocity policy** (403 `payjoin_policy_usage_unsupported`): a receiver may broadcast the signed original itself, outside Sanctuary's policy reservation. Payjoin intents cannot be saved as drafts.
 
@@ -206,7 +207,7 @@ Receiver mode is still feature-gated. Receiver-side input signing is not impleme
   - `src/components/send/steps/OutputsStep.tsx`
 
 #### How It Works
-1. Receiver generates a BIP21 URI with `pj=` param
+1. An external receiver provides a BIP21 URI with a `pj=` parameter.
 2. Sender detects Payjoin, attempts collaborative PSBT update
 3. If Payjoin fails, send falls back to a normal transaction
 

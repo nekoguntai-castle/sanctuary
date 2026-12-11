@@ -220,8 +220,10 @@ const refetchBroadcastCaches = async (): Promise<void> => {
     queryClient.refetchQueries({ queryKey: walletKeys.all }),
   ]);
 
-  queryClient.invalidateQueries({ queryKey: walletActivityKeys.recentTransactions.all });
-  queryClient.invalidateQueries({ queryKey: walletActivityKeys.balanceHistory.all });
+  void Promise.all([
+    queryClient.invalidateQueries({ queryKey: walletActivityKeys.recentTransactions.all }),
+    queryClient.invalidateQueries({ queryKey: walletActivityKeys.balanceHistory.all }),
+  ]).catch(error => log.warn('Could not refresh wallet history after acceptance', { error }));
 };
 
 interface BroadcastFailure {
@@ -265,6 +267,12 @@ const getPendingApprovalFailure = (details: Record<string, unknown>): BroadcastF
  * existing draft PATCHes it, and a PATCH never changes its approval status.
  */
 const getBroadcastFailure = (err: unknown, stateDraftId: string | null): BroadcastFailure => {
+  if (err instanceof ApiError && err.status === 0) {
+    return {
+      message: 'The server did not confirm the outcome. Check payment status and activity in this wallet before sending again.',
+      approvalAction: null,
+    };
+  }
   const details = readForbiddenDetails(err);
   switch (details?.reason) {
     case 'approval_required':
@@ -360,6 +368,7 @@ export function useBroadcast({
     setError(null);
     setApprovalAction(null);
 
+    let accepted = false;
     try {
       const effectiveAmount = getEffectiveAmount(transaction);
 
@@ -374,6 +383,7 @@ export function useBroadcast({
         utxos: transaction.utxos,
       }));
 
+      accepted = true;
       // The broadcast succeeded against the server regardless of whether this lease is still
       // current, so the toast and cache refresh are app-scoped concerns that must always run.
       // Only navigate() and other component-local state stay gated on lease.isCurrent().
@@ -383,11 +393,21 @@ export function useBroadcast({
         showBroadcastSuccess(showSuccess, format, broadcastResult.txid, state.outputs.length, effectiveAmount, transaction.fee);
         playEventSound('send');
       }
-      await refetchBroadcastCaches();
+      await refetchBroadcastCaches().catch(error => {
+        log.warn('Could not refresh wallet after acceptance', { error });
+        showWarning('Transaction accepted. Refresh the wallet to see the latest activity. Do not resend.', 'Wallet refresh failed');
+      });
       if (!lease.isCurrent()) return false;
-      navigate(`/wallets/${walletId}`);
+      await navigate(`/wallets/${walletId}`);
       return true;
     } catch (err) {
+      // Never enter the payment failure/fallback flow after an accepted response.
+      if (accepted) {
+        log.warn('Could not finish updating the interface after acceptance', { error: err });
+        if (!lease.isCurrent()) return false;
+        setError('Transaction accepted. Reopen the wallet to check its status. Do not resend.');
+        return true;
+      }
       if (!lease.isCurrent()) return false;
       log.error('Transaction broadcast failed', { error: err });
       const failure = getBroadcastFailure(err, state.draftId);

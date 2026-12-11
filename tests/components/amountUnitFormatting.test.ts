@@ -75,9 +75,9 @@ describe('bitcoin amount unit formatting', () => {
 
   it('renders every other amount in src through the unit-aware formatter', () => {
     const offenders = listSourceFiles(SRC_ROOT)
-      .filter((file) => !(path.relative(SRC_ROOT, file) in ALLOWED_FIXED_UNIT_FILES))
+      .filter((file) => !(path.relative(SRC_ROOT, file).split(path.sep).join('/') in ALLOWED_FIXED_UNIT_FILES))
       .flatMap((file) =>
-        fixedUnitAmounts(readFileSync(file, 'utf8')).map((hit) => `${path.relative(SRC_ROOT, file)}: ${hit}`),
+        fixedUnitAmounts(readFileSync(file, 'utf8')).map((hit) => `${path.relative(SRC_ROOT, file).split(path.sep).join('/')}: ${hit}`),
       );
     expect(offenders).toEqual([]);
   });

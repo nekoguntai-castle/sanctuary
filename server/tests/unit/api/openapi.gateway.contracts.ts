@@ -700,6 +700,10 @@ export function registerOpenApiGatewayTests() {
     }
 
     expect(openApiSpec.components.schemas.PayjoinStatusResponse).toBeDefined();
+    expect(openApiSpec.components.schemas.PayjoinStatusResponse.required).toContain('receiveSupported');
+    const uriResponses = openApiSpec.paths['/payjoin/address/{addressId}/uri'].get.responses;
+    expect(uriResponses[503]).toBeDefined();
+    expect(uriResponses).not.toHaveProperty('200');
     expect(openApiSpec.components.schemas.PayjoinEligibilityResponse.properties.status.enum).toEqual([
       'ready',
       'no-utxos',

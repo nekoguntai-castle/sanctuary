@@ -20,18 +20,7 @@ import {
   prepareDescriptorPolicy,
   type PreparedDescriptorPolicy,
 } from '../wallet/descriptorPolicy';
-import {
-  resolveDetectedBitcoinNetwork,
-  type BitcoinNetwork,
-} from '../bitcoin/networks';
-
-const resolvePreparedNetwork = (
-  detected: ParsedDescriptor['network'],
-  requested?: Network,
-): Network => resolveDetectedBitcoinNetwork(
-  detected,
-  requested as BitcoinNetwork | undefined,
-) as Network;
+import { resolveImportNetwork } from './importNetwork';
 
 export interface PreparedWalletImport {
   format: ParseImportInputResult['format'];
@@ -67,7 +56,7 @@ function prepareDescriptorSource(
   return {
     format,
     parsed,
-    network: resolvePreparedNetwork(parsed.network, network),
+    network: resolveImportNetwork(parsed.network, network),
     descriptorPolicy,
     suggestedName,
   };
@@ -146,7 +135,7 @@ export function prepareWalletImport(input: PrepareWalletImportInput): PreparedWa
   }
   return {
     ...parsedInput,
-    network: resolvePreparedNetwork(parsedInput.parsed.network, input.network),
+    network: resolveImportNetwork(parsedInput.parsed.network, input.network),
     descriptorPolicy: parsedInput.format === 'bluewallet_text' || parsedInput.format === 'coldcard'
       ? prepareAdapterPolicy(parsedInput.parsed)
       : undefined,

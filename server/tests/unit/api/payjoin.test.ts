@@ -15,7 +15,7 @@ vi.mock('../../../src/config', () => ({
     gatewaySecret: 'test-gateway-secret',
   },
   getConfig: () => ({
-    payjoin: { publicUrl: '' },
+    payjoin: { publicUrl: 'https://example.com' },
   }),
 }));
 
@@ -115,7 +115,7 @@ vi.mock('../../../src/services/bitcoin/signingIntent/prevoutValidation', () => (
 vi.mock('../../../src/services/hardwareWalletCapabilities', () => ({
   assertWalletHardwareCapabilityById: vi.fn().mockResolvedValue(undefined),
 }));
-// Peer outpoints must not be wallet UTXOs; countEligibility stays real for the
+// Peer outpoints must not be wallet UTXOs; countByWalletId stays real for the
 // eligibility endpoint, which drives it through the prisma mock.
 vi.mock('../../../src/repositories/utxoRepository', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../../src/repositories/utxoRepository')>(),
@@ -697,139 +697,26 @@ describe('Payjoin API Routes', () => {
         .set('Authorization', 'Bearer test-token');
 
       expect(res.status).toBe(200);
-      expect(res.body).toHaveProperty('enabled');
-      expect(res.body).toHaveProperty('configured');
+      expect(res.body).toMatchObject({
+        enabled: true, configured: false, receiveSupported: false, receiveReason: expect.any(String),
+      });
     });
   });
 
   describe('GET /eligibility/:walletId', () => {
-    it('should return ready status when eligible UTXOs exist', async () => {
-      mockPrisma.wallet.findFirst.mockResolvedValue({
-        id: TEST_WALLET_ID,
-        name: 'Test Wallet',
-      });
-      // eligible, total, frozen, unconfirmed, locked
-      mockPrisma.uTXO.count.mockResolvedValueOnce(5); // eligible
-      mockPrisma.uTXO.count.mockResolvedValueOnce(10); // total
-      mockPrisma.uTXO.count.mockResolvedValueOnce(2); // frozen
-      mockPrisma.uTXO.count.mockResolvedValueOnce(1); // unconfirmed
-      mockPrisma.uTXO.count.mockResolvedValueOnce(2); // locked
+    it.each([0, 10])('reports unavailable with %i unspent coins', async total => {
+      mockPrisma.wallet.findFirst.mockResolvedValue({ id: TEST_WALLET_ID });
+      mockPrisma.uTXO.count.mockResolvedValueOnce(total);
 
       const res = await request(app)
-        .get(`/api/v1/payjoin/eligibility/${TEST_WALLET_ID}`)
+        .get('/api/v1/payjoin/eligibility/' + TEST_WALLET_ID)
         .set('Authorization', 'Bearer test-token');
 
       expect(res.status).toBe(200);
-      expect(res.body.eligible).toBe(true);
-      expect(res.body.status).toBe('ready');
-      expect(res.body.eligibleUtxoCount).toBe(5);
-      expect(res.body.totalUtxoCount).toBe(10);
-      expect(res.body.reason).toBeNull();
-    });
-
-    it('should return no-utxos status when wallet has no UTXOs', async () => {
-      mockPrisma.wallet.findFirst.mockResolvedValue({
-        id: TEST_WALLET_ID,
-        name: 'Test Wallet',
+      expect(res.body).toMatchObject({
+        eligible: false, status: 'unavailable', eligibleUtxoCount: 0, totalUtxoCount: total,
+        reason: expect.stringContaining('receiver signing'),
       });
-      mockPrisma.uTXO.count.mockResolvedValueOnce(0); // eligible
-      mockPrisma.uTXO.count.mockResolvedValueOnce(0); // total
-      mockPrisma.uTXO.count.mockResolvedValueOnce(0); // frozen
-      mockPrisma.uTXO.count.mockResolvedValueOnce(0); // unconfirmed
-      mockPrisma.uTXO.count.mockResolvedValueOnce(0); // locked
-
-      const res = await request(app)
-        .get(`/api/v1/payjoin/eligibility/${TEST_WALLET_ID}`)
-        .set('Authorization', 'Bearer test-token');
-
-      expect(res.status).toBe(200);
-      expect(res.body.eligible).toBe(false);
-      expect(res.body.status).toBe('no-utxos');
-      expect(res.body.reason).toContain('need bitcoin');
-    });
-
-    it('should return all-frozen status when all UTXOs are frozen', async () => {
-      mockPrisma.wallet.findFirst.mockResolvedValue({
-        id: TEST_WALLET_ID,
-        name: 'Test Wallet',
-      });
-      mockPrisma.uTXO.count.mockResolvedValueOnce(0); // eligible
-      mockPrisma.uTXO.count.mockResolvedValueOnce(3); // total
-      mockPrisma.uTXO.count.mockResolvedValueOnce(3); // frozen = total
-      mockPrisma.uTXO.count.mockResolvedValueOnce(0); // unconfirmed
-      mockPrisma.uTXO.count.mockResolvedValueOnce(0); // locked
-
-      const res = await request(app)
-        .get(`/api/v1/payjoin/eligibility/${TEST_WALLET_ID}`)
-        .set('Authorization', 'Bearer test-token');
-
-      expect(res.status).toBe(200);
-      expect(res.body.eligible).toBe(false);
-      expect(res.body.status).toBe('all-frozen');
-      expect(res.body.reason).toContain('frozen');
-    });
-
-    it('should return pending-confirmations status', async () => {
-      mockPrisma.wallet.findFirst.mockResolvedValue({
-        id: TEST_WALLET_ID,
-        name: 'Test Wallet',
-      });
-      mockPrisma.uTXO.count.mockResolvedValueOnce(0); // eligible
-      mockPrisma.uTXO.count.mockResolvedValueOnce(2); // total
-      mockPrisma.uTXO.count.mockResolvedValueOnce(0); // frozen
-      mockPrisma.uTXO.count.mockResolvedValueOnce(2); // unconfirmed = total
-      mockPrisma.uTXO.count.mockResolvedValueOnce(0); // locked
-
-      const res = await request(app)
-        .get(`/api/v1/payjoin/eligibility/${TEST_WALLET_ID}`)
-        .set('Authorization', 'Bearer test-token');
-
-      expect(res.status).toBe(200);
-      expect(res.body.eligible).toBe(false);
-      expect(res.body.status).toBe('pending-confirmations');
-      expect(res.body.reason).toContain('confirmation');
-    });
-
-    it('should return all-locked status', async () => {
-      mockPrisma.wallet.findFirst.mockResolvedValue({
-        id: TEST_WALLET_ID,
-        name: 'Test Wallet',
-      });
-      mockPrisma.uTXO.count.mockResolvedValueOnce(0); // eligible
-      mockPrisma.uTXO.count.mockResolvedValueOnce(2); // total
-      mockPrisma.uTXO.count.mockResolvedValueOnce(0); // frozen
-      mockPrisma.uTXO.count.mockResolvedValueOnce(0); // unconfirmed
-      mockPrisma.uTXO.count.mockResolvedValueOnce(2); // locked = total
-
-      const res = await request(app)
-        .get(`/api/v1/payjoin/eligibility/${TEST_WALLET_ID}`)
-        .set('Authorization', 'Bearer test-token');
-
-      expect(res.status).toBe(200);
-      expect(res.body.eligible).toBe(false);
-      expect(res.body.status).toBe('all-locked');
-      expect(res.body.reason).toContain('locked');
-    });
-
-    it('should return unavailable status when no eligibility reason applies', async () => {
-      mockPrisma.wallet.findFirst.mockResolvedValue({
-        id: TEST_WALLET_ID,
-        name: 'Test Wallet',
-      });
-      mockPrisma.uTXO.count.mockResolvedValueOnce(0); // eligible
-      mockPrisma.uTXO.count.mockResolvedValueOnce(3); // total
-      mockPrisma.uTXO.count.mockResolvedValueOnce(1); // frozen
-      mockPrisma.uTXO.count.mockResolvedValueOnce(0); // unconfirmed
-      mockPrisma.uTXO.count.mockResolvedValueOnce(1); // locked
-
-      const res = await request(app)
-        .get(`/api/v1/payjoin/eligibility/${TEST_WALLET_ID}`)
-        .set('Authorization', 'Bearer test-token');
-
-      expect(res.status).toBe(200);
-      expect(res.body.eligible).toBe(false);
-      expect(res.body.status).toBe('unavailable');
-      expect(res.body.reason).toContain('No eligible coins available');
     });
 
     it('should return 404 when wallet not found', async () => {
@@ -921,68 +808,21 @@ describe('Payjoin API Routes', () => {
       expect(mockGenerateBip21Uri).not.toHaveBeenCalled();
     });
 
-    it('should generate BIP21 URI with Payjoin endpoint', async () => {
-      mockPrisma.address.findFirst.mockResolvedValue({
-        id: TEST_ADDRESS_ID,
-        address: TEST_ADDRESS,
-        walletId: TEST_WALLET_ID,
-      });
-      mockGenerateBip21Uri.mockReturnValue(`bitcoin:${TEST_ADDRESS}?pj=https://example.com/api/v1/payjoin/${TEST_ADDRESS_ID}`);
+    it.each(['', '?amount=0', '?amount=1', '?amount=9007199254740991', '?label=Test&message=Invoice'])(
+      'does not advertise unsupported receiving for a valid request %s', async query => {
+        mockPrisma.address.findFirst.mockResolvedValue({
+          id: TEST_ADDRESS_ID, address: TEST_ADDRESS, walletId: TEST_WALLET_ID,
+        });
+        const res = await request(app)
+          .get('/api/v1/payjoin/address/' + TEST_ADDRESS_ID + '/uri' + query)
+          .set('Authorization', 'Bearer test-token');
 
-      const res = await request(app)
-        .get(`/api/v1/payjoin/address/${TEST_ADDRESS_ID}/uri`)
-        .set('Authorization', 'Bearer test-token');
-
-      expect(res.status).toBe(200);
-      expect(res.body.uri).toContain('bitcoin:');
-      expect(res.body.uri).toContain('pj=');
-      expect(res.body.address).toBe(TEST_ADDRESS);
-      expect(res.body.payjoinUrl).toContain('/api/v1/payjoin/');
-      expect(mockAssertFreshReceiveAddressSafeForDisplay).toHaveBeenCalledWith(
-        TEST_WALLET_ID,
-        expect.objectContaining({ id: TEST_ADDRESS_ID, address: TEST_ADDRESS }),
-      );
-    });
-
-    it('should include amount when provided', async () => {
-      mockPrisma.address.findFirst.mockResolvedValue({
-        id: TEST_ADDRESS_ID,
-        address: TEST_ADDRESS,
-        walletId: TEST_WALLET_ID,
-      });
-      mockGenerateBip21Uri.mockReturnValue(`bitcoin:${TEST_ADDRESS}?amount=0.001&pj=...`);
-
-      await request(app)
-        .get(`/api/v1/payjoin/address/${TEST_ADDRESS_ID}/uri?amount=100000`)
-        .set('Authorization', 'Bearer test-token');
-
-      expect(mockGenerateBip21Uri).toHaveBeenCalledWith(
-        TEST_ADDRESS,
-        expect.objectContaining({ amount: 100000 })
-      );
-    });
-
-    it.each([
-      ['0', 0],
-      ['1', 1],
-      [String(Number.MAX_SAFE_INTEGER), Number.MAX_SAFE_INTEGER],
-    ])('should preserve valid integer amount %s', async (amount, expected) => {
-      mockPrisma.address.findFirst.mockResolvedValue({
-        id: TEST_ADDRESS_ID,
-        address: TEST_ADDRESS,
-        walletId: TEST_WALLET_ID,
-      });
-
-      const res = await request(app)
-        .get(`/api/v1/payjoin/address/${TEST_ADDRESS_ID}/uri?amount=${amount}`)
-        .set('Authorization', 'Bearer test-token');
-
-      expect(res.status).toBe(200);
-      expect(mockGenerateBip21Uri).toHaveBeenCalledWith(
-        TEST_ADDRESS,
-        expect.objectContaining({ amount: expected }),
-      );
-    });
+        expect(res.status).toBe(503);
+        expect(res.body).not.toHaveProperty('uri');
+        expect(res.body).not.toHaveProperty('address');
+        expect(mockGenerateBip21Uri).not.toHaveBeenCalled();
+      },
+    );
 
     it.each(['-1', 'Infinity', '', '1abc', '1.5', '9007199254740992'])(
       'should reject invalid integer amount %s',
@@ -1001,27 +841,6 @@ describe('Payjoin API Routes', () => {
         expect(mockGenerateBip21Uri).not.toHaveBeenCalled();
       },
     );
-
-    it('should include label and message when provided', async () => {
-      mockPrisma.address.findFirst.mockResolvedValue({
-        id: TEST_ADDRESS_ID,
-        address: TEST_ADDRESS,
-        walletId: TEST_WALLET_ID,
-      });
-      mockGenerateBip21Uri.mockReturnValue('bitcoin:...');
-
-      await request(app)
-        .get(`/api/v1/payjoin/address/${TEST_ADDRESS_ID}/uri?label=Test%20Payment&message=Invoice%20123`)
-        .set('Authorization', 'Bearer test-token');
-
-      expect(mockGenerateBip21Uri).toHaveBeenCalledWith(
-        TEST_ADDRESS,
-        expect.objectContaining({
-          label: 'Test Payment',
-          message: 'Invoice 123',
-        })
-      );
-    });
 
     it('should return 404 when address not found', async () => {
       mockPrisma.address.findFirst.mockResolvedValue(null);

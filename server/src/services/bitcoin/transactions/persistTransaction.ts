@@ -7,6 +7,7 @@
  */
 
 import { withTransaction } from '../../../models/prisma';
+import { broadcastDebit } from './broadcastAccounting';
 import { randomUUID } from 'node:crypto';
 import { createLogger } from '../../../utils/logger';
 import { resolveReplacementLinkAfterBroadcast, selectCandidateOutpoints } from './replacementLink';
@@ -165,9 +166,7 @@ export async function persistTransaction(
     const txType = isConsolidation ? 'consolidation' : 'sent';
     // For consolidation: amount is negative fee (only fee is lost, funds stay in wallet)
     // For sent: amount is negative (funds leaving wallet = amount + fee)
-    const txAmount = isConsolidation
-      ? -metadata.fee
-      : -(metadata.amount + metadata.fee);
+    const txAmount = -broadcastDebit(txType, BigInt(metadata.amount), BigInt(metadata.fee));
 
     const newTransactionId = randomUUID();
     const insertResult = await tx.transaction.createMany({
@@ -176,7 +175,7 @@ export async function persistTransaction(
         txid,
         walletId,
         type: txType,
-        amount: BigInt(txAmount),
+        amount: txAmount,
         fee: BigInt(metadata.fee),
         confirmations: 0,
         label: labelToUse,

@@ -38,7 +38,7 @@ export const ReceiveAddressPanel: React.FC<ReceiveAddressPanelProps> = ({
   onCopy,
 }) => (
   <div className="flex flex-col items-center">
-    <ReceiveQrCode value={displayValue} loading={payjoinLoading} />
+    {(displayValue || payjoinLoading) && <ReceiveQrCode value={displayValue} loading={payjoinLoading} />}
 
     <ReceiveAddressSelector
       selectedAddress={selectedReceiveAddress}
@@ -62,12 +62,18 @@ export const ReceiveAddressPanel: React.FC<ReceiveAddressPanelProps> = ({
       />
     )}
 
-    <ReceiveValueBox
-      loading={payjoinLoading}
-      displayValue={displayValue}
-      payjoinEnabled={payjoinEnabled}
-      isCopied={isCopied}
-      onCopy={onCopy}
-    />
+    {payjoinEnabled && !displayValue && !payjoinLoading ? (
+      <p role="alert" className="text-sm text-center text-rose-600 dark:text-rose-400">
+        Could not create a Payjoin request. Check the amount or turn off Payjoin to share only the address without an amount.
+      </p>
+    ) : (
+      <ReceiveValueBox
+        loading={payjoinLoading}
+        displayValue={displayValue}
+        payjoinEnabled={payjoinEnabled}
+        isCopied={isCopied}
+        onCopy={onCopy}
+      />
+    )}
   </div>
 );

@@ -8,7 +8,8 @@
 import type { JsonImportConfig, Network } from '../bitcoin/descriptorParser';
 import { parseJsonImport } from '../bitcoin/descriptorParser';
 import { checkDuplicateWallet, resolveDevices } from './deviceResolution';
-import { createWalletTransaction, resolveImportNetwork } from './walletImportService';
+import { createWalletTransaction } from './walletImportService';
+import { resolveImportNetwork } from './importNetwork';
 import { createLogger } from '../../utils/logger';
 import { safeJsonParseUntyped } from '../../utils/safeJson';
 import type { ImportWalletResult } from './types';

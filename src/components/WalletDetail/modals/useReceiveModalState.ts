@@ -9,7 +9,6 @@ import {
   getPayjoinAddressIdentifier,
   getPayjoinAvailable,
   getPayjoinUriOptions,
-  getReceiveDisplayValue,
   getSelectedReceiveAddress,
   hasExhaustedFetchedAddresses,
   shouldFetchUnusedReceiveAddresses,
@@ -46,7 +45,7 @@ export function useReceiveModalState({
     [unusedReceiveAddresses, selectedReceiveAddressId]
   );
   const receiveAddress = selectedReceiveAddress?.address || '';
-  const displayValue = getReceiveDisplayValue(payjoinUri, receiveAddress);
+  const displayValue = payjoinEnabled ? payjoinUri ?? '' : receiveAddress;
 
   useEffect(() => {
     // Fetch again when the wallet has used every fetched address. Only once
@@ -93,6 +92,13 @@ export function useReceiveModalState({
       return;
     }
 
+    const options = getPayjoinUriOptions(receiveAmount);
+    if (receiveAmount && !options) {
+      setPayjoinUri(null);
+      setPayjoinLoading(false);
+      return;
+    }
+
     let cancelled = false;
 
     const generatePayjoinUri = async () => {
@@ -102,7 +108,7 @@ export function useReceiveModalState({
       try {
         const response = await payjoinApi.getPayjoinUri(
           getPayjoinAddressIdentifier(selectedReceiveAddress),
-          getPayjoinUriOptions(receiveAmount)
+          options
         );
         if (!cancelled) setPayjoinUri(response.uri);
       } catch (error) {
@@ -134,7 +140,7 @@ export function useReceiveModalState({
   }, [handleClose, onNavigateToSettings]);
 
   const handleCopy = useCallback(() => {
-    if (payjoinLoading) return;
+    if (payjoinLoading || !displayValue) return;
     copy(displayValue);
   }, [copy, displayValue, payjoinLoading]);
 

@@ -1,6 +1,7 @@
 import type React from 'react';
 import { WalletType } from '../../types';
 import { TabBar } from './TabBar';
+import { BroadcastRecovery } from './BroadcastRecovery';
 import type { WalletDetailController } from './useWalletDetailController';
 import { WalletDetailModals } from './WalletDetailModals';
 import { WalletDetailTabContent } from './WalletDetailTabContent';
@@ -37,6 +38,8 @@ export const WalletDetailLoadedView: React.FC<WalletDetailLoadedViewProps> = ({
       onFullResync={controller.handleFullResync}
       onExport={controller.modalState.openExport}
     />
+
+    <BroadcastRecovery key={controller.ownershipKey} walletId={wallet.id} />
 
     <TabBar
       activeTab={controller.visibleActiveTab}

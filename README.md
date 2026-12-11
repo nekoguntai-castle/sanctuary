@@ -275,7 +275,7 @@ regenerate them.</sub>
 - **Role-based permissions** — Fine-grained access control (owner, signer, viewer)
 - **Group permissions** — Organize users into groups with shared wallet access
 - **Admin controls** — Configure public registration and system settings
-- **Feature flags** — Toggle optional capabilities like AI, Payjoin, and treasury tooling without a restart
+- **Feature flags** — Toggle optional capabilities like AI, Payjoin sending, and treasury tooling without a restart. Payjoin receiving is unavailable because the coordinator cannot sign receiver inputs.
 - **Dark mode** — Easy on the eyes, day or night
 - **14 color themes** — Sanctuary, Serenity, Forest, Cyber, Sunrise, Ocean, Sakura, Midnight, Bamboo, Copper, Desert, and more
 - **Seasonal theme** — Automatically changes colors based on the time of year (spring, summer, autumn, winter)

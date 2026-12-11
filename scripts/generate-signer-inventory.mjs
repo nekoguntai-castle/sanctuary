@@ -424,7 +424,7 @@ function listTypeScriptFiles(path) {
     .filter((entry) => entry.isFile() && (entry.name.endsWith('.ts') || entry.name.endsWith('.tsx')))
     .map((entry) => {
       const parent = entry.parentPath ?? entry.path;
-      return resolve(parent, entry.name).slice(REPOSITORY_ROOT.length + 1);
+      return resolve(parent, entry.name).slice(REPOSITORY_ROOT.length + 1).replaceAll('\\', '/');
     })
     .sort();
 }

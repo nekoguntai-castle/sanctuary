@@ -124,6 +124,20 @@ describe('eventService', () => {
     expect(mockBroadcastConfirmation).toHaveBeenCalled();
   });
 
+  it('separates external outputs, peer contributions and wallet debit without changing the socket amount', () => {
+    eventService.emitTransactionSent({
+      walletId: 'wallet-1', txid: 'a'.repeat(64), amount: 58000n, fee: 2000n,
+      recipients: [{ address: 'A', amount: 128000n }],
+    });
+    expect(mockEventBus.emit).toHaveBeenCalledWith('transaction:sent', expect.objectContaining({
+      accounting: {
+        version: 1, netSpend: 58000n, networkFee: 2000n, walletDebit: 60000n,
+        externalTotal: 128000n, peerContribution: 70000n,
+      },
+    }));
+    expect(mockBroadcastTransaction).toHaveBeenCalledWith('wallet-1', expect.objectContaining({ amount: -58000 }));
+  });
+
   it('broadcasts the transaction type it is given, and sent by default', () => {
     const base = { walletId: 'wallet-1', amount: 10000n, fee: 100n, recipients: [] };
 

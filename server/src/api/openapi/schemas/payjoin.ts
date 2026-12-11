@@ -11,9 +11,11 @@ export const payjoinSchemas = {
     type: 'object',
     properties: {
       enabled: { type: 'boolean' },
-      configured: { type: 'boolean' },
+      configured: { type: 'boolean', description: 'Legacy receiver readiness indicator' },
+      receiveSupported: { type: 'boolean' },
+      receiveReason: { type: 'string' },
     },
-    required: ['enabled', 'configured'],
+    required: ['enabled', 'configured', 'receiveSupported'],
   },
   PayjoinEligibilityResponse: {
     type: 'object',

@@ -65,7 +65,7 @@ export const payjoinPaths = {
     get: {
       tags: ['Payjoin'],
       summary: 'Get Payjoin status',
-      description: 'Check whether Payjoin support is enabled and configured.',
+      description: 'The enabled flag controls sending. Receiving also requires explicit receiver support and configuration.',
       security: bearerAuth,
       responses: {
         200: jsonResponse('Payjoin status', '#/components/schemas/PayjoinStatusResponse'),
@@ -77,7 +77,7 @@ export const payjoinPaths = {
     get: {
       tags: ['Payjoin'],
       summary: 'Get wallet Payjoin eligibility',
-      description: 'Check whether a wallet has eligible UTXOs for receiving Payjoin transactions.',
+      description: 'Receiving is unavailable until receiver signing is supported, regardless of wallet UTXOs.',
       security: bearerAuth,
       parameters: [walletIdParameter],
       responses: {
@@ -92,7 +92,7 @@ export const payjoinPaths = {
     get: {
       tags: ['Payjoin'],
       summary: 'Generate Payjoin BIP21 URI',
-      description: 'Generate a BIP21 URI with a Payjoin receiver URL for a wallet address.',
+      description: 'Receiver signing is unavailable. No new Payjoin URIs are issued.',
       security: bearerAuth,
       parameters: [
         addressIdParameter,
@@ -121,11 +121,11 @@ export const payjoinPaths = {
         },
       ],
       responses: {
-        200: jsonResponse('Payjoin BIP21 URI', '#/components/schemas/PayjoinUriResponse'),
         400: apiErrorResponse,
         401: apiErrorResponse,
         403: apiErrorResponse,
         404: apiErrorResponse,
+        503: apiErrorResponse,
       },
     },
   },

@@ -49,6 +49,8 @@ export interface PayjoinEligibility {
 export interface PayjoinAvailabilityStatus {
   enabled: boolean;
   configured: boolean;
+  receiveSupported?: boolean;
+  receiveReason?: string;
 }
 
 /**

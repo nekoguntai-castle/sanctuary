@@ -14,6 +14,7 @@ import {
 import { authenticateNodeTransaction } from '../nodeTransactionAuthentication';
 import { isBitcoinNetwork, type BitcoinNetwork } from '../networks';
 import { isCpfpChildParentConfirmed } from '../parentConfirmation';
+import { publishPersistedBroadcast } from '../transactions/broadcasting';
 import { persistTransaction } from '../transactions/persistTransaction';
 import {
   DurableBroadcastMetadataSchema,
@@ -40,9 +41,10 @@ const reconcileAccepted = async (record: {
 }): Promise<boolean> => {
   const metadata = parseMetadata(record.broadcastMetadata);
   if (!record.broadcastTxid || !record.broadcastRawTx || !metadata) return false;
-  await persistTransaction(record.walletId, record.broadcastTxid, record.broadcastRawTx, metadata, {
+  const persisted = await persistTransaction(record.walletId, record.broadcastTxid, record.broadcastRawTx, metadata, {
     signingIntentId: record.id,
   });
+  await publishPersistedBroadcast(record.walletId, record.broadcastTxid, record.broadcastRawTx, metadata, persisted);
   return transactionSigningIntentRepository.markBroadcastComplete(record.id, record.broadcastTxid);
 };
 

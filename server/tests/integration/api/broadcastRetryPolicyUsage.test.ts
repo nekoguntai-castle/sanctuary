@@ -83,7 +83,7 @@ describeIfDatabase('broadcast retry policy usage (real PolicyUsageWindow)', () =
     await disconnectAppPrisma();
   });
 
-  const seed = async () => {
+  const seed = async (outputs = [{ amountSats: String(AMOUNT), scriptPubKeyHex: `0014${'33'.repeat(20)}` }]) => {
     const db = await getTestPrisma();
     const user = await createTestUser(db, { username: 'retry-owner', email: 'retry-owner@example.com' });
     mocks.userId.current = user.id;
@@ -110,7 +110,7 @@ describeIfDatabase('broadcast retry policy usage (real PolicyUsageWindow)', () =
           txid: '1'.repeat(64), vout: 0, sequence: 0xfffffffd,
           prevout: { amountSats: '10000', scriptPubKeyHex: `0014${'22'.repeat(20)}`, role: 'wallet' },
         }],
-        outputs: [{ amountSats: String(AMOUNT), scriptPubKeyHex: `0014${'33'.repeat(20)}` }],
+        outputs,
       },
     };
     const intent = await db.transactionSigningIntent.create({
@@ -138,6 +138,35 @@ describeIfDatabase('broadcast retry policy usage (real PolicyUsageWindow)', () =
     return { db, wallet, policy, intent };
   };
 
+  it('applies the daily limit to all external outputs of a validated mobile broadcast', async () => {
+    const { db, wallet, policy, intent } = await seed([
+      { amountSats: '5000', scriptPubKeyHex: `0014${'33'.repeat(20)}` },
+      { amountSats: '4000', scriptPubKeyHex: `0014${'44'.repeat(20)}` },
+    ]);
+    await db.vaultPolicy.update({ where: { id: policy.id }, data: { config: { daily: 8000, scope: 'wallet' } } });
+    const response = await request(app)
+      .post(`/api/v1/wallets/${wallet.id}/psbt/broadcast`)
+      .send({ signedPsbt: 'cHNi', intentId: intent.id, intentDigest: digest });
+    expect(response.status, JSON.stringify(response.body)).toBe(403);
+    expect(response.body.message).toContain('blocked by vault policy');
+    expect(mocks.broadcastTransaction).not.toHaveBeenCalled();
+    expect(await db.transaction.count({ where: { walletId: wallet.id } })).toBe(0);
+  });
+
+  it('limits recovery data to this wallet and excludes signing material and terminal rows', async () => {
+    const { db, wallet, intent } = await seed();
+    const list = (id: string) => request(app).get(`/api/v1/wallets/${id}/broadcasts/unresolved`);
+    expect((await list(wallet.id)).body).toEqual({ items: [], hasMore: false });
+    await db.transactionSigningIntent.update({
+      where: { id: intent.id },
+      data: { broadcastState: 'unknown', broadcastTxid: txid, broadcastRawTx: '00', broadcastMetadata: {}, broadcastAttemptCount: 60 },
+    });
+    const response = await list(wallet.id);
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.body).toEqual({ items: [{ txid, status: 'stalled' }], hasMore: false });
+    expect((await list('another-wallet')).body).toEqual({ items: [], hasMore: false });
+  });
+
   it('counts a retried unknown-outcome broadcast once', async () => {
     const { db, wallet, policy, intent } = await seed();
     const broadcast = () => request(app)
@@ -146,6 +175,8 @@ describeIfDatabase('broadcast retry policy usage (real PolicyUsageWindow)', () =
 
     mocks.broadcastTransaction.mockRejectedValueOnce(new Error('Broadcast outcome is unknown: connection lost'));
     expect((await broadcast()).status).toBe(500);
+    const pending = await request(app).get(`/api/v1/wallets/${wallet.id}/broadcasts/unresolved`);
+    expect(pending.body).toEqual({ items: [{ txid, status: 'checking' }], hasMore: false });
     await expect(db.transactionSigningIntent.findUnique({ where: { id: intent.id } }))
       .resolves.toMatchObject({ broadcastState: 'unknown', broadcastTxid: txid });
 

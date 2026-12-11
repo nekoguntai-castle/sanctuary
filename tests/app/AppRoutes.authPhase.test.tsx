@@ -11,7 +11,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { AppRoutes } from '../../src/app/AppRoutes';
+import { AppRoutes } from '../../src/app/AppRoutes/index';
 import { UserProvider } from '../../src/contexts/UserContext';
 import * as authApi from '../../src/api/auth';
 import { ApiError } from '../../src/api/client';

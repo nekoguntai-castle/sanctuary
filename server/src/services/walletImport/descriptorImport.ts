@@ -11,7 +11,8 @@ import {
 } from '../bitcoin/descriptorParser';
 import { parseImportInput } from '../import';
 import { resolveDevices, checkDuplicateWallet } from './deviceResolution';
-import { createWalletTransaction, resolveImportNetwork } from './walletImportService';
+import { createWalletTransaction } from './walletImportService';
+import { resolveImportNetwork } from './importNetwork';
 import type { ImportWalletResult } from './types';
 import {
   prepareDescriptorPolicy,

@@ -6,6 +6,7 @@
 
 import type { DeviceRoleValue } from '@sanctuary/shared/constants/deviceRoles';
 import type { WalletType } from '@sanctuary/shared/constants/walletIdentity';
+import type { broadcastAccounting } from '../services/bitcoin/transactions/broadcastAccounting';
 import type { SyncLifecycleTransitionKind } from '@sanctuary/shared/constants/sync';
 
 /**
@@ -69,6 +70,7 @@ export interface TransactionEvents {
     amount: bigint;
     fee: bigint;
     recipients: Array<{ address: string; amount: bigint }>;
+    accounting?: ReturnType<typeof broadcastAccounting>;
   };
   'transaction:confirmed': {
     walletId: string;

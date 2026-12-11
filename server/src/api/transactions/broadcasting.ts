@@ -36,6 +36,7 @@ import type {
   TransactionOutputMetadata,
 } from '../../services/bitcoin/transactions/types';
 import { parseTransactionRequestBody } from './requestValidation';
+import { getUnresolvedBroadcasts } from '../../services/bitcoin/signingIntent/broadcastStatus';
 import { createLogger } from '../../utils/logger';
 import { getErrorMessage } from '../../utils/errors';
 
@@ -507,6 +508,26 @@ const broadcastValidated = async (
   }
 };
 
+/** Both transport formats use the same replacement, reservation and submission decision. */
+const submitValidatedSpend = async (
+  req: WalletRequest,
+  artifact: ValidatedBroadcastArtifact,
+  authoritativeDraft: BroadcastDraft,
+  metadata: CanonicalRouteMetadata,
+  body: MobileTransactionBroadcastRequest | MobilePsbtBroadcastRequest,
+) => {
+  // A resumed RBF draft links through the intent snapshot, not a persisted draft column.
+  const replacesTxid = resolveReplacesTxid(metadata, body.replacesTxid);
+  const usage = artifact.broadcastReplay
+    ? NO_POLICY_USAGE
+    : await reservePolicyUsage(req, artifact, metadata, replacesTxid, authoritativeDraft);
+  return broadcastValidated(req, artifact, metadata, authoritativeDraft, {
+    label: body.label ?? authoritativeDraft?.label,
+    memo: body.memo ?? authoritativeDraft?.memo,
+    replacesTxid,
+  }, usage);
+};
+
 const handleTransactionBroadcast = async (
   req: WalletRequest,
   walletId: string,
@@ -534,18 +555,7 @@ const handleTransactionBroadcast = async (
     authoritativeDraft,
     metadata,
   );
-  // replacesTxid is not a persisted draft column (see
-  // CreateDraftRequest.replacesTxid in src/api/drafts.ts); a resumed RBF draft
-  // links through the signing intent's snapshot instead.
-  const replacesTxid = resolveReplacesTxid(metadata, body.replacesTxid);
-  const usage = artifact.broadcastReplay
-    ? NO_POLICY_USAGE
-    : await reservePolicyUsage(req, artifact, metadata, replacesTxid, authoritativeDraft);
-  return broadcastValidated(req, artifact, metadata, authoritativeDraft, {
-    label: body.label ?? authoritativeDraft?.label,
-    memo: body.memo ?? authoritativeDraft?.memo,
-    replacesTxid,
-  }, usage);
+  return submitValidatedSpend(req, artifact, authoritativeDraft, metadata, body);
 };
 
 const handlePsbtBroadcast = async (
@@ -563,16 +573,13 @@ const handlePsbtBroadcast = async (
   if (authoritativeDraft && !artifact.broadcastReplay) assertDraftAllowsBroadcast(authoritativeDraft);
   const metadata = await buildCanonicalMetadata(artifact);
   assertOptionalMetadata({}, authoritativeDraft, metadata);
-  const replacesTxid = resolveReplacesTxid(metadata, body.replacesTxid);
-  const usage = artifact.broadcastReplay
-    ? NO_POLICY_USAGE
-    : await reservePolicyUsage(req, artifact, metadata, replacesTxid, authoritativeDraft);
-  return broadcastValidated(req, artifact, metadata, authoritativeDraft, {
-    label: body.label ?? authoritativeDraft?.label,
-    memo: body.memo ?? authoritativeDraft?.memo,
-    replacesTxid,
-  }, usage);
+  return submitValidatedSpend(req, artifact, authoritativeDraft, metadata, body);
 };
+
+router.get('/wallets/:walletId/broadcasts/unresolved', requireWalletAccess('view'), asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json(await getUnresolvedBroadcasts(req.walletId!));
+}));
 
 router.post('/wallets/:walletId/transactions/broadcast', requireWalletAccess('edit'), asyncHandler(async (req, res) => {
   const walletId = req.walletId!;

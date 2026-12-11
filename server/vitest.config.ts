@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { defineConfig } from 'vitest/config';
 import { BaseSequencer, type TestSpecification } from 'vitest/node';
@@ -123,7 +124,7 @@ class WeightedShardSequencer extends BaseSequencer {
   }
 }
 
-const __dirname = path.dirname(new URL(import.meta.url).pathname);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const isStrykerSandbox = __dirname.includes('.stryker-tmp');
 // Isolate Vite's cache directory inside each Stryker sandbox so concurrent
 // Stryker processes never race on shared node_modules/.vite writes.

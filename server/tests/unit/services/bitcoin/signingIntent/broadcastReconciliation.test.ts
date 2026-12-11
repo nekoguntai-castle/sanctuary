@@ -2,13 +2,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(), claim: vi.fn(), accepted: vi.fn(), complete: vi.fn(), unknown: vi.fn(),
-  rejected: vi.fn(), broadcast: vi.fn(), persist: vi.fn(),
+  unresolved: vi.fn(), publish: vi.fn(), rejected: vi.fn(), broadcast: vi.fn(), persist: vi.fn(),
   lookup: vi.fn(), stalled: vi.fn(), listStalled: vi.fn(), claimLookup: vi.fn(), stalledAccepted: vi.fn(),
   defer: vi.fn(), withheld: vi.fn(), parentConfirmed: vi.fn(), log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 vi.mock('../../../../../src/utils/logger', () => ({ createLogger: () => mocks.log }));
 vi.mock('../../../../../src/repositories/transactionSigningIntentRepository', () => ({
   MAX_RECONCILE_ATTEMPTS: 60, // pinned against the real constant in transactionSigningIntentRepository.test.ts
+  listUnresolvedBroadcasts: mocks.unresolved,
   transactionSigningIntentRepository: {
     listBroadcastsForReconciliation: mocks.list,
     claimBroadcast: mocks.claim,
@@ -38,10 +39,14 @@ vi.mock('../../../../../src/services/bitcoin/blockchain', async () => {
 vi.mock('../../../../../src/services/bitcoin/parentConfirmation', () => ({
   isCpfpChildParentConfirmed: mocks.parentConfirmed,
 }));
+vi.mock('../../../../../src/services/bitcoin/transactions/broadcasting', () => ({
+  publishPersistedBroadcast: mocks.publish,
+}));
 vi.mock('../../../../../src/services/bitcoin/transactions/persistTransaction', () => ({
   persistTransaction: mocks.persist,
 }));
 
+import { getUnresolvedBroadcasts } from '../../../../../src/services/bitcoin/signingIntent/broadcastStatus';
 import { reconcileSigningIntentBroadcasts } from '../../../../../src/services/bitcoin/signingIntent/broadcastReconciliation';
 import { ElectrumRpcError } from '../../../../../src/services/bitcoin/electrum/types';
 import { BroadcastPreflightError } from '../../../../../src/services/bitcoin/blockchain/broadcastPreflight';
@@ -109,6 +114,33 @@ describe('signing intent broadcast reconciliation', () => {
     mocks.defer.mockResolvedValue({ count: 1 });
     mocks.withheld.mockResolvedValue(true);
     mocks.parentConfirmed.mockResolvedValue(false);
+  });
+
+  it('projects only wallet-scoped in-flight outcomes, with a bounded overflow indicator', async () => {
+    const row = { broadcastTxid: 'a'.repeat(64), broadcastState: 'unknown', broadcastAttemptCount: 59 };
+    mocks.unresolved.mockResolvedValueOnce([
+      { ...row, broadcastState: 'accepted' },
+      { ...row, broadcastState: 'claimed', broadcastAttemptCount: 60 },
+      { ...row, broadcastAttemptCount: 60 },
+      ...Array(18).fill(row),
+    ]);
+    const result = await getUnresolvedBroadcasts('wallet');
+    expect(mocks.unresolved).toHaveBeenCalledWith('wallet', 21);
+    expect(result.hasMore).toBe(true);
+    expect(result.items).toHaveLength(20);
+    expect(result.items.slice(0, 4).map(item => item.status)).toEqual(['accepted', 'checking', 'stalled', 'checking']);
+    mocks.unresolved.mockResolvedValueOnce(Array(20).fill(row));
+    expect((await getUnresolvedBroadcasts('wallet')).hasMore).toBe(false);
+  });
+
+
+  it('publishes the committed result on recovery without submitting again', async () => {
+    mocks.list.mockResolvedValue([record('accepted')]);
+    const persisted = { mainTransactionCreated: true, receivingTransactions: [] };
+    mocks.persist.mockResolvedValueOnce(persisted);
+    await reconcileSigningIntentBroadcasts();
+    expect(mocks.publish).toHaveBeenCalledExactlyOnceWith('wallet-1', TXID, '00', metadata, persisted);
+    expect(mocks.broadcast).not.toHaveBeenCalled();
   });
 
   describe('a CPFP child whose re-submission would follow a lookup miss', () => {

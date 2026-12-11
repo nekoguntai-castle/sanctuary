@@ -91,6 +91,7 @@ vi.mock('../../../../src/api/payjoin', () => ({
   getPayjoinStatus: vi.fn().mockResolvedValue({
     enabled: false,
     configured: true,
+    receiveSupported: true,
   }),
   getPayjoinUri: vi.fn().mockResolvedValue({
     uri: 'bitcoin:bc1qtest?pj=https://payjoin.example.com',
@@ -168,6 +169,7 @@ describe('ReceiveModal', () => {
     vi.mocked(payjoinApi.getPayjoinStatus).mockResolvedValue({
       enabled: false,
       configured: true,
+      receiveSupported: true,
     });
     vi.mocked(payjoinApi.getPayjoinUri).mockResolvedValue({
       uri: 'bitcoin:bc1qtest?pj=https://payjoin.example.com',
@@ -218,6 +220,7 @@ describe('ReceiveModal', () => {
       vi.mocked(payjoinApi.getPayjoinStatus).mockResolvedValueOnce({
         enabled: true,
         configured: true,
+        receiveSupported: true,
       });
       render(<ReceiveModal {...defaultProps} />);
 
@@ -230,6 +233,7 @@ describe('ReceiveModal', () => {
       vi.mocked(payjoinApi.getPayjoinStatus).mockResolvedValueOnce({
         enabled: false,
         configured: true,
+        receiveSupported: true,
       });
       render(<ReceiveModal {...defaultProps} />);
 
@@ -481,6 +485,7 @@ describe('ReceiveModal', () => {
       vi.mocked(payjoinApi.getPayjoinStatus).mockResolvedValue({
         enabled: true,
         configured: true,
+        receiveSupported: true,
       });
       vi.mocked(payjoinApi.getPayjoinUri).mockImplementation(
         () => new Promise(() => {})
@@ -506,7 +511,12 @@ describe('ReceiveModal', () => {
       expect(screen.getByText('Amount (optional)')).toBeInTheDocument();
     });
 
-    it('should update label to BIP21 URI when Payjoin enabled', async () => {
+    it('shows the Payjoin label only once the URI is ready', async () => {
+      vi.mocked(payjoinApi.getPayjoinUri).mockResolvedValueOnce({
+        uri: 'bitcoin:bc1qtest?pj=https://payjoin.example.com',
+        address: 'bc1qtest',
+        payjoinUrl: 'https://payjoin.example.com',
+      });
       const user = userEvent.setup();
       render(<ReceiveModal {...defaultProps} />);
 
@@ -524,18 +534,15 @@ describe('ReceiveModal', () => {
       });
     });
 
-    it('should show Payjoin message when enabled', async () => {
+    it('does not advertise a shareable URI while generation is pending', async () => {
       const user = userEvent.setup();
       render(<ReceiveModal {...defaultProps} />);
 
       const toggle = await screen.findByTestId('payjoin-toggle');
       await user.click(toggle);
 
-      await waitFor(() => {
-        expect(
-          screen.getByText(/share this uri with a payjoin-capable wallet/i)
-        ).toBeInTheDocument();
-      });
+      expect(screen.getByText(/Preparing Payjoin request/)).toBeInTheDocument();
+      expect(screen.queryByText(/share this uri/i)).not.toBeInTheDocument();
     });
 
     it('generates a Payjoin URI with parsed amount input', async () => {
@@ -602,7 +609,7 @@ describe('ReceiveModal', () => {
       expect(lastCall?.[0]).toBe('bc1qnoid');
     });
 
-    it('falls back to receive address when Payjoin URI generation fails', async () => {
+    it('withholds the QR code when Payjoin URI generation fails', async () => {
       const user = userEvent.setup();
       const getPayjoinUriMock = vi.mocked(payjoinApi.getPayjoinUri);
       getPayjoinUriMock.mockRejectedValueOnce(new Error('payjoin unavailable'));
@@ -614,10 +621,9 @@ describe('ReceiveModal', () => {
         expect(getPayjoinUriMock).toHaveBeenCalled();
       });
 
-      expect(screen.getByTestId('qr-code')).toHaveAttribute(
-        'data-value',
-        'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4'
-      );
+      expect(await screen.findByRole('alert')).toHaveTextContent('Could not create');
+      expect(screen.queryByTestId('qr-code')).not.toBeInTheDocument();
+      expect(screen.queryByTitle('Copy')).not.toBeInTheDocument();
     });
   });
 

@@ -10,7 +10,8 @@
  * - deviceResolution.ts  - Fingerprint matching, conflict detection
  * - descriptorImport.ts  - Descriptor string parsing + wallet creation
  * - jsonImport.ts        - JSON config parsing + wallet creation
- * - walletImportService.ts - Shared transaction logic + orchestrator
+ * - walletImportService.ts - Shared validation and transaction logic
+ * - importWallet.ts       - Format dispatch
  */
 
 // Re-export types
@@ -22,7 +23,8 @@ export type {
 } from './types';
 
 // Re-export public API functions
-export { validateImport, importWallet } from './walletImportService';
+export { validateImport } from './walletImportService';
+export { importWallet } from './importWallet';
 export { importFromDescriptor, importFromParsedData } from './descriptorImport';
 export { importFromJson } from './jsonImport';
 export { resolveDevices, generateUniqueLabel, checkDuplicateWallet } from './deviceResolution';

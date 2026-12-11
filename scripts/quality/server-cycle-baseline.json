@@ -1,12 +1,4 @@
 {
-  "cycles": [
-    "src/services/walletImport/descriptorImport.ts -> src/services/walletImport/walletImportService.ts",
-    "src/services/walletImport/jsonImport.ts -> src/services/walletImport/walletImportService.ts"
-  ],
-  "edges": [
-    "src/services/walletImport/descriptorImport.ts -> src/services/walletImport/walletImportService.ts",
-    "src/services/walletImport/jsonImport.ts -> src/services/walletImport/walletImportService.ts",
-    "src/services/walletImport/walletImportService.ts -> src/services/walletImport/descriptorImport.ts",
-    "src/services/walletImport/walletImportService.ts -> src/services/walletImport/jsonImport.ts"
-  ]
+  "cycles": [],
+  "edges": []
 }

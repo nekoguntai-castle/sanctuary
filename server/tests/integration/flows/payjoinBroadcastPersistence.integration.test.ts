@@ -33,8 +33,17 @@ vi.mock('../../../src/services/hardwareWalletCapabilities', async importOriginal
 }));
 
 const mocks = vi.hoisted(() => ({
+  sent: vi.fn(),
+  notify: vi.fn().mockResolvedValue(undefined),
   broadcastTransaction: vi.fn(),
   recalculateWalletBalances: vi.fn(),
+}));
+
+vi.mock('../../../src/services/eventService', () => ({
+  eventService: { emitTransactionSent: mocks.sent },
+}));
+vi.mock('../../../src/services/notifications/dispatch', () => ({
+  dispatchTransactionNotifications: mocks.notify,
 }));
 
 vi.mock('../../../src/services/bitcoin/blockchain', async importOriginal => ({
@@ -86,6 +95,8 @@ describeWithDb('Payjoin broadcast persistence integration', () => {
 
   beforeEach(async () => {
     await cleanupTestData();
+    mocks.sent.mockClear();
+    mocks.notify.mockClear();
     mocks.broadcastTransaction.mockReset();
     mocks.broadcastTransaction.mockResolvedValue({ broadcasted: true });
     mocks.recalculateWalletBalances.mockReset();
@@ -137,6 +148,18 @@ describeWithDb('Payjoin broadcast persistence integration', () => {
     expect(record!.inputs.map(input => input.txid)).toEqual([walletInput.txid, peerInput.txid]);
   };
 
+  const expectPublishedOnce = async (txid: string) => {
+    await vi.dynamicImportSettled();
+    expect(mocks.sent).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      walletId, txid, amount: 58_000n, fee: 2_000n,
+      recipients: [{ address: recipientAddress, amount: 128_000n }],
+    }));
+    expect(mocks.notify).toHaveBeenCalledExactlyOnceWith(walletId, [
+      { txid, type: 'sent', amount: 58_000n, feeSats: 2_000n },
+    ]);
+    expect(mocks.recalculateWalletBalances).toHaveBeenCalledWith(walletId);
+  };
+
   it('persists a broadcast payjoin proposal and marks only the wallet UTXO spent', async () => {
     const { rawTx, txid, recipientScript } = buildPayjoinTx();
     const snapshot = {
@@ -166,6 +189,7 @@ describeWithDb('Payjoin broadcast persistence integration', () => {
 
     expect(result).toMatchObject({ broadcasted: true, persistenceStatus: 'complete' });
     await expectOnlyWalletUtxoSpent(txid);
+    await expectPublishedOnce(txid);
   });
 
   it('recovers an accepted payjoin row left stuck by the old persistence', async () => {
@@ -181,6 +205,20 @@ describeWithDb('Payjoin broadcast persistence integration', () => {
     });
 
     await expect(reconcileSigningIntentBroadcasts()).resolves.toEqual({ examined: 1, completed: 1 });
+
+    await expectPublishedOnce(txid);
+    // Simulate losing the completion write after local posting. A second worker
+    // repairs balances without another submission, posting, or notification.
+    await prisma.transactionSigningIntent.update({
+      where: { id: 'stuck-payjoin-intent' },
+      data: { broadcastState: 'accepted', broadcastCompletedAt: null },
+    });
+    await expect(reconcileSigningIntentBroadcasts()).resolves.toEqual({ examined: 1, completed: 1 });
+    await expect(reconcileSigningIntentBroadcasts()).resolves.toEqual({ examined: 0, completed: 0 });
+    expect(mocks.broadcastTransaction).not.toHaveBeenCalled();
+    expect(mocks.recalculateWalletBalances).toHaveBeenCalledTimes(2);
+    await expectPublishedOnce(txid);
+    expect(await prisma.transaction.count({ where: { walletId, txid } })).toBe(1);
 
     expect(await prisma.transactionSigningIntent.findUnique({
       where: { id: 'stuck-payjoin-intent' },

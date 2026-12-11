@@ -13,6 +13,32 @@ import { mockPrismaClient } from '../../../../mocks/prisma';
 import { sampleUtxos, testnetAddresses } from '../../../../fixtures/bitcoin';
 
 export const registerBroadcastAndSaveNotificationContracts = () => {
+  it('reports repeated external outputs in order, independent of net spend', async () => {
+    (mockPrismaClient.$transaction as Mock).mockResolvedValue({
+      txType: 'sent', mainTransactionCreated: true, unlockedCount: 0, receivingTransactions: [],
+    });
+    const other = testnetAddresses.nativeSegwit[1];
+    const outputs = [
+      { address: recipient, amount: 1000, outputType: 'recipient' as const, isOurs: false },
+      { address: testnetAddresses.legacy[0], amount: 500, outputType: 'change' as const, isOurs: true },
+      { address: other, amount: 2000, outputType: 'recipient' as const, isOurs: false },
+      { address: recipient, amount: 600, outputType: 'recipient' as const, isOurs: false },
+    ];
+    await broadcastAndSave(walletId, undefined, withBroadcastNetwork({
+      recipient, amount: 3000, fee: 100, outputs,
+      utxos: [{ txid: sampleUtxos[0].txid, vout: sampleUtxos[0].vout }],
+      rawTxHex: createRawTxHex(outputs.map(({ address, amount }) => ({ address, value: amount }))),
+    }));
+    expect(mockEmitTransactionSent).toHaveBeenCalledWith(expect.objectContaining({
+      amount: 3000n,
+      recipients: [
+        { address: recipient, amount: 1000n },
+        { address: other, amount: 2000n },
+        { address: recipient, amount: 600n },
+      ],
+    }));
+  });
+
   it('returns reconciliation state when accepted intent consumption fails', async () => {
     mockMarkSigningIntentBroadcastAccepted.mockRejectedValueOnce(new Error('intent store unavailable'));
     const result = await broadcastAndSave(walletId, undefined, withBroadcastNetwork({
@@ -47,7 +73,7 @@ export const registerBroadcastAndSaveNotificationContracts = () => {
     }));
 
     expect(mockEmitTransactionSent).toHaveBeenCalledWith(
-      expect.objectContaining({ walletId, type: 'consolidation' }),
+      expect.objectContaining({ walletId, type: 'consolidation', recipients: [] }),
     );
   });
 
@@ -98,6 +124,8 @@ export const registerBroadcastAndSaveNotificationContracts = () => {
     await flushPromises();
 
     expect(result.broadcasted).toBe(true);
+    // Legacy metadata has no output breakdown. Never attribute the total to one address.
+    expect(mockEmitTransactionSent).toHaveBeenCalledWith(expect.objectContaining({ recipients: [] }));
     expect(mockNotifyNewTransactions).toHaveBeenCalled();
     const [notifiedWalletId, notifications] = mockNotifyNewTransactions.mock.calls[0] ?? [];
     expect(notifiedWalletId).toBe(walletId);

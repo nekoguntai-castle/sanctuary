@@ -30,11 +30,11 @@ export const FEATURE_DEFINITIONS: Record<
     category: "general",
   },
   payjoinSupport: {
-    description: "Enable PayJoin (BIP78) transaction support",
+    description: "Enable Payjoin (BIP78) sending",
     category: "general",
     hasSideEffects: true,
     sideEffectDescription:
-      "Enables a public unauthenticated BIP78 endpoint. Requires PAYJOIN_PUBLIC_URL for external reachability; the receiver answers BIP78 `unavailable` until receiver-side input signing is implemented.",
+      "Also enables the public unauthenticated BIP78 endpoint for existing links. Receiving is unsupported. Valid requests return unavailable and no new receiver links are issued.",
   },
   batchTransactions: {
     description: "Enable batch transaction creation",

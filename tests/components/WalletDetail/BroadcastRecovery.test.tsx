@@ -1,0 +1,48 @@
+import { act, cleanup, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { BroadcastRecovery } from '../../../src/components/WalletDetail/BroadcastRecovery';
+import { getUnresolvedBroadcasts } from '../../../src/api/transactions/broadcastStatus';
+
+vi.mock('../../../src/api/transactions/broadcastStatus', () => ({ getUnresolvedBroadcasts: vi.fn() }));
+const list = vi.mocked(getUnresolvedBroadcasts);
+const txid = 'a'.repeat(64);
+const empty = { hasMore: false, items: [] };
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  list.mockReset();
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+it('keeps uncertain sends visible through a failed refresh and stops polling after recovery', async () => {
+  list.mockResolvedValueOnce({ hasMore: true, items: [
+    { txid, status: 'checking' },
+    { txid: 'b'.repeat(64), status: 'stalled' },
+    { txid: 'c'.repeat(64), status: 'accepted' },
+  ] }).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(empty);
+  await act(async () => { render(<BroadcastRecovery walletId="wallet" />); });
+  expect(screen.getByText(txid)).toBeVisible();
+  expect(screen.getByText(/Do not resend/)).toBeVisible();
+  expect(screen.getByText(/Automatic retries stopped/)).toBeVisible();
+  expect(screen.getByText(/updating wallet records/)).toBeVisible();
+  expect(screen.getByText(/20 newest/)).toBeVisible();
+  await act(() => vi.advanceTimersByTimeAsync(15_000));
+  expect(screen.getByText(/last known status/)).toBeVisible();
+  expect(screen.getByText(txid)).toBeVisible();
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(screen.queryByRole('status')).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(list).toHaveBeenCalledTimes(3);
+});
+
+it('cancels outstanding work when the wallet closes', async () => {
+  list.mockImplementation(() => new Promise(() => {}));
+  const view = render(<BroadcastRecovery walletId="wallet" />);
+  const [wallet, signal] = list.mock.calls[0];
+  expect(wallet).toBe('wallet');
+  view.unmount();
+  expect(signal.aborted).toBe(true);
+});

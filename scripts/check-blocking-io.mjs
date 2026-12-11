@@ -53,7 +53,7 @@ const offenders = new Map();
 for (const dir of PRODUCTION_DIRS) {
   const files = await listTsSources(resolve(repoRoot, dir));
   for (const file of files) {
-    const rel = relative(repoRoot, file);
+    const rel = relative(repoRoot, file).replaceAll('\\', '/');
     if (ALLOWLIST.has(rel)) continue;
     const hits = await findOffendingLines(file);
     if (hits.length > 0) offenders.set(rel, hits);

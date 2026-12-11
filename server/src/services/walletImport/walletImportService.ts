@@ -1,9 +1,4 @@
-/**
- * Wallet Import - Service Orchestrator
- *
- * Contains the shared wallet creation transaction logic and
- * the top-level auto-detect import orchestrator.
- */
+/** Shared import validation and transactional wallet creation. */
 
 import type { PrismaTxClient } from '../../models/prisma';
 import { ForbiddenError } from '../../errors';
@@ -17,19 +12,12 @@ import type {
   ParsedDescriptor,
   JsonImportConfig,
   Network,
-  DetectedNetwork,
 } from '../bitcoin/descriptorParser';
 import { getErrorMessage } from '../../utils/errors';
 import * as descriptorBuilder from '../bitcoin/descriptorBuilder';
 import { checkDuplicateWallet, resolveDevices } from './deviceResolution';
 import { reuseImportedDevice } from './deviceReuseAccess';
-import { importFromParsedData } from './descriptorImport';
-import { importFromJson } from './jsonImport';
-import {
-  isBitcoinNetwork,
-  resolveDetectedBitcoinNetwork,
-  type BitcoinNetwork,
-} from '../bitcoin/networks';
+import { isBitcoinNetwork } from '../bitcoin/networks';
 import type {
   DeviceResolution,
   ImportValidationResult,
@@ -412,62 +400,6 @@ export async function validateImport(
   }
 }
 
-/**
- * Auto-detect format and import wallet
- */
-export async function importWallet(
-  userId: string,
-  input: {
-    data: string; // Either descriptor or JSON
-    name: string;
-    network?: Network;
-    deviceLabels?: Record<string, string>;
-  }
-): Promise<ImportWalletResult> {
-  const prepared = prepareWalletImport({ data: input.data, network: input.network });
-
-  // For our custom JSON config format
-  if (prepared.format === 'json') {
-    return importFromJson(userId, {
-      json: input.data.trim(),
-      name: input.name,
-      network: input.network,
-    });
-  }
-
-  // For BlueWallet text format - import using parsed data
-  if (prepared.format === 'bluewallet_text' || prepared.format === 'coldcard') {
-    return importFromParsedData(userId, {
-      parsed: prepared.parsed,
-      name: input.name,
-      network: prepared.network,
-      deviceLabels: input.deviceLabels,
-      descriptorPolicy: prepared.descriptorPolicy,
-    });
-  }
-
-  if (!prepared.descriptorPolicy) {
-    throw new Error('Descriptor import did not produce a complete receive/change policy');
-  }
-  return importFromParsedData(userId, {
-    parsed: prepared.parsed,
-    name: input.name,
-    network: prepared.network,
-    deviceLabels: input.deviceLabels,
-    descriptorPolicy: prepared.descriptorPolicy,
-  });
-}
-
 export function parseRequestedImportNetwork(value: unknown): Network | undefined {
   return isBitcoinNetwork(value) ? value : undefined;
-}
-
-export function resolveImportNetwork(
-  detected: DetectedNetwork | undefined,
-  requested?: Network,
-): Network {
-  return resolveDetectedBitcoinNetwork(
-    detected,
-    requested as BitcoinNetwork | undefined,
-  ) as Network;
 }

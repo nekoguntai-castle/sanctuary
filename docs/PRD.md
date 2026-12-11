@@ -2,7 +2,7 @@
 
 > **Version**: 0.8.7
 > **Last Updated**: January 2026
-> **Status**: Production
+> **Status**: Historical requirements for 0.8.7. Sanctuary is experimental. See the [current capability matrix](reference/wallet-capabilities.md) before relying on a feature.
 
 ---
 
