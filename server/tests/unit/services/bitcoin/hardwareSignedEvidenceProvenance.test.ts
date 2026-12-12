@@ -1,6 +1,6 @@
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { relative, resolve } from "node:path";
+import { relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { HardwareSignedPsbtVector } from "../../../fixtures/hardware-signed-psbt-vectors";
@@ -92,11 +92,13 @@ function recursiveTypeScriptPaths(directory: string): string[] {
     if (statSync(path).isDirectory()) {
       return recursiveTypeScriptPaths(relative(REPO_ROOT, path));
     }
-    return name.endsWith(".ts") ? [relative(REPO_ROOT, path)] : [];
+    return name.endsWith(".ts") ? [relative(REPO_ROOT, path).split(sep).join("/")] : [];
   });
 }
 
-describe("hardware evidence source inventory", () => {
+// A cold inventory parses hundreds of source files under coverage. Each
+// tamper check independently rescans them to detect changes on disk.
+describe("hardware evidence source inventory", { timeout: 30_000 }, () => {
   it("binds generated Prisma source and rejects altered generated-source hashes", () => {
     const sourceManifest = currentHardwareEvidenceSourceManifest("trezor");
     for (const path of ["server/src/generated/prisma/client.ts", "server/src/generated/prisma/enums.ts", "server/src/generated/prisma/internal/class.ts"]) {

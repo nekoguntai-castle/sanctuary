@@ -17,7 +17,7 @@ Baseline commit `00a8fa347` · [Audit and design decisions](2026-12-11-greenfiel
 | REC-3 | Medium | Verified locally | Ran current and legacy Receive components against the opposite status handler over loopback with fixture authentication and configuration. Chrome decoded the displayed QR and matched the address and clipboard in both directions. |
 | ARCH-1 | Medium | Verified locally | Split format dispatch and network selection from the transactional writer. Both import cycles removed. Retained existing import validation and transaction boundaries. |
 | PROD-1 | Medium | Verified locally | Updated maturity claims and [capability matrix](../reference/wallet-capabilities.md). Added wallet-scoped pending status with automatic refresh, recovery timestamps and stable pages of 20 unresolved broadcasts. Verified paging in PostgreSQL after the boundary payment was recorded. |
-| ENV-3 | Medium | Partial | Clean installs, Prisma generation, frontend builds, signer capability tests and a Docker frontend builder comparison passed. The frontend, server and gateway Docker builder stages passed. Node 26 still needs runtime image, CI runner and emulator qualification before changing the pins. |
+| ENV-3 | Medium | Partial | Clean installs, Prisma generation, frontend builds, signer capability tests and a Docker frontend builder comparison passed. The frontend, server and gateway Docker builder stages passed. Node 26 passed the isolated service checks below. CI runner and emulator qualification remain open before changing the pins. |
 
 ## Follow-up validation on 11 December 2026
 
@@ -34,6 +34,12 @@ The affected Windows backend run passed 4,273 tests with 434 skipped. The dispos
 Clean source copies of e6101385c used the same lockfile, npm 12.0.2 and separate dependencies. Both completed the install lifecycle including Prisma generation, shared compilation and a Vite production build. After applying the follow-up sources, each passed 996 frontend and 794 server tests including signer capability, recovery and WebSocket checks. Node 26.13.1 required an isolated change to the development engine constraint and reported package engine warnings. An isolated frontend Docker builder also completed on Node 26.15.0 Alpine with npm 12.0.2. No engine changes were applied to the checkout.
 
 On Windows ARM64, putting Node 24 first on PATH was insufficient when the only npm.cmd was next to Node 26. For the clean install, a temporary npm.cmd invoked the same absolute node.exe and npm-cli.js paths for the outer and nested commands. Put that launcher's directory first on the process PATH, then the matching Node directory. Check both npm.cmd -v and node -v before running npm ci. Git hooks were disabled in the disposable source copies. Some shell tests also need Git Bash, Linux-specific tools and longer Windows subprocess timeouts.
+
+### Node 26 service check on 12 December 2026
+
+A temporary archive of `cf347f070` used Node 26.15.0 Alpine (digest `sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e`) and npm 12.0.2. The experiment changed the Node engine ranges in the archive's manifests and lockfile and the Node base in the server and gateway Dockerfiles. The application, migration and gateway images built and ran as UID 1001. No images were published.
+
+On a Docker internal network with disposable PostgreSQL 18, the Compose-pinned Redis image and temporary credentials, the migration entry point succeeded twice against the same database. The API waited for the worker heartbeat when the worker was absent. With the worker running, worker `/ready`, API `/health` and gateway `/health` each returned HTTP 200. The gateway used internal HTTP without published ports. This check did not exercise TLS, external providers, real wallets, CI runner images or signing emulators on Node 26. Retain Node 24 for the supported build until those remaining dependencies are qualified.
 
 ## Initial local evidence on 11 December 2026
 

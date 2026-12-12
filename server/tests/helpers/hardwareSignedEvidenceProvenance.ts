@@ -210,17 +210,12 @@ export const repositoryDependencyClosure = (
   sourcePaths: readonly string[],
 ): string[] => {
   const discovered = new Set(sourcePaths.map((path) => resolve(path)));
-  const pending = [...discovered].sort(compareText);
-  while (pending.length > 0) {
-    const sourcePath = pending.shift()!;
+  // Set iteration visits newly added dependencies exactly once. The final
+  // manifest is sorted by canonical path after the closure is complete.
+  for (const sourcePath of discovered) {
     const contents = readFileSync(sourcePath, "utf8");
     const dependencies = staticRepositoryDependencies(sourcePath, contents);
-    for (const dependency of dependencies.sort(compareText)) {
-      if (discovered.has(dependency)) continue;
-      discovered.add(dependency);
-      pending.push(dependency);
-    }
-    pending.sort(compareText);
+    for (const dependency of dependencies) discovered.add(dependency);
   }
   return [...discovered];
 };
@@ -253,7 +248,7 @@ export function currentHardwareEvidenceSourceManifest(
   ]);
   return sourceFiles
     .map((path) => ({
-      path: relative(REPO_ROOT, path),
+      path: relative(REPO_ROOT, path).split(sep).join("/"),
       sha256: sha256(canonicalSourceBytes(path)),
     }))
     .sort((left, right) => compareText(left.path, right.path));

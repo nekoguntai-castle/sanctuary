@@ -74,7 +74,7 @@ beforeAll(async () => {
     '../src/utils/encryption',
   );
   await validateEncryptionKey();
-});
+}, 30_000); // Allow cold module loading and scrypt under parallel coverage load.
 
 // Mock the logger to prevent console spam during tests
 vi.mock('../src/utils/logger', () => ({
