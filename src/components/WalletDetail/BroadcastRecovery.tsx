@@ -15,7 +15,11 @@ export function BroadcastRecovery({ walletId }: { walletId: string }) {
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    let loading = false;
     async function refresh() {
+      if (loading) return;
+      loading = true;
+      clearTimeout(timer);
       try {
         const next = await getUnresolvedBroadcasts(walletId, controller.signal);
         if (controller.signal.aborted) return;
@@ -26,16 +30,28 @@ export function BroadcastRecovery({ walletId }: { walletId: string }) {
         if (controller.signal.aborted) return;
         setStale(true);
         timer = setTimeout(refresh, 60_000);
+      } finally {
+        loading = false;
       }
     }
     void refresh();
+    // A send may have started in another tab while this wallet was idle.
+    window.addEventListener('focus', refresh);
     return () => {
+      window.removeEventListener('focus', refresh);
       controller.abort();
       clearTimeout(timer);
     };
   }, [walletId]);
 
-  if (!result?.items.length) return null;
+  if (!result?.items.length) {
+    if (!stale) return null;
+    return (
+      <p role="status" className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm">
+        Could not check pending payments. If you recently sent a payment, verify its status before sending again.
+      </p>
+    );
+  }
   return (
     <section role="status" className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm">
       <h2 className="font-semibold">Payment status pending</h2>

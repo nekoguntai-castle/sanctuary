@@ -252,6 +252,20 @@ describe('signing intent broadcast reconciliation', () => {
     expect(mocks.persist).toHaveBeenCalled();
   });
 
+  it('never resubmits a known transaction when the acceptance write fails', async () => {
+    mocks.list.mockResolvedValue([record('unknown')]);
+    mocks.lookup.mockResolvedValue({ txid: TXID, hex: TX_HEX });
+    mocks.accepted.mockRejectedValueOnce(new Error('lost database connection'));
+    await expect(reconcileSigningIntentBroadcasts()).resolves.toEqual({ examined: 1, completed: 0 });
+    expect(mocks.accepted).toHaveBeenCalledTimes(1);
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+    expect(mocks.unknown).not.toHaveBeenCalled();
+    expect(mocks.persist).not.toHaveBeenCalled();
+    await expect(reconcileSigningIntentBroadcasts()).resolves.toEqual({ examined: 1, completed: 1 });
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+    expect(mocks.persist).toHaveBeenCalledTimes(1);
+  });
+
   it('leaves an ambiguous retry durable for a later worker pass', async () => {
     mocks.list.mockResolvedValue([record('unknown')]);
     mocks.broadcast.mockRejectedValue(new Error('connection lost'));
@@ -308,11 +322,16 @@ describe('signing intent broadcast reconciliation', () => {
     expect(mocks.accepted).not.toHaveBeenCalled();
   });
 
-  it('skips accepted records whose durable artifact is incomplete', async () => {
-    mocks.list.mockResolvedValue([{ ...record('accepted'), broadcastTxid: null }]);
-    await expect(reconcileSigningIntentBroadcasts()).resolves.toEqual({ examined: 1, completed: 0 });
-    expect(mocks.persist).not.toHaveBeenCalled();
-  });
+  it.each([{ broadcastTxid: null }, { broadcastRawTx: null }, { broadcastMetadata: {} }])(
+    'defers an incomplete accepted record and continues with the next payment (%j)', async invalid => {
+      const now = new Date();
+      mocks.list.mockResolvedValue([{ ...record('accepted'), ...invalid }, { ...record('accepted'), id: 'intent-2' }]);
+      await expect(reconcileSigningIntentBroadcasts(now)).resolves.toEqual({ examined: 2, completed: 1 });
+      expect(mocks.defer).toHaveBeenCalledExactlyOnceWith('intent-1', now);
+      expect(mocks.persist).toHaveBeenCalledTimes(1);
+      expect(mocks.broadcast).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
     { broadcastMetadata: [] },

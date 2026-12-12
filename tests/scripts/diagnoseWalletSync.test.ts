@@ -28,6 +28,9 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+// Git Bash starts many subprocesses per report. Allow the existing 60s
+// child timeout to surface its own diagnostics on Windows.
+const shellSuite = process.platform === 'win32' ? { timeout: 65_000 } : {};
 const SCRIPT = resolve(__dirname, '../../scripts/diagnose-wallet-sync.sh');
 
 /** Strings that assert a clean box. None may appear when nothing was reached. */
@@ -53,10 +56,16 @@ function installCommandStub(name: string, body: string): void {
 
 function runScript(environment: Record<string, string> = {}): { status: number; output: string } {
   try {
-    const output = execFileSync('bash', [SCRIPT], {
+    // Construct the POSIX path inside Bash. Windows drive letters contain
+    // colons, so a host-built PATH may silently resolve the real Docker CLI.
+    const output = execFileSync('bash', ['-c', [
+      'stub_dir=$(cd "$1" && pwd -P) || exit 125',
+      'export PATH="$stub_dir:$PATH"',
+      '[[ $(type -P docker) == "$stub_dir/docker" ]] || exit 125',
+      'exec bash "$2"',
+    ].join('\n'), 'diagnose-test', workdir, SCRIPT], {
       env: {
         ...process.env,
-        PATH: `${workdir}:${process.env.PATH ?? ''}`,
         SANCTUARY_DIAGNOSE_LOCK_SETTLE_SECONDS: '0',
         SANCTUARY_DIAGNOSE_SKIP_ENV: '1',
         ...environment,
@@ -83,7 +92,7 @@ afterEach(() => {
   rmSync(workdir, { recursive: true, force: true });
 });
 
-describe('diagnose-wallet-sync.sh when nothing is reachable', () => {
+describe('diagnose-wallet-sync.sh when nothing is reachable', shellSuite, () => {
   beforeEach(() => {
     // Stands in for compose failing on unresolved ${VAR:?} interpolation.
     installDockerStub([
@@ -106,7 +115,7 @@ describe('diagnose-wallet-sync.sh when nothing is reachable', () => {
   });
 });
 
-describe('diagnose-wallet-sync.sh SQL quoting', () => {
+describe('diagnose-wallet-sync.sh SQL quoting', shellSuite, () => {
   beforeEach(() => {
     // Echo whatever SQL is piped in, so the emitted text can be asserted.
     installDockerStub([
@@ -137,7 +146,7 @@ describe('diagnose-wallet-sync.sh SQL quoting', () => {
   });
 });
 
-describe('diagnose-wallet-sync.sh when redis is reachable', () => {
+describe('diagnose-wallet-sync.sh when redis is reachable', shellSuite, () => {
   beforeEach(() => {
     // `docker compose exec -T` attaches stdin; a stub that does not drain it
     // would hide the very bug these tests pin.
@@ -174,7 +183,7 @@ describe('diagnose-wallet-sync.sh when redis is reachable', () => {
   });
 });
 
-describe('diagnose-wallet-sync.sh privacy and worker snapshot', () => {
+describe('diagnose-wallet-sync.sh privacy and worker snapshot', shellSuite, () => {
   const walletId = '123e4567-e89b-42d3-a456-426614174000';
   const otherWalletId = '123e4567-e89b-42d3-a456-426614174001';
   const rawJob = 'opaque-private-job-123';
@@ -286,7 +295,7 @@ describe.each([
   { label: 'unsupported', exit: 2 },
   { label: 'timeout', exit: 3 },
   { label: 'unavailable', exit: 4 },
-])('diagnostics CLI $label classification', ({ label, exit }) => {
+])('diagnostics CLI $label classification', shellSuite, ({ label, exit }) => {
   beforeEach(() => {
     installDockerStub([
       'cat >/dev/null 2>&1 || true',
@@ -309,7 +318,7 @@ describe.each([
   });
 });
 
-describe('diagnostic report boundary failures', () => {
+describe('diagnostic report boundary failures', shellSuite, () => {
   it('fails closed when per-key Redis evidence cannot be read', () => {
     installDockerStub([
       'cat >/dev/null 2>&1 || true',

@@ -749,15 +749,15 @@ describe('Maintenance job definitions behavior', () => {
     expect(result).toMatch(/^sanctuary-backup-/);
     expect(mockMkdir).toHaveBeenCalledWith('/data/backups', { recursive: true });
     expect(mockOpen).toHaveBeenCalledWith(
-      expect.stringMatching(/\/\.sanctuary-backup-.*\.tmp$/),
+      expect.stringMatching(/[\\/]\.sanctuary-backup-.*\.tmp$/),
       'wx',
       0o600,
     );
     expect(mockFileWrite).toHaveBeenCalledWith(expect.any(Buffer));
     expect(mockFileSync).toHaveBeenCalled();
     expect(mockRename).toHaveBeenCalledWith(
-      expect.stringMatching(/\/\.sanctuary-backup-.*\.tmp$/),
-      expect.stringMatching(/\/sanctuary-backup-.*\.json$/),
+      expect.stringMatching(/[\\/]\.sanctuary-backup-.*\.tmp$/),
+      expect.stringMatching(/[\\/]sanctuary-backup-.*\.json$/),
     );
     // 3 files, retention 2 → 1 file deleted (oldest)
     expect(mockUnlink).toHaveBeenCalledTimes(1);

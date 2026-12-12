@@ -40,7 +40,11 @@ const reconcileAccepted = async (record: {
   broadcastMetadata: Prisma.JsonValue | null;
 }): Promise<boolean> => {
   const metadata = parseMetadata(record.broadcastMetadata);
-  if (!record.broadcastTxid || !record.broadcastRawTx || !metadata) return false;
+  if (!record.broadcastTxid || !record.broadcastRawTx || !metadata) {
+    // Use the same deferral path as a posting failure. Otherwise broken rows
+    // can occupy every slot ahead of recoverable payments indefinitely.
+    throw new Error('Accepted broadcast lacks a valid durable artifact');
+  }
   const persisted = await persistTransaction(record.walletId, record.broadcastTxid, record.broadcastRawTx, metadata, {
     signingIntentId: record.id,
   });
@@ -129,23 +133,24 @@ const reconcileUncertain = async (record: {
     allowStalled: false,
   });
   if (claim.status !== 'claimed') return claim.status === 'complete';
+  let found = false;
   try {
-    try {
-      authenticateNodeTransaction(record.broadcastTxid, await getTransactionDetails(record.broadcastTxid, record.network));
-      const accepted = await transactionSigningIntentRepository.markBroadcastAccepted(
-        record.id,
-        leaseToken,
-      );
-      return accepted ? reconcileAccepted(record) : false;
-    } catch (lookupError) {
-      // A lookup miss and a temporarily unavailable lookup are both safe to
-      // follow with an idempotent submission of the exact same raw transaction.
-      log.debug('Accepted transaction lookup missed; retrying the exact durable artifact', {
-        intentId: record.id,
-        txid: record.broadcastTxid,
-        error: getErrorMessage(lookupError),
-      });
-    }
+    authenticateNodeTransaction(record.broadcastTxid, await getTransactionDetails(record.broadcastTxid, record.network));
+    found = true;
+  } catch (lookupError) {
+    log.debug('Accepted transaction lookup missed; retrying the exact durable artifact', {
+      intentId: record.id,
+      txid: record.broadcastTxid,
+      error: getErrorMessage(lookupError),
+    });
+  }
+  // Once the node has authenticated the exact bytes, a failed local write
+  // must never be treated as a lookup miss or a failed network submission.
+  if (found) {
+    const accepted = await transactionSigningIntentRepository.markBroadcastAccepted(record.id, leaseToken);
+    return accepted ? reconcileAccepted(record) : false;
+  }
+  try {
     const snapshot = SigningIntentSnapshotSchema.safeParse(record.snapshot);
     if (!snapshot.success) return false;
     if (await withholdConfirmedCpfpChild(record, record.network, snapshot.data.transaction.inputs, leaseToken)) return false;

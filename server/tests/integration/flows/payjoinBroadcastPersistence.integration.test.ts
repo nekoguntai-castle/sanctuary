@@ -35,6 +35,8 @@ vi.mock('../../../src/services/hardwareWalletCapabilities', async importOriginal
 const mocks = vi.hoisted(() => ({
   sent: vi.fn(),
   notify: vi.fn().mockResolvedValue(undefined),
+  lookup: vi.fn(),
+  submit: vi.fn(),
   broadcastTransaction: vi.fn(),
   recalculateWalletBalances: vi.fn(),
 }));
@@ -48,6 +50,8 @@ vi.mock('../../../src/services/notifications/dispatch', () => ({
 
 vi.mock('../../../src/services/bitcoin/blockchain', async importOriginal => ({
   ...await importOriginal<typeof import('../../../src/services/bitcoin/blockchain')>(),
+  getTransactionDetails: mocks.lookup,
+  broadcastAuthenticatedRawTransaction: mocks.submit,
   broadcastTransaction: mocks.broadcastTransaction,
   recalculateWalletBalances: mocks.recalculateWalletBalances,
 }));
@@ -225,6 +229,31 @@ describeWithDb('Payjoin broadcast persistence integration', () => {
       select: { broadcastState: true },
     })).toEqual({ broadcastState: 'complete' });
     await expectOnlyWalletUtxoSpent(txid);
+  });
+
+  it('recovers an expired claim behind an incomplete accepted row without resubmission', async () => {
+    const { rawTx, txid } = buildPayjoinTx();
+    const now = new Date();
+    await createIntent('incomplete', {
+      broadcastState: 'accepted', broadcastTxid: '3'.repeat(64), broadcastRawTx: '00',
+      broadcastMetadata: {}, broadcastLastAttemptAt: new Date(1), broadcastAcceptedAt: new Date(1),
+      consumedAt: new Date(1),
+    });
+    await createIntent('interrupted', {
+      broadcastState: 'claimed', broadcastTxid: txid, broadcastRawTx: rawTx,
+      broadcastMetadata: payjoinMetadata, broadcastLeaseToken: 'expired',
+      broadcastLeaseExpiresAt: new Date(2), broadcastLastAttemptAt: new Date(2),
+    });
+    mocks.lookup.mockResolvedValueOnce({ txid, hex: rawTx });
+    await expect(reconcileSigningIntentBroadcasts(now, 1)).resolves.toEqual({ examined: 1, completed: 0 });
+    expect(mocks.lookup).not.toHaveBeenCalled();
+    await expect(reconcileSigningIntentBroadcasts(now, 1)).resolves.toEqual({ examined: 1, completed: 1 });
+    expect(mocks.lookup).toHaveBeenCalledExactlyOnceWith(txid, 'testnet3');
+    expect(mocks.submit).not.toHaveBeenCalled();
+    expect(await prisma.transactionSigningIntent.findUniqueOrThrow({ where: { id: 'interrupted' } }))
+      .toMatchObject({ broadcastState: 'complete', broadcastLeaseToken: null });
+    await expectOnlyWalletUtxoSpent(txid);
+    await expectPublishedOnce(txid);
   });
 
   it('sorts a deferred accepted row after the other accepted rows', async () => {

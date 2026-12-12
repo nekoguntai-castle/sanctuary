@@ -117,7 +117,9 @@ export class SanctauryWebSocketServer {
       log.warn('WebSocket error', { error: getErrorMessage(error), registered: this.clients.has(client) });
       client.closeReason = 'error';
       this.handleDisconnect(client);
-      client.terminate();
+      // ws starts a bounded close handshake before reporting a frame error.
+      // Destroying the socket here can reset the connection before 1009 arrives.
+      if (client.readyState !== WebSocket.CLOSING) client.terminate();
     });
     client.on('close', () => {
       this.handleDisconnect(client);

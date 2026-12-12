@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { basename } from 'node:path';
+import { basename, normalize } from 'node:path';
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 
@@ -135,7 +135,7 @@ describe('scheduled backup atomic publication', () => {
     });
     expect(mocks.open).toHaveBeenNthCalledWith(
       1,
-      expect.stringMatching(/\/\.sanctuary-backup-.*\.tmp$/),
+      expect.stringMatching(/[\\/]\.sanctuary-backup-.*\.tmp$/),
       'wx',
       0o600,
     );
@@ -147,8 +147,8 @@ describe('scheduled backup atomic publication', () => {
       'directory-sync',
     ]);
     expect(mocks.rename).toHaveBeenCalledWith(
-      expect.stringMatching(/\/\.sanctuary-backup-.*\.tmp$/),
-      expect.stringMatching(/\/sanctuary-backup-.*\.json$/),
+      expect.stringMatching(/[\\/]\.sanctuary-backup-.*\.tmp$/),
+      expect.stringMatching(/[\\/]sanctuary-backup-.*\.json$/),
     );
     expect(mocks.auditLog).toHaveBeenCalledOnce();
   });
@@ -195,7 +195,7 @@ describe('scheduled backup atomic publication', () => {
     expect(mocks.rename).not.toHaveBeenCalled();
     expect(mocks.unlink).toHaveBeenCalledOnce();
     expect(mocks.unlink).toHaveBeenCalledWith(
-      expect.stringMatching(/\/\.sanctuary-backup-.*\.tmp$/),
+      expect.stringMatching(/[\\/]\.sanctuary-backup-.*\.tmp$/),
     );
     expect(mocks.auditLog).not.toHaveBeenCalled();
   });
@@ -215,7 +215,7 @@ describe('scheduled backup atomic publication', () => {
     expect(mocks.rename).not.toHaveBeenCalled();
     expect(mocks.unlink).toHaveBeenCalledOnce();
     expect(mocks.unlink).toHaveBeenCalledWith(
-      expect.stringMatching(/\/\.sanctuary-backup-.*\.tmp$/),
+      expect.stringMatching(/[\\/]\.sanctuary-backup-.*\.tmp$/),
     );
   });
 
@@ -227,7 +227,7 @@ describe('scheduled backup atomic publication', () => {
 
     expect(mocks.unlink).toHaveBeenCalledOnce();
     expect(mocks.unlink).toHaveBeenCalledWith(
-      expect.stringMatching(/\/\.sanctuary-backup-.*\.tmp$/),
+      expect.stringMatching(/[\\/]\.sanctuary-backup-.*\.tmp$/),
     );
   });
 
@@ -280,15 +280,15 @@ describe('scheduled backup atomic publication', () => {
     await scheduledBackupJob.handler({ data: { retentionCount: 2 } } as never);
 
     expect(mocks.unlink).toHaveBeenCalledTimes(2);
-    expect(mocks.unlink).toHaveBeenCalledWith('/data/backups/.sanctuary-backup-stale.tmp');
+    expect(mocks.unlink).toHaveBeenCalledWith(normalize('/data/backups/.sanctuary-backup-stale.tmp'));
     expect(mocks.unlink).toHaveBeenCalledWith(
-      '/data/backups/sanctuary-backup-2026-07-01.json',
+      normalize('/data/backups/sanctuary-backup-2026-07-01.json'),
     );
     expect(mocks.unlink).not.toHaveBeenCalledWith(
-      '/data/backups/sanctuary-backup-2026-07-02.json',
+      normalize('/data/backups/sanctuary-backup-2026-07-02.json'),
     );
     expect(mocks.unlink).not.toHaveBeenCalledWith(
-      '/data/backups/sanctuary-backup-2026-07-03.json',
+      normalize('/data/backups/sanctuary-backup-2026-07-03.json'),
     );
   });
 
@@ -342,7 +342,7 @@ describe('scheduled backup atomic publication', () => {
 
     expect(mocks.fileWrite.mock.calls.map(([chunk]) => String(chunk))).toEqual(['{"data":{', '"user":[']);
     expect(mocks.rename).not.toHaveBeenCalled();
-    expect(mocks.unlink).toHaveBeenCalledWith(expect.stringMatching(/\/\.sanctuary-backup-.*\.tmp$/));
+    expect(mocks.unlink).toHaveBeenCalledWith(expect.stringMatching(/[\\/]\.sanctuary-backup-.*\.tmp$/));
   });
 
   it('verifies digest-named backups by hash without parsing them', async () => {
@@ -351,8 +351,8 @@ describe('scheduled backup atomic publication', () => {
     const tamperedDigest = createHash('sha256').update('original bytes').digest('hex');
     const older = `sanctuary-backup-2026-07-01T01-00-00-000Z-${goodDigest}.json`;
     const tampered = `sanctuary-backup-2026-07-02T01-00-00-000Z-${tamperedDigest}.json`;
-    mocks.fileContents.set(`/data/backups/${older}`, good);
-    mocks.fileContents.set(`/data/backups/${tampered}`, 'truncated');
+    mocks.fileContents.set(normalize(`/data/backups/${older}`), good);
+    mocks.fileContents.set(normalize(`/data/backups/${tampered}`), 'truncated');
     mocks.readdir.mockImplementation(async () => [
       basename(mocks.rename.mock.calls[0][1] as string),
       tampered,
@@ -365,7 +365,7 @@ describe('scheduled backup atomic publication', () => {
     expect(mocks.validateBackupForRestore).not.toHaveBeenCalled();
     // The tampered file is not counted, so only the verified older one is evicted.
     expect(mocks.unlink).toHaveBeenCalledOnce();
-    expect(mocks.unlink).toHaveBeenCalledWith(`/data/backups/${older}`);
+    expect(mocks.unlink).toHaveBeenCalledWith(normalize(`/data/backups/${older}`));
   });
 
   it('keeps a legacy backup too large to parse safely without counting it', async () => {
@@ -382,8 +382,8 @@ describe('scheduled backup atomic publication', () => {
     await scheduledBackupJob.handler({ data: { retentionCount: 1 } } as never);
 
     expect(mocks.readFile).toHaveBeenCalledOnce();
-    expect(mocks.readFile).toHaveBeenCalledWith('/data/backups/sanctuary-backup-2026-07-01.json', 'utf8');
+    expect(mocks.readFile).toHaveBeenCalledWith(normalize('/data/backups/sanctuary-backup-2026-07-01.json'), 'utf8');
     expect(mocks.unlink).toHaveBeenCalledOnce();
-    expect(mocks.unlink).toHaveBeenCalledWith('/data/backups/sanctuary-backup-2026-07-01.json');
+    expect(mocks.unlink).toHaveBeenCalledWith(normalize('/data/backups/sanctuary-backup-2026-07-01.json'));
   });
 });

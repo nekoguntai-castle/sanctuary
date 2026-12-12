@@ -51,6 +51,27 @@ it.each(['resolve', 'reject'])('ignores a late %s after closing the wallet', asy
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it('distinguishes a failed lookup from an empty wallet and rechecks on focus', async () => {
+  list.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(empty)
+    .mockResolvedValueOnce({ hasMore: false, items: [{ txid, status: 'accepted' }] });
+  const view = render(<BroadcastRecovery walletId="wallet" />);
+  await act(async () => {});
+  expect(screen.getByText(/Could not check pending payments/)).toBeVisible();
+  await act(async () => {
+    window.dispatchEvent(new Event('focus'));
+    window.dispatchEvent(new Event('focus'));
+  });
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole('status')).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(list).toHaveBeenCalledTimes(2);
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  expect(screen.getByText(txid)).toBeVisible();
+  view.unmount();
+  window.dispatchEvent(new Event('focus'));
+  expect(list).toHaveBeenCalledTimes(3);
+});
+
 it('renders a single page without the overflow notice', async () => {
   list.mockResolvedValueOnce({ hasMore: false, items: [{ txid, status: 'checking' }] });
   await act(async () => { render(<BroadcastRecovery walletId="wallet" />); });
