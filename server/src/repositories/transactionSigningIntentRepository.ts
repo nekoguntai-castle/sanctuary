@@ -523,6 +523,21 @@ export const listUnresolvedBroadcasts = (walletId: string, take: number) =>
     take,
   });
 
+/** Two bounded-field reads for a draft page. Never fetch PSBTs or raw transaction bytes. */
+export async function readDraftBroadcasts(walletId: string, ids: string[]) {
+  const intents = await prisma.transactionSigningIntent.findMany({
+    where: { walletId, id: { in: ids }, broadcastState: { not: 'ready' } },
+    select: { id: true, broadcastState: true, broadcastAttemptCount: true, broadcastTxid: true },
+  });
+  const txids = intents.flatMap(intent =>
+    intent.broadcastState === 'complete' && intent.broadcastTxid ? [intent.broadcastTxid] : []);
+  const confirmed = txids.length ? await prisma.transaction.findMany({
+    where: { walletId, txid: { in: txids }, confirmations: { gt: 0 } },
+    select: { txid: true },
+  }) : [];
+  return { intents, confirmed: new Set(confirmed.map(row => row.txid)) };
+}
+
 export const transactionSigningIntentRepository = {
   create,
   findById,

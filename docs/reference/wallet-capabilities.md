@@ -11,6 +11,10 @@ Sanctuary is experimental watch-only software. Use a test wallet to rehearse imp
 | Time delay | Monitor mode reports a trigger. New enforced delays are rejected. A matching existing enforced delay blocks the payment outright. Waiting does not release it. | [Policy tests](https://github.com/nekoguntai-castle/sanctuary/blob/main/server/tests/unit/services/policyEvaluationEngine/evaluate.controls-timing.contracts.ts) |
 | Interrupted send | Reopen the wallet to check unresolved submissions and wallet history. Recovery does not require loading the signed transaction into the browser again. | [Persistence and replay](https://github.com/nekoguntai-castle/sanctuary/blob/main/server/tests/integration/flows/payjoinBroadcastPersistence.integration.test.ts) |
 
+## Draft and payment status
+
+Signatures, approval and submission answer different questions. A signed draft needs any required approval and must still be current before it can be ready to broadcast. Once the server reports that submission has begun, the draft shows payment progress and hides Resume, signing and deletion controls. An interrupted submission can be checking, stalled or accepted. Recorded means the wallet has posted the payment locally. Confirmed means the wallet currently sees at least one confirmation. A chain reorganization can return a confirmed payment to recorded.
+
 ## After an interrupted send
 
 1. Reopen the same wallet and check **Payment status pending**. Compare the transaction ID with your own node and the wallet activity list. Avoid sending another payment while the outcome is uncertain.
@@ -18,4 +22,14 @@ Sanctuary is experimental watch-only software. Use a test wallet to rehearse imp
 3. **Outcome uncertain** means Sanctuary has no conclusive answer yet. **Automatic retries stopped** means it continues checking for the existing transaction without automatically submitting it again.
 4. The panel lists up to 20 recent unresolved submissions. A missing entry alone does not establish rejection. Check the transaction history and your node before deciding what to do next.
 
-The read-only wallet endpoint `GET /api/v1/wallets/{walletId}/broadcasts/unresolved` returns transaction IDs, status and an overflow flag. It does not expose signing data, raw transactions or node errors. The panel refreshes while entries remain and checks again when the window regains focus. If a check fails, the wallet warns that status is unavailable or marks the last result as stale. A delivery failure can still interrupt a push notification, so use the wallet records to verify payment history.
+The read-only wallet endpoint `GET /api/v1/wallets/{walletId}/broadcasts/unresolved` returns transaction IDs, status and an overflow flag. It does not expose signing data, raw transactions or node errors. The panel refreshes while entries remain and checks again when the window regains focus. If a check fails, the wallet warns that status is unavailable or marks the last result as stale. Use the wallet records to verify payment history. A missing or repeated alert alone says nothing about how many payments were made.
+
+## Broadcast alert recovery
+
+For payments submitted through Sanctuary, the sender and each internal receiving wallet get separate notification records in the same database transaction as their new ledger entries. Replaying an existing entry does not create another alert. WebSocket updates remain live events. Transaction discovery during ordinary wallet sync uses its existing notification path.
+
+The maintenance worker checks for pending alerts every minute. Each pass reads up to 50 due entries and handles five at a time. A two-minute lease allows recovery if the process exits. Acknowledgement checks the current lease so a late worker cannot delete a newer claim. The normal path hands off to the existing queue using a stable wallet and transaction job ID. The queue then owns delivery retries. When Redis is unavailable before enqueue, the worker can deliver inline. If the result of enqueue is uncertain, it retries the same job ID.
+
+This provides recoverable handoff. A provider may have accepted an alert before a crash or timeout, so a duplicate remains possible. Partial inline success ends automatic retries to avoid repeating successful channels. After 12 failed handoffs with exponential backoff capped at one hour, the database retains the entry with a null availableAt and logs **Broadcast alert handoff exhausted**. Check notification settings, worker health, Redis and provider logs before considering a replay. Never rebroadcast a payment to fix an alert.
+
+Apply the additive migration before upgrading application and worker processes. Existing history is not backfilled. Older processes can run with the extra table but do not drain it. An application backup excludes these operational alerts so restoring a wallet cannot replay historical messages. A full database snapshot can restore pending leases and should be reviewed before workers resume.

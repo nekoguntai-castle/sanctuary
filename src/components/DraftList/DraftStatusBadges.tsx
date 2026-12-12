@@ -33,6 +33,14 @@ const statusBadgeBase = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full
 const isBroadcastAllowed = (draft: DraftTransaction): boolean =>
   isBroadcastApproved(draft.approvalStatus ?? 'not_required');
 
+const paymentLabels = {
+  checking: 'Checking payment status',
+  stalled: 'Payment status unknown',
+  accepted: 'Payment accepted',
+  recorded: 'Payment recorded',
+  confirmed: 'Payment confirmed',
+};
+
 const APPROVAL_BADGES: Record<string, { label: string; className: string; Icon: LucideIcon }> = {
   pending: { label: 'Awaiting approval', className: 'bg-warning-100 text-warning-700 dark:bg-warning-900/30', Icon: ShieldAlert },
   approved: { label: 'Approved', className: 'bg-success-100 text-success-700 dark:bg-success-900/30', Icon: ShieldCheck },
@@ -56,7 +64,11 @@ function DraftApprovalBadge({ draft }: { draft: DraftTransaction }) {
 function DraftStatusBadge({
   draft,
   quorum,
-}: Pick<DraftStatusBadgesProps, 'draft' | 'quorum'>) {
+  expirationInfo,
+}: DraftStatusBadgesProps) {
+  if (draft.paymentStage) {
+    return <span className={statusBadgeBase}>{paymentLabels[draft.paymentStage]}</span>;
+  }
   if (draft.status === 'unsigned') {
     return (
       <span className={`${statusBadgeBase} bg-sanctuary-100 text-sanctuary-600 dark:bg-sanctuary-800 dark:text-sanctuary-400`}>
@@ -75,7 +87,7 @@ function DraftStatusBadge({
     );
   }
 
-  if (draft.status === 'signed' && isBroadcastAllowed(draft)) {
+  if (draft.status === 'signed' && expirationInfo?.urgency !== 'expired' && isBroadcastAllowed(draft)) {
     return (
       <span className={`${statusBadgeBase} bg-success-100 text-success-700 dark:bg-success-900/30`}>
         <CheckCircle2 className="w-3 h-3" />
@@ -140,7 +152,7 @@ export const DraftStatusBadges: React.FC<DraftStatusBadgesProps> = ({
   expirationInfo,
 }) => (
   <>
-    <DraftStatusBadge draft={draft} quorum={quorum} />
+    <DraftStatusBadge draft={draft} quorum={quorum} expirationInfo={expirationInfo} />
     <DraftApprovalBadge draft={draft} />
     <DraftExpirationBadge expirationInfo={expirationInfo} />
     {isAgentFundingDraft(draft) && <AgentFundingBadge />}

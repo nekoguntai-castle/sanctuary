@@ -106,6 +106,9 @@ export const registerBroadcastAndSaveNotificationContracts = () => {
       unlockedCount: 0,
       receivingTransactions: [],
     }));
+    mockPrismaClient.broadcastNotification.updateManyAndReturn.mockResolvedValueOnce([{
+      txid: 'new-txid-from-broadcast', walletId, type: 'sent', amount: 30_000n, feeSats: 1_000n, failures: 0,
+    }]);
     mockNotifyNewTransactions.mockRejectedValueOnce(new Error('main notification failed'));
 
     const metadata = {
@@ -156,6 +159,9 @@ export const registerBroadcastAndSaveNotificationContracts = () => {
         address: testnetAddresses.legacy[1],
       }],
     }));
+    mockPrismaClient.broadcastNotification.updateManyAndReturn.mockResolvedValueOnce([{
+      txid: 'new-txid-from-broadcast', walletId: receivingWalletId, type: 'received', amount: 7_000n, feeSats: null, failures: 0,
+    }]);
     mockNotifyNewTransactions.mockImplementation(async (targetWalletId: string) => {
       if (targetWalletId === receivingWalletId) {
         throw new Error('receiver notification failed');
@@ -275,6 +281,12 @@ export const registerBroadcastAndSaveNotificationContracts = () => {
       rawTxHex,
     }));
 
+    expect(mockPrismaClient.broadcastNotification.createMany).toHaveBeenCalledExactlyOnceWith({
+      data: [
+        { transactionId: expect.any(String), type: 'sent', amount: 12_000n, feeSats: 1_000n },
+        { transactionId: 'aggregated-receive', type: 'received', amount: 12_000n, feeSats: null },
+      ],
+    });
     expect(mockPrismaClient.transaction.createManyAndReturn).toHaveBeenCalledWith(
       expect.objectContaining({
         data: [expect.objectContaining({ walletId: 'receiving-wallet-id', amount: 12_000n })],

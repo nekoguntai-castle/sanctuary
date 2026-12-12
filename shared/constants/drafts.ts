@@ -5,6 +5,10 @@ export const DRAFT_LIFECYCLE_STATUS_VALUES = [
   BROADCASTED_DRAFT_STATUS,
 ] as const;
 
+/** Read-only payment progress. Signature and approval status remain independent. */
+export const DRAFT_PAYMENT_STAGES = ['checking', 'stalled', 'accepted', 'recorded', 'confirmed'] as const;
+export type DraftPaymentStage = (typeof DRAFT_PAYMENT_STAGES)[number];
+
 export type DraftStatus = typeof ACTIONABLE_DRAFT_STATUS_VALUES[number];
 export type DraftLifecycleStatus = typeof DRAFT_LIFECYCLE_STATUS_VALUES[number];
 

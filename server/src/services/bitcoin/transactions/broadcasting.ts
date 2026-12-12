@@ -15,6 +15,7 @@ import {
 import { ApiError, ConflictError, ServiceUnavailableError } from '../../../errors/ApiError';
 import { createLogger } from '../../../utils/logger';
 import { getErrorMessage, isPrismaError } from '../../../utils/errors';
+import { deliverBroadcastAlert } from '../../notifications/broadcastOutbox';
 import { eventService } from '../../eventService';
 import { transactionBroadcastsTotal } from '../../../observability/metrics';
 import { persistTransaction, type PersistTransactionOptions } from './persistTransaction';
@@ -525,20 +526,7 @@ export async function publishPersistedBroadcast(
   await recalculateAcceptedWalletBalance(walletId, txid);
 
   if (persisted.mainTransactionCreated) {
-    // Send notifications for the broadcast transaction (Telegram + Push)
-    // This is async and fire-and-forget to not block the response.
-    /* v8 ignore start -- fire-and-forget post-broadcast hook; integration-tested end-to-end, not unit-testable from here */
-    void import('../../notifications/dispatch.js').then(({ dispatchTransactionNotifications }) =>
-      dispatchTransactionNotifications(walletId, [{
-        txid,
-        type: persisted.txType,
-        amount: BigInt(metadata.amount),
-        feeSats: BigInt(metadata.fee),
-      }])
-    ).catch(err => {
-      log.warn('Failed to send notifications', { error: getErrorMessage(err) });
-    });
-    /* v8 ignore stop */
+    void deliverBroadcastAlert({ walletId, txid });
 
     // Emit transaction sent event for real-time updates
     emitAcceptedTransactionEvent('sent', txid, walletId, () => {
@@ -575,17 +563,6 @@ export async function publishPersistedBroadcast(
       });
     });
 
-    // Send notifications for the receiving wallet.
-    /* v8 ignore start -- fire-and-forget post-broadcast hook; integration-tested end-to-end, not unit-testable from here */
-    void import('../../notifications/dispatch.js').then(({ dispatchTransactionNotifications }) =>
-      dispatchTransactionNotifications(receivingTx.walletId, [{
-        txid,
-        type: 'received',
-        amount: BigInt(receivingTx.amount),
-      }])
-    ).catch(err => {
-      log.warn('Failed to send notifications for receiving wallet', { error: getErrorMessage(err) });
-    });
-    /* v8 ignore stop */
+    void deliverBroadcastAlert({ walletId: receivingTx.walletId, txid });
   }
 }

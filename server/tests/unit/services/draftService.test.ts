@@ -17,6 +17,8 @@ const loggerMocks = vi.hoisted(() => ({
 vi.mock('../../../src/models/prisma', () => ({
   __esModule: true,
   default: {
+    transactionSigningIntent: { findMany: vi.fn().mockResolvedValue([]) },
+    transaction: { findMany: vi.fn().mockResolvedValue([]) },
     systemSetting: {
       findUnique: vi.fn(),
     },
@@ -100,6 +102,7 @@ import {
   deleteDraft,
   deleteExpiredDrafts,
 } from '../../../src/services/draftService';
+import { registerPaymentStageTests } from './draftService.paymentStages.contracts';
 import { registerDraftDeletionTests } from './draftService.delete.contracts';
 import { buildMultisigPsbt } from './draftSignerPsbtFixture';
 
@@ -135,6 +138,8 @@ describe('DraftService', () => {
   });
 
   describe('getDraftsForWallet', () => {
+    registerPaymentStageTests(mockDraft);
+
     it('should return drafts for a wallet', async () => {
       const mockDrafts = [mockDraft, { ...mockDraft, id: 'draft-2' }];
       (draftRepository.findByWalletId as Mock).mockResolvedValue(mockDrafts);

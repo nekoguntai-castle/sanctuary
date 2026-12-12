@@ -71,6 +71,8 @@ export const COMPLETE_TABLE_POLICY: readonly BackupTablePolicyEntry[] = [
   { model: 'ConsoleSession', table: 'consoleSession', classification: 'durable-restored' },
   { model: 'FeatureFlagAudit', table: 'featureFlagAudit', classification: 'durable-restored' },
   { model: 'Transaction', table: 'transaction', classification: 'durable-restored' },
+  // Never send alerts to a restored wallet from a previous installation.
+  { model: 'BroadcastNotification', table: 'broadcastNotification', classification: 'security-ephemeral' },
   { model: 'TransactionOwnershipRepair', table: 'transactionOwnershipRepair', classification: 'durable-restored' },
   { model: 'UTXO', table: 'uTXO', classification: 'durable-restored' },
   { model: 'WebhookDelivery', table: 'webhookDelivery', classification: 'durable-restored' },
@@ -120,6 +122,8 @@ const PRE_HEADER_RECONCILIATION_CACHE_TABLES = CACHE_TABLES.filter(
  * contract test recomputes this value so policy edits cannot retain a stale ID.
  */
 export const COMPLETE_TABLE_POLICY_HASH =
+  '8f9d689cbfe33c01c42e6940cdee5ea35cd819dd632c36730f7263e081ca9dfd';
+export const PRE_NOTIFICATION_OUTBOX_POLICY_HASH =
   '919c754086a55684ac902b681638a42fa4c0ccb71bb73363b2db7b6d7a45c694';
 /** Policy hash emitted before optional header reconciliation/cache tables existed. */
 export const PRE_HEADER_RECONCILIATION_COMPLETE_TABLE_POLICY_HASH =
@@ -187,6 +191,7 @@ const PREVIOUS_COMPLETE_TABLE_ORDER = PRE_REMEDIATION_COMPLETE_TABLE_ORDER.filte
  * means adding one row here, not editing two parallel if/else chains.
  */
 const HISTORICAL_COMPLETE_TABLE_ORDERS: ReadonlyMap<string, readonly string[]> = new Map([
+  [PRE_NOTIFICATION_OUTBOX_POLICY_HASH, TABLE_ORDER],
   [PRE_HEADER_RECONCILIATION_COMPLETE_TABLE_POLICY_HASH, TABLE_ORDER],
   [
     PRE_SUBSCRIPTION_COVERAGE_COMPLETE_TABLE_POLICY_HASH,
@@ -230,7 +235,8 @@ function restoreCacheTables(
   if (!meta.includesCache) return [];
   const hasCurrentPolicy = meta.version === BACKUP_FORMAT_VERSION
     && meta.tablePolicy?.version === COMPLETE_TABLE_POLICY_VERSION
-    && meta.tablePolicy.hash === COMPLETE_TABLE_POLICY_HASH;
+    && (meta.tablePolicy.hash === COMPLETE_TABLE_POLICY_HASH
+      || meta.tablePolicy.hash === PRE_NOTIFICATION_OUTBOX_POLICY_HASH);
   return hasCurrentPolicy ? CACHE_TABLES : PRE_HEADER_RECONCILIATION_CACHE_TABLES;
 }
 

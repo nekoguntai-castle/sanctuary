@@ -12,12 +12,12 @@ Baseline commit `00a8fa347` · [Audit and design decisions](2026-12-11-greenfiel
 | REC-2 | High | Verified locally | Failed Payjoin generation previously exposed a plain address as a Payjoin URI. Withhold QR and copy until ready or explicitly switched off. Reject sub-satoshi amounts, discard stale results and reuse the send amount parser. |
 | EVT-1 | High | Verified locally | Batch events previously assigned net spend to the first recipient. Preserve recipient order, repeated outputs and amounts. Exclude change and consolidation. Return an empty list when legacy metadata lacks outputs. |
 | SEND-1 | High | Verified locally | Exercise refresh and navigation failures after acceptance. Preserve the accepted result without invoking the send failure callback. |
-| SEND-2 | High | Verified in regtest | Interrupted a disposable worker after Bitcoin Core accepted the payment. Recovery, a second restart and a PostgreSQL snapshot restore passed. A crash between insert and dispatch can still lose a notification. |
+| SEND-2 | High | Verified in regtest | Interrupted a disposable worker after Bitcoin Core accepted the payment. Recovery, a second restart and a PostgreSQL snapshot restore passed. The transactional outbox now covers interruption between posting and handoff. See [broadcast alert recovery](../reference/wallet-capabilities.md#broadcast-alert-recovery) for delivery limits. |
 | EVT-2 | High | Verified locally | Versioned internal accounting separates debit, external outputs, fee and peer contribution. Preserve existing socket fields. |
 | REC-3 | Medium | Verified locally | Ran current and legacy Receive components against the opposite status handler over loopback with fixture authentication and configuration. Chrome decoded the displayed QR and matched the address and clipboard in both directions. |
 | ARCH-1 | Medium | Verified locally | Split format dispatch and network selection from the transactional writer. Both import cycles removed. Retained existing import validation and transaction boundaries. |
 | PROD-1 | Medium | Verified locally | Updated maturity claims and [capability matrix](../reference/wallet-capabilities.md). Added wallet-scoped pending status with automatic refresh for up to 20 recent unresolved broadcasts. |
-| ENV-3 | Medium | Partial | Clean installs, Prisma generation, frontend builds, signer capability tests and a Docker frontend builder comparison passed. Node 26 still needs server, gateway, CI runner and emulator qualification before changing the pins. |
+| ENV-3 | Medium | Partial | Clean installs, Prisma generation, frontend builds, signer capability tests and a Docker frontend builder comparison passed. The frontend, server and gateway Docker builder stages passed. Node 26 still needs runtime image, CI runner and emulator qualification before changing the pins. |
 
 ## Follow-up validation on 11 December 2026
 

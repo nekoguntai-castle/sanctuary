@@ -6,7 +6,7 @@
  * effect boundaries.
  */
 
-import type { DraftTransaction } from '../generated/prisma/client';
+import { withPaymentStages, type DraftWithPaymentStage } from './bitcoin/signingIntent/broadcastStatus';
 import { draftRepository } from '../repositories';
 import { ConflictError, ForbiddenError, NotFoundError } from '../errors';
 import { createLogger } from '../utils/logger';
@@ -25,8 +25,8 @@ const log = createLogger('DRAFT:SVC');
  */
 export async function getDraftsForWallet(
   walletId: string
-): Promise<DraftTransaction[]> {
-  return draftRepository.findByWalletId(walletId);
+): Promise<DraftWithPaymentStage[]> {
+  return withPaymentStages(walletId, await draftRepository.findByWalletId(walletId));
 }
 
 /**
@@ -37,13 +37,14 @@ export async function getDraftsForWallet(
 export async function getDraft(
   walletId: string,
   draftId: string
-): Promise<DraftTransaction> {
+): Promise<DraftWithPaymentStage> {
   const draft = await draftRepository.findByIdInWallet(draftId, walletId);
   if (!draft) {
     throw new NotFoundError('Draft not found');
   }
 
-  return draft;
+  const [result] = await withPaymentStages(walletId, [draft]);
+  return result;
 }
 
 /** A broadcasted draft is a retained record: its approval history and signing-intent replay read it. */

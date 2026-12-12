@@ -10,6 +10,10 @@
 import { vi } from 'vitest';
 import * as bitcoin from 'bitcoinjs-lib';
 import type { PrismaClient } from '../../../src/generated/prisma/client';
+import { withTransaction } from '../../../src/models/prisma';
+import { persistTransaction } from '../../../src/services/bitcoin/transactions/persistTransaction';
+import { deliverBroadcastAlert, drainBroadcastAlerts } from '../../../src/services/notifications/broadcastOutbox';
+import { claimBroadcastAlert, settleBroadcastAlert, stageBroadcastAlerts } from '../../../src/repositories/broadcastNotificationRepository';
 import { broadcastAndSave } from '../../../src/services/bitcoin/transactions/broadcasting';
 import { reconcileSigningIntentBroadcasts } from '../../../src/services/bitcoin/signingIntent/broadcastReconciliation';
 import {
@@ -34,7 +38,7 @@ vi.mock('../../../src/services/hardwareWalletCapabilities', async importOriginal
 
 const mocks = vi.hoisted(() => ({
   sent: vi.fn(),
-  notify: vi.fn().mockResolvedValue(undefined),
+  notify: vi.fn().mockResolvedValue(true),
   lookup: vi.fn(),
   submit: vi.fn(),
   broadcastTransaction: vi.fn(),
@@ -45,7 +49,7 @@ vi.mock('../../../src/services/eventService', () => ({
   eventService: { emitTransactionSent: mocks.sent },
 }));
 vi.mock('../../../src/services/notifications/dispatch', () => ({
-  dispatchTransactionNotifications: mocks.notify,
+  handoffBroadcastAlert: mocks.notify,
 }));
 
 vi.mock('../../../src/services/bitcoin/blockchain', async importOriginal => ({
@@ -100,7 +104,7 @@ describeWithDb('Payjoin broadcast persistence integration', () => {
   beforeEach(async () => {
     await cleanupTestData();
     mocks.sent.mockClear();
-    mocks.notify.mockClear();
+    mocks.notify.mockReset().mockResolvedValue(true);
     mocks.broadcastTransaction.mockReset();
     mocks.broadcastTransaction.mockResolvedValue({ broadcasted: true });
     mocks.recalculateWalletBalances.mockReset();
@@ -158,9 +162,12 @@ describeWithDb('Payjoin broadcast persistence integration', () => {
       walletId, txid, amount: 58_000n, fee: 2_000n,
       recipients: [{ address: recipientAddress, amount: 128_000n }],
     }));
-    expect(mocks.notify).toHaveBeenCalledExactlyOnceWith(walletId, [
-      { txid, type: 'sent', amount: 58_000n, feeSats: 2_000n },
-    ]);
+    await vi.waitFor(async () => {
+      expect(mocks.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        walletId, txid, type: 'sent', amount: 58_000n, feeSats: 2_000n,
+      }));
+      expect(await prisma.broadcastNotification.count({ where: { transaction: { walletId, txid } } })).toBe(0);
+    });
     expect(mocks.recalculateWalletBalances).toHaveBeenCalledWith(walletId);
   };
 
@@ -254,6 +261,61 @@ describeWithDb('Payjoin broadcast persistence integration', () => {
       .toMatchObject({ broadcastState: 'complete', broadcastLeaseToken: null });
     await expectOnlyWalletUtxoSpent(txid);
     await expectPublishedOnce(txid);
+  });
+
+  it('rolls back notifications together with their ledger transaction', async () => {
+    const { txid } = buildPayjoinTx();
+    await expect(withTransaction(async tx => {
+      const row = await tx.transaction.create({ data: { walletId, txid, type: 'sent', amount: -60_000n } });
+      await stageBroadcastAlerts(tx, [{ transactionId: row.id, type: 'sent', amount: 58_000n, feeSats: 2_000n }]);
+      throw new Error('rollback after staging');
+    })).rejects.toThrow('rollback after staging');
+    expect(await prisma.transaction.count({ where: { walletId } })).toBe(0);
+    expect(await prisma.broadcastNotification.count({ where: { transaction: { walletId } } })).toBe(0);
+  });
+
+  it('recovers a committed payment after a crash before dispatch and fences stale workers', async () => {
+    const { txid, rawTx } = buildPayjoinTx();
+    const key = { txid, walletId };
+    await persistTransaction(walletId, txid, rawTx, payjoinMetadata);
+    const abandoned = await claimBroadcastAlert(key, new Date());
+    expect(abandoned).toMatchObject({ amount: 58_000n, feeSats: 2_000n });
+    await deliverBroadcastAlert(key);
+    expect(mocks.notify).not.toHaveBeenCalled();
+    await prisma.broadcastNotification.updateMany({ where: { transaction: key }, data: { availableAt: new Date(0) } });
+    mocks.notify.mockResolvedValueOnce(false);
+    await Promise.all([drainBroadcastAlerts(), deliverBroadcastAlert(key)]);
+    expect(mocks.notify).toHaveBeenCalledOnce();
+    await settleBroadcastAlert(abandoned!.transactionId, abandoned!.leaseToken, 0, true);
+    expect(await prisma.broadcastNotification.findFirst({ where: { transaction: key } })).toMatchObject({ failures: 1, leaseToken: null });
+    await drainBroadcastAlerts();
+    expect(mocks.notify).toHaveBeenCalledOnce();
+    await prisma.broadcastNotification.updateMany({ where: { transaction: key }, data: { availableAt: new Date(0) } });
+    await Promise.all([drainBroadcastAlerts(), drainBroadcastAlerts()]);
+    expect(mocks.notify).toHaveBeenCalledTimes(2);
+    await persistTransaction(walletId, txid, rawTx, payjoinMetadata);
+    expect(await prisma.broadcastNotification.count({ where: { transaction: key } })).toBe(0);
+    await expectOnlyWalletUtxoSpent(txid);
+  });
+
+  it('keeps independent sender and receiver alerts and cascades only the deleted posting', async () => {
+    const { txid, rawTx } = buildPayjoinTx();
+    const receiver = await prisma.wallet.create({
+      data: { name: 'Receiver', type: 'single_sig', scriptType: 'native_segwit', network: 'testnet3' },
+    });
+    await prisma.address.create({
+      data: { walletId: receiver.id, address: recipientAddress, derivationPath: "m/84'/1'/0'/0/0", index: 0 },
+    });
+    await persistTransaction(walletId, txid, rawTx, payjoinMetadata);
+    const alerts = await prisma.broadcastNotification.findMany({ where: { transaction: { txid } } });
+    expect(alerts).toHaveLength(2);
+    expect(alerts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: 'sent', amount: 58_000n, feeSats: 2_000n }),
+      expect.objectContaining({ type: 'received', amount: 128_000n, feeSats: null }),
+    ]));
+    await prisma.transaction.delete({ where: { txid_walletId: { txid, walletId: receiver.id } } });
+    await drainBroadcastAlerts();
+    expect(mocks.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ walletId, type: 'sent' }));
   });
 
   it('sorts a deferred accepted row after the other accepted rows', async () => {

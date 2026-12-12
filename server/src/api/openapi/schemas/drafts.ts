@@ -4,7 +4,7 @@
  * Schema definitions for gateway-exposed draft transaction routes.
  */
 
-import { ACTIONABLE_DRAFT_STATUS_VALUES } from '@sanctuary/shared/constants/drafts';
+import { ACTIONABLE_DRAFT_STATUS_VALUES, DRAFT_PAYMENT_STAGES } from '@sanctuary/shared/constants/drafts';
 
 const draftIntegerValueSchema = {
   oneOf: [
@@ -129,6 +129,11 @@ export const draftSchemas = {
         type: 'string',
         enum: [...ACTIONABLE_DRAFT_STATUS_VALUES],
         description: 'Derived by the server from the verified signatures in signedPsbtBase64.',
+      },
+      paymentStage: {
+        type: 'string',
+        enum: [...DRAFT_PAYMENT_STAGES],
+        description: 'Read-only submission progress when a broadcast has begun. Confirmation reflects current chain evidence.',
       },
       approvalStatus: {
         type: 'string',

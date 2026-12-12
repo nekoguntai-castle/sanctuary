@@ -139,7 +139,9 @@ export const DraftRowActions: React.FC<DraftRowActionsProps> = ({
   onDownloadPsbt,
   onUploadPsbt,
   onSetDeleteConfirm,
-}) => (
+}) => draft.paymentStage ? (
+  <span className="text-sm text-sanctuary-500">Check wallet activity before sending again.</span>
+) : (
   <div className="flex flex-col gap-2">
     <DraftResumeButton draft={draft} expired={expired} onResume={onResume} />
 

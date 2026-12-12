@@ -21,6 +21,7 @@ import {
   getRequiredRestoreTables,
   getRestoreTables,
   PRE_HEADER_RECONCILIATION_COMPLETE_TABLE_POLICY_HASH,
+  PRE_NOTIFICATION_OUTBOX_POLICY_HASH,
   PRE_HEADER_CHECKPOINT_COMPLETE_TABLE_POLICY_HASH,
   PRE_SUBSCRIPTION_COVERAGE_COMPLETE_TABLE_POLICY_HASH,
   LARGE_TABLE_CURSOR_FIELDS,
@@ -470,6 +471,15 @@ describe('BackupService', () => {
         'networkHeaderReconciliation',
       );
       expect(getRestoreTables(backup.meta)).not.toContain('networkHeaderHistory');
+    });
+
+    it('keeps pre-outbox header caches and never restores historical broadcast alerts', () => {
+      const backup = createCompleteBackup();
+      backup.meta.includesCache = true;
+      backup.meta.tablePolicy!.hash = PRE_NOTIFICATION_OUTBOX_POLICY_HASH;
+      expect(getRequiredRestoreTables(backup.meta)).toEqual(expect.arrayContaining([...CACHE_TABLES]));
+      expect(getRestoreTables(backup.meta)).not.toContain('broadcastNotification');
+      expect(EPHEMERAL_TABLES).toContain('broadcastNotification');
     });
 
     it('requires and restores every cache table for the current complete policy', () => {

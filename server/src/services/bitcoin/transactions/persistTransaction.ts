@@ -6,6 +6,7 @@
  * and internal wallet detection.
  */
 
+import { stageBroadcastAlerts, type StagedBroadcastAlert } from '../../../repositories/broadcastNotificationRepository';
 import { withTransaction } from '../../../models/prisma';
 import { broadcastDebit } from './broadcastAccounting';
 import { randomUUID } from 'node:crypto';
@@ -211,6 +212,17 @@ export async function persistTransaction(
 
     // Create pending received transactions for internal wallets
     const receivingTransactions = await createInternalReceivingTransactions(tx, txid, walletId, rawTx);
+
+    const alerts: StagedBroadcastAlert[] = [];
+    if (mainTransactionCreated) {
+      alerts.push({ transactionId: txRecord.id, type: txType, amount: BigInt(metadata.amount), feeSats: BigInt(metadata.fee) });
+    }
+    for (const received of receivingTransactions) {
+      if (received.status === 'created') {
+        alerts.push({ transactionId: received.transactionId, type: 'received', amount: BigInt(received.amount), feeSats: null });
+      }
+    }
+    await stageBroadcastAlerts(tx, alerts);
 
     return {
       txType: txType as 'sent' | 'consolidation',

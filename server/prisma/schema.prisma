@@ -600,6 +600,7 @@ model Transaction {
   // Input/Output relations for full transaction data
   inputs  TransactionInput[]
   outputs TransactionOutput[]
+  broadcastNotification BroadcastNotification?
 
   @@unique([txid, walletId]) // Same blockchain tx can exist for multiple wallets
   @@index([walletId])
@@ -618,6 +619,22 @@ model Transaction {
   @@index([rbfStatus, createdAt]) // For RBF cleanup queries
   @@index([walletId, rbfStatus, createdAt]) // For wallet-specific RBF cleanup
   @@map("transactions")
+}
+
+// Only newly posted local broadcasts create these rows. Acknowledgement
+// deletes the row. Never restore historical notifications from a backup.
+model BroadcastNotification {
+  transactionId String @id
+  type        String
+  amount      BigInt
+  feeSats     BigInt?
+  availableAt DateTime? @default(now()) // Null means handoff retries exhausted.
+  leaseToken  String?
+  failures    Int      @default(0)
+  transaction Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+
+  @@index([availableAt, transactionId])
+  @@map("broadcast_notifications")
 }
 
 model TransactionOwnershipRepair {

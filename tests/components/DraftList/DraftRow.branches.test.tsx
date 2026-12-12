@@ -130,6 +130,25 @@ describe('DraftRow branch coverage', () => {
     });
   });
 
+  it.each([
+    ['checking', 'Checking payment status'], ['stalled', 'Payment status unknown'],
+    ['accepted', 'Payment accepted'], ['recorded', 'Payment recorded'], ['confirmed', 'Payment confirmed'],
+  ] as const)('hides repeat actions for a %s payment', (paymentStage, label) => {
+    renderRow({ paymentStage, status: 'signed', approvalStatus: 'approved' });
+    expect(screen.getByText(label)).toBeVisible();
+    expect(screen.queryByText('Ready to broadcast')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Resume/ })).toBeNull();
+    expect(screen.queryByTitle('Delete draft')).toBeNull();
+    expect(screen.queryByTitle('Upload signed PSBT')).toBeNull();
+  });
+
+  it('does not describe an expired signed draft as ready', () => {
+    expirationInfo = { urgency: 'expired', text: 'Expired now', diffMs: -1 };
+    expired = true;
+    renderRow({ status: 'signed', approvalStatus: 'approved' });
+    expect(screen.queryByText('Ready to broadcast')).toBeNull();
+  });
+
   describe('approval status', () => {
     it.each([
       ['pending', 'Awaiting approval'],

@@ -37,7 +37,23 @@ import {
 import { recordNotificationTelemetry } from './telemetry';
 import { controlledCaptureObservations } from '../supportPackage/capture';
 
+import type { BroadcastAlert } from '../../repositories/broadcastNotificationRepository';
+
 const log = createLogger('NOTIFY:DISPATCH');
+
+/** A failed queue add can have reached Redis. Retry the stable job ID
+ * instead of racing an inline delivery against an uncertain enqueue. */
+export async function handoffBroadcastAlert(alert: BroadcastAlert): Promise<boolean> {
+  const { walletId, txid, type, amount, feeSats } = alert;
+  const queued = await queueTransactionNotification({
+    walletId, txid, type, amount: amount.toString(), feeSats: feeSats?.toString() ?? null,
+  });
+  if (queued.outcome === 'resolved') return true;
+  if (queued.failureClass !== 'redis_unavailable') return false;
+  const summary = await deliverInlineTransactionNotifications(walletId, [{ txid, type, amount, feeSats }]);
+  // Retrying a partial delivery would duplicate the successful channels.
+  return ['accepted', 'no_recipients', 'partial'].includes(summary.outcome);
+}
 
 export async function dispatchTransactionNotifications(
   walletId: string,

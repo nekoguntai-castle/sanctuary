@@ -132,6 +132,8 @@ import {
   maintenanceJobs,
 } from '../../../src/jobs/definitions/maintenance';
 import { approvalService } from '../../../src/services/vaultPolicy/approvalService';
+vi.mock('../../../src/services/notifications/broadcastOutbox', () => ({ drainBroadcastAlerts: vi.fn() }));
+import { drainBroadcastAlerts } from '../../../src/services/notifications/broadcastOutbox';
 import { reconcileSigningIntentBroadcasts } from '../../../src/services/bitcoin/signingIntent/broadcastReconciliation';
 
 function sqlFromCall(call: any[]): string {
@@ -804,7 +806,8 @@ describe('Maintenance job definitions behavior', () => {
     await expect(reconcileSigningIntentBroadcastsJob.handler(createMockJob({}), execution))
       .resolves.toEqual({ examined: 2, completed: 1 });
     expect(reconcileSigningIntentBroadcasts).toHaveBeenCalledOnce();
-    expect(execution.throwIfAborted).toHaveBeenCalledTimes(2);
+    expect(drainBroadcastAlerts).toHaveBeenCalledOnce();
+    expect(execution.throwIfAborted).toHaveBeenCalledTimes(3);
   });
 
   it('expires overdue approval requests with abort checks around the sweep', async () => {

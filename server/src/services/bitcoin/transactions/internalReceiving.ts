@@ -19,6 +19,7 @@ interface ParsedOutput {
 }
 
 export interface InternalReceivingOutcome {
+  transactionId: string;
   status: 'created' | 'existing';
   walletId: string;
   amount: number;
@@ -125,7 +126,7 @@ const persistReceivingTransaction = async (
     outputCount: outputs.length,
     amount,
   });
-  return { status, walletId, amount, address: outputs[0].address };
+  return { transactionId: transaction.id, status, walletId, amount, address: outputs[0].address };
 };
 
 export async function createInternalReceivingTransactions(

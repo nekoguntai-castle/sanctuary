@@ -17,6 +17,7 @@ import { approvalService } from '../../services/vaultPolicy/approvalService';
 import { getErrorMessage } from '../../utils/errors';
 import { createLogger } from '../../utils/logger';
 import { scheduledBackupJob } from './scheduledBackup';
+import { drainBroadcastAlerts } from '../../services/notifications/broadcastOutbox';
 import { reconcileSigningIntentBroadcasts } from '../../services/bitcoin/signingIntent/broadcastReconciliation';
 
 export { scheduledBackupJob } from './scheduledBackup';
@@ -29,6 +30,8 @@ export const reconcileSigningIntentBroadcastsJob: JobDefinition<Record<string, n
   handler: async (_job, execution) => {
     execution?.throwIfAborted();
     const result = await reconcileSigningIntentBroadcasts();
+    execution?.throwIfAborted();
+    await drainBroadcastAlerts();
     execution?.throwIfAborted();
     return result;
   },

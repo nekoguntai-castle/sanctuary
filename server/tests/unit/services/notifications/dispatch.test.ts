@@ -54,6 +54,7 @@ vi.mock('../../../../src/services/supportPackage/capture', () => ({
 }));
 
 import {
+  handoffBroadcastAlert,
   dispatchTransactionNotifications,
   dispatchDraftNotification,
 } from '../../../../src/services/notifications/dispatch';
@@ -76,6 +77,37 @@ const draftFixture = {
   feeRate: 10,
   label: 'rent',
 };
+
+describe('handoffBroadcastAlert', () => {
+  const alert = { ...transactionFixture, walletId: 'wallet' };
+  beforeEach(() => vi.clearAllMocks());
+
+  it('hands off string amounts to the queue without inline duplication', async () => {
+    mockDispatcher.queueTransactionNotification.mockResolvedValueOnce({ outcome: 'resolved' });
+    expect(await handoffBroadcastAlert(alert)).toBe(true);
+    expect(mockDispatcher.queueTransactionNotification).toHaveBeenCalledWith({
+      ...alert, amount: '1000', feeSats: '250',
+    });
+    expect(mockNotificationService.notifyNewTransactions).not.toHaveBeenCalled();
+  });
+
+  it('does not race an uncertain add against inline dispatch', async () => {
+    mockDispatcher.queueTransactionNotification.mockResolvedValueOnce({ outcome: 'failed', failureClass: 'queue_add_failed' });
+    expect(await handoffBroadcastAlert({ ...alert, feeSats: null })).toBe(false);
+    expect(mockDispatcher.queueTransactionNotification).toHaveBeenCalledWith(expect.objectContaining({ feeSats: null }));
+    expect(mockNotificationService.notifyNewTransactions).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['accepted', true], ['partial', true], ['no_recipients', true],
+    ['ambiguous', false], ['rejected', false], ['not_registered', false],
+  ])('handles inline %s when Redis is offline', async (outcome, resolved) => {
+    mockDispatcher.queueTransactionNotification.mockResolvedValueOnce({ outcome: 'failed', failureClass: 'redis_unavailable' });
+    mockNotificationService.notifyNewTransactions.mockResolvedValueOnce([{ outcome, success: resolved, usersNotified: 0 }]);
+    expect(await handoffBroadcastAlert(alert)).toBe(resolved);
+    expect(mockNotificationService.notifyNewTransactions).toHaveBeenCalledWith('wallet', [transactionFixture]);
+  });
+});
 
 describe('dispatchTransactionNotifications', () => {
   beforeEach(() => {
