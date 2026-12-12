@@ -4,6 +4,7 @@
  * OpenAPI path definitions for gateway-relevant transaction endpoints.
  */
 
+import { PENDING_PAYMENT_STAGES, PENDING_PAYMENT_PAGE_SIZE } from '@sanctuary/shared/constants/drafts';
 import { browserOrBearerAuth as bearerAuth } from '../security';
 
 const walletIdParameter = {
@@ -98,9 +99,13 @@ export const transactionPaths = {
   '/wallets/{walletId}/broadcasts/unresolved': {
     get: {
       tags: ['Transactions'],
-      summary: 'List the 20 newest unresolved broadcasts for a wallet the user can view',
+      summary: 'List unresolved payments by newest signing intent first',
       security: bearerAuth,
-      parameters: [walletIdParameter],
+      parameters: [walletIdParameter, {
+        name: 'before', in: 'query', required: false,
+        description: 'Pass nextCursor from the preceding page to see older unresolved payments.',
+        schema: { type: 'string', maxLength: 142 },
+      }],
       responses: {
         200: {
           description: 'Accepted awaits local recording. Checking and stalled have uncertain outcomes.',
@@ -109,19 +114,23 @@ export const transactionPaths = {
             required: ['items', 'hasMore'],
             properties: {
               hasMore: { type: 'boolean' },
+              nextCursor: { type: 'string' },
               items: {
-                type: 'array', maxItems: 20,
+                type: 'array', maxItems: PENDING_PAYMENT_PAGE_SIZE,
                 items: {
                   type: 'object', required: ['txid', 'status'],
                   properties: {
                     txid: { type: 'string', pattern: '^[a-fA-F0-9]{64}$' },
-                    status: { type: 'string', enum: ['accepted', 'checking', 'stalled'] },
+                    status: { type: 'string', enum: [...PENDING_PAYMENT_STAGES] },
+                    lastAttemptAt: { type: 'string', format: 'date-time' },
+                    acceptedAt: { type: 'string', format: 'date-time' },
                   },
                 },
               },
             },
           } } },
         },
+        400: apiErrorResponse,
         401: apiErrorResponse,
         403: apiErrorResponse,
         404: apiErrorResponse,

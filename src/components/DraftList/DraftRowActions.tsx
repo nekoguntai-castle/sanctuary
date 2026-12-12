@@ -1,3 +1,4 @@
+import { isSubmittedDraft } from '@sanctuary/shared/constants/drafts';
 import React from 'react';
 import {
   AlertCircle,
@@ -139,7 +140,7 @@ export const DraftRowActions: React.FC<DraftRowActionsProps> = ({
   onDownloadPsbt,
   onUploadPsbt,
   onSetDeleteConfirm,
-}) => draft.paymentStage ? (
+}) => isSubmittedDraft(draft) ? (
   <span className="text-sm text-sanctuary-500">Check wallet activity before sending again.</span>
 ) : (
   <div className="flex flex-col gap-2">

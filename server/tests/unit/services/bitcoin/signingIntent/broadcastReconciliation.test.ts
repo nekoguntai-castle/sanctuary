@@ -117,20 +117,25 @@ describe('signing intent broadcast reconciliation', () => {
   });
 
   it('projects only wallet-scoped in-flight outcomes, with a bounded overflow indicator', async () => {
-    const row = { broadcastTxid: 'a'.repeat(64), broadcastState: 'unknown', broadcastAttemptCount: 59 };
+    const row = { id: 'end', createdAt: new Date(123), broadcastLastAttemptAt: new Date(234), broadcastTxid: 'a'.repeat(64), broadcastState: 'unknown', broadcastAttemptCount: 59 };
     mocks.unresolved.mockResolvedValueOnce([
-      { ...row, broadcastState: 'accepted' },
+      { ...row, broadcastState: 'accepted', broadcastAcceptedAt: new Date(345) },
       { ...row, broadcastState: 'claimed', broadcastAttemptCount: 60 },
       { ...row, broadcastAttemptCount: 60 },
       ...Array(18).fill(row),
     ]);
     const result = await getUnresolvedBroadcasts('wallet');
-    expect(mocks.unresolved).toHaveBeenCalledWith('wallet', 21);
+    expect(mocks.unresolved).toHaveBeenCalledWith('wallet', 21, undefined);
+    expect(result.nextCursor).toBe('123:end');
+    expect(result.items[0]).toMatchObject({
+      lastAttemptAt: new Date(234).toISOString(), acceptedAt: new Date(345).toISOString(),
+    });
     expect(result.hasMore).toBe(true);
     expect(result.items).toHaveLength(20);
     expect(result.items.slice(0, 4).map(item => item.status)).toEqual(['accepted', 'checking', 'stalled', 'checking']);
     mocks.unresolved.mockResolvedValueOnce(Array(20).fill(row));
-    expect((await getUnresolvedBroadcasts('wallet')).hasMore).toBe(false);
+    expect((await getUnresolvedBroadcasts('wallet', result.nextCursor)).nextCursor).toBeUndefined();
+    expect(mocks.unresolved).toHaveBeenLastCalledWith('wallet', 21, { id: 'end', createdAt: new Date(123) });
   });
 
 

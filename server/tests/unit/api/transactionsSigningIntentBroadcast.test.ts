@@ -153,7 +153,10 @@ describe('transaction signing-intent broadcast route', () => {
     expect(response.status).toBe(200);
     expect(response.headers['cache-control']).toBe('no-store');
     expect(response.body).toEqual(status);
-    expect(mocks.getUnresolvedBroadcasts).toHaveBeenCalledWith('wallet-2');
+    expect(mocks.getUnresolvedBroadcasts).toHaveBeenCalledWith('wallet-2', undefined);
+    const bad = await request(app).get('/api/v1/wallets/wallet-2/broadcasts/unresolved?before=bad');
+    expect(bad.status).toBe(400);
+    expect(mocks.getUnresolvedBroadcasts).toHaveBeenCalledTimes(1);
     expect(mocks.broadcastAndSave).not.toHaveBeenCalled();
   });
 

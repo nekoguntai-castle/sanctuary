@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { BroadcastRecovery } from '../../../src/components/WalletDetail/BroadcastRecovery';
 import { getUnresolvedBroadcasts } from '../../../src/api/transactions/broadcastStatus';
@@ -77,6 +77,42 @@ it('renders a single page without the overflow notice', async () => {
   await act(async () => { render(<BroadcastRecovery walletId="wallet" />); });
   expect(screen.getByText(txid)).toBeVisible();
   expect(screen.queryByText(/20 newest/)).toBeNull();
+});
+
+it('follows a stable boundary, retains the previous page on failure and returns to newest', async () => {
+  const at = '2026-12-01T01:02:03.000Z';
+  const first = { hasMore: true, nextCursor: '123:end', items: [
+    { txid, status: 'accepted' as const, acceptedAt: at },
+  ] };
+  const older = { hasMore: false, items: [
+    { txid: 'b'.repeat(64), status: 'stalled' as const, lastAttemptAt: at },
+  ] };
+  list.mockResolvedValueOnce(first).mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce(older).mockResolvedValueOnce(empty).mockResolvedValueOnce(first);
+  await act(async () => { render(<BroadcastRecovery walletId="wallet" />); });
+  const click = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
+  expect(screen.getByText(/Accepted $/i, { normalizer: value => value })).toBeVisible();
+  await click('Older payments');
+  expect(screen.getByText(txid)).toBeVisible();
+  expect(screen.getByText(/last known/)).toBeVisible();
+  await click('Older payments');
+  expect(list).toHaveBeenLastCalledWith('wallet', expect.any(AbortSignal), '123:end');
+  expect(screen.getByText(/Last attempt/)).toBeVisible();
+  expect(screen.queryByText(txid)).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(15_000));
+  expect(list).toHaveBeenLastCalledWith('wallet', expect.any(AbortSignal), '123:end');
+  expect(screen.getByText(/No older/)).toBeVisible();
+  await click('Newest payments');
+  expect(list).toHaveBeenLastCalledWith('wallet', expect.any(AbortSignal), undefined);
+  expect(screen.getByText(txid)).toBeVisible();
+});
+
+it('allows an immediate manual status check after a failed initial lookup', async () => {
+  list.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(empty);
+  await act(async () => { render(<BroadcastRecovery walletId="wallet" />); });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Refresh status' })); });
+  expect(screen.queryByRole('status')).toBeNull();
+  expect(list).toHaveBeenCalledTimes(2);
 });
 
 it('cancels outstanding work when the wallet closes', async () => {

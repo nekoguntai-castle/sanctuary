@@ -10,7 +10,7 @@ import {
   ShieldX,
   type LucideIcon,
 } from 'lucide-react';
-import { isBroadcastApproved } from '@sanctuary/shared/constants/drafts';
+import { isBroadcastApproved, isSubmittedDraft } from '@sanctuary/shared/constants/drafts';
 import type { DraftTransaction } from '../../api/drafts';
 import type { ExpirationInfo } from './types';
 import {
@@ -66,9 +66,6 @@ function DraftStatusBadge({
   quorum,
   expirationInfo,
 }: DraftStatusBadgesProps) {
-  if (draft.paymentStage) {
-    return <span className={statusBadgeBase}>{paymentLabels[draft.paymentStage]}</span>;
-  }
   if (draft.status === 'unsigned') {
     return (
       <span className={`${statusBadgeBase} bg-sanctuary-100 text-sanctuary-600 dark:bg-sanctuary-800 dark:text-sanctuary-400`}>
@@ -150,7 +147,9 @@ export const DraftStatusBadges: React.FC<DraftStatusBadgesProps> = ({
   draft,
   quorum,
   expirationInfo,
-}) => (
+}) => isSubmittedDraft(draft) ? (
+  <span className={statusBadgeBase}>{draft.paymentStage ? paymentLabels[draft.paymentStage] : 'Payment submitted'}</span>
+) : (
   <>
     <DraftStatusBadge draft={draft} quorum={quorum} expirationInfo={expirationInfo} />
     <DraftApprovalBadge draft={draft} />

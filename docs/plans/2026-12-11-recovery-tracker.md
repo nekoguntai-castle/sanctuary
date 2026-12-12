@@ -16,7 +16,7 @@ Baseline commit `00a8fa347` · [Audit and design decisions](2026-12-11-greenfiel
 | EVT-2 | High | Verified locally | Versioned internal accounting separates debit, external outputs, fee and peer contribution. Preserve existing socket fields. |
 | REC-3 | Medium | Verified locally | Ran current and legacy Receive components against the opposite status handler over loopback with fixture authentication and configuration. Chrome decoded the displayed QR and matched the address and clipboard in both directions. |
 | ARCH-1 | Medium | Verified locally | Split format dispatch and network selection from the transactional writer. Both import cycles removed. Retained existing import validation and transaction boundaries. |
-| PROD-1 | Medium | Verified locally | Updated maturity claims and [capability matrix](../reference/wallet-capabilities.md). Added wallet-scoped pending status with automatic refresh for up to 20 recent unresolved broadcasts. |
+| PROD-1 | Medium | Verified locally | Updated maturity claims and [capability matrix](../reference/wallet-capabilities.md). Added wallet-scoped pending status with automatic refresh, recovery timestamps and stable pages of 20 unresolved broadcasts. Verified paging in PostgreSQL after the boundary payment was recorded. |
 | ENV-3 | Medium | Partial | Clean installs, Prisma generation, frontend builds, signer capability tests and a Docker frontend builder comparison passed. The frontend, server and gateway Docker builder stages passed. Node 26 still needs runtime image, CI runner and emulator qualification before changing the pins. |
 
 ## Follow-up validation on 11 December 2026

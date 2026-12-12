@@ -7,8 +7,15 @@ import {
   DRAFT_LIFECYCLE_STATUS_VALUES,
   isBroadcastApproved,
   isDraftExpired,
+  isSubmittedDraft,
 } from '../../shared/constants/drafts';
 import { MOBILE_DRAFT_STATUS_VALUES } from '../../shared/schemas/mobileApiRequests';
+
+it('keeps archived and in-flight drafts out of the signing queue', () => {
+  expect(isSubmittedDraft({ status: 'broadcasted' })).toBe(true);
+  expect(isSubmittedDraft({ status: 'signed', paymentStage: 'checking' })).toBe(true);
+  expect(isSubmittedDraft({ status: 'signed' })).toBe(false);
+});
 
 describe('draft constants', () => {
   it('uses one actionable draft status tuple for shared and mobile schemas', () => {

@@ -130,6 +130,14 @@ describe('DraftRow branch coverage', () => {
     });
   });
 
+  it('shows retained drafts without an intent as submitted and suppresses obsolete approval and expiry reminders', () => {
+    renderRow({ status: 'broadcasted', approvalStatus: 'pending', expiresAt: '2000-01-01T00:00:00Z' });
+    expect(screen.getByText('Payment submitted')).toBeVisible();
+    expect(screen.queryByText('Awaiting approval')).toBeNull();
+    expect(screen.queryByText('Expired')).toBeNull();
+    expect(screen.queryByTitle('Delete draft')).toBeNull();
+  });
+
   it.each([
     ['checking', 'Checking payment status'], ['stalled', 'Payment status unknown'],
     ['accepted', 'Payment accepted'], ['recorded', 'Payment recorded'], ['confirmed', 'Payment confirmed'],

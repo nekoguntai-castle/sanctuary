@@ -1,3 +1,4 @@
+import { PendingPaymentCursor } from '@sanctuary/shared/schemas/transactionResponses';
 import { Router, type Request } from 'express';
 import { ACTIONABLE_DRAFT_STATUS_VALUES, isBroadcastApproved, isDraftExpired } from '@sanctuary/shared/constants/drafts';
 import { canonicalSegwitAddressCase } from '@sanctuary/shared/utils/bitcoin';
@@ -578,7 +579,9 @@ const handlePsbtBroadcast = async (
 
 router.get('/wallets/:walletId/broadcasts/unresolved', requireWalletAccess('view'), asyncHandler(async (req, res) => {
   res.set('Cache-Control', 'no-store');
-  res.json(await getUnresolvedBroadcasts(req.walletId!));
+  const cursor = PendingPaymentCursor.optional().safeParse(req.query.before);
+  if (!cursor.success) throw new InvalidInputError('Invalid payment cursor', 'before');
+  res.json(await getUnresolvedBroadcasts(req.walletId!, cursor.data));
 }));
 
 router.post('/wallets/:walletId/transactions/broadcast', requireWalletAccess('edit'), asyncHandler(async (req, res) => {

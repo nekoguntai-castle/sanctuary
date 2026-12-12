@@ -349,6 +349,7 @@ describe("SendTransactionPage branch coverage", () => {
 
   it.each([
     [{ paymentStage: 'checking' }, /already submitted/],
+    [{ status: 'broadcasted' }, /already submitted/],
     [{ expiresAt: '2000-01-01T00:00:00Z' }, /has expired/],
     [{ id: 'other' }, /could not be verified/],
     [{ walletId: 'other' }, /could not be verified/],

@@ -74,9 +74,18 @@ describe('transactionSigningIntentRepository', () => {
         walletId: 'wallet', broadcastState: { in: ['accepted', 'claimed', 'unknown'] },
         broadcastTxid: { not: null },
       },
-      select: { broadcastTxid: true, broadcastState: true, broadcastAttemptCount: true },
+      select: {
+        id: true, createdAt: true, broadcastTxid: true, broadcastState: true, broadcastAttemptCount: true,
+        broadcastLastAttemptAt: true, broadcastAcceptedAt: true,
+      },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: 21,
+    });
+    const createdAt = new Date();
+    await listUnresolvedBroadcasts('wallet', 21, { createdAt, id: 'end' });
+    expect(mocks.findMany.mock.calls[1][0].where).toMatchObject({
+      walletId: 'wallet',
+      OR: [{ createdAt: { lt: createdAt } }, { createdAt, id: { lt: 'end' } }],
     });
   });
 

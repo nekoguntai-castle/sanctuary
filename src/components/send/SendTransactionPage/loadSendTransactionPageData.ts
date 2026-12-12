@@ -1,3 +1,4 @@
+import { isSubmittedDraft } from '@sanctuary/shared/constants/drafts';
 import * as bitcoinApi from '../../../api/bitcoin';
 import * as devicesApi from '../../../api/devices';
 import type { BitcoinDashboardNetwork } from '../../../api/bitcoin';
@@ -41,7 +42,7 @@ async function loadResumableDraft(walletId: string, reference: Pick<DraftTransac
   if (draftData.walletId !== walletId || draftData.id !== reference.id) {
     throw new Error('The requested draft could not be verified.');
   }
-  if (draftData.paymentStage) {
+  if (isSubmittedDraft(draftData)) {
     throw new Error('This payment was already submitted. Check wallet activity before sending again.');
   }
   if (draftData.expiresAt && Date.parse(draftData.expiresAt) <= Date.now()) {

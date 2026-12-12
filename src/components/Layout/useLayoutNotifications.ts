@@ -1,3 +1,4 @@
+import { isSubmittedDraft } from '@sanctuary/shared/constants/drafts';
 import { useEffect } from 'react';
 import {
   type CreateNotificationInput,
@@ -54,7 +55,7 @@ const syncWalletDraftNotification = async (
   isCurrent: () => boolean,
 ) => {
   try {
-    const drafts = (await getDrafts(wallet.id)).filter(draft => !draft.paymentStage);
+    const drafts = (await getDrafts(wallet.id)).filter(draft => !isSubmittedDraft(draft));
     if (!isCurrent()) return;
 
     if (drafts.length > 0) {

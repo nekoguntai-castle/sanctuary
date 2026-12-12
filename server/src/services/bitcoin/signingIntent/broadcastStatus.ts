@@ -4,7 +4,7 @@ import {
   MAX_RECONCILE_ATTEMPTS,
 } from '../../../repositories/transactionSigningIntentRepository';
 
-import type { DraftPaymentStage } from '@sanctuary/shared/constants/drafts';
+import { PENDING_PAYMENT_PAGE_SIZE as DISPLAY_LIMIT, type DraftPaymentStage } from '@sanctuary/shared/constants/drafts';
 import type { DraftTransaction } from '../../../generated/prisma/client';
 
 function pendingStage(row: { broadcastState: string; broadcastAttemptCount: number }) {
@@ -35,15 +35,20 @@ export async function withPaymentStages(
   });
 }
 
-const DISPLAY_LIMIT = 20;
-
-export async function getUnresolvedBroadcasts(walletId: string) {
-  const rows = await listUnresolvedBroadcasts(walletId, DISPLAY_LIMIT + 1);
+export async function getUnresolvedBroadcasts(walletId: string, cursor?: string) {
+  const [timestamp, id] = cursor?.split(':') ?? [];
+  const before = cursor ? { createdAt: new Date(Number(timestamp)), id } : undefined;
+  const rows = await listUnresolvedBroadcasts(walletId, DISPLAY_LIMIT + 1, before);
+  const last = rows[DISPLAY_LIMIT - 1];
+  const hasMore = rows.length > DISPLAY_LIMIT;
   return {
-    hasMore: rows.length > DISPLAY_LIMIT,
+    hasMore,
+    nextCursor: hasMore ? last.createdAt.getTime() + ':' + last.id : undefined,
     items: rows.slice(0, DISPLAY_LIMIT).map(row => ({
       txid: row.broadcastTxid,
       status: pendingStage(row),
+      lastAttemptAt: row.broadcastLastAttemptAt?.toISOString(),
+      acceptedAt: row.broadcastAcceptedAt?.toISOString(),
     })),
   };
 }

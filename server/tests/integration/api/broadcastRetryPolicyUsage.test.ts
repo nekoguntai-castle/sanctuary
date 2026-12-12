@@ -153,6 +153,31 @@ describeIfDatabase('broadcast retry policy usage (real PolicyUsageWindow)', () =
     expect(await db.transaction.count({ where: { walletId: wallet.id } })).toBe(0);
   });
 
+  it('keeps older payments reachable after a tied page boundary reconciles', async () => {
+    const { db, wallet, intent } = await seed();
+    const url = '/api/v1/wallets/' + wallet.id + '/broadcasts/unresolved';
+    const rows = Array.from({ length: 21 }, (_, i) => ({
+      id: 'page-' + String(i).padStart(2, '0'), walletId: wallet.id, createdByUserId: intent.createdByUserId,
+      network: 'testnet3', source: 'standard', snapshot: {}, snapshotDigest: digest,
+      unsignedPsbtBase64: 'cHNi', unsignedPsbtSha256: 'c'.repeat(64), expiresAt: intent.expiresAt,
+      consumedAt: intent.createdAt, broadcastRawTx: '00', broadcastMetadata: {},
+      createdAt: intent.createdAt, broadcastState: 'accepted', broadcastAcceptedAt: intent.createdAt,
+      broadcastTxid: i.toString(16).padStart(64, '0'),
+    }));
+    await db.transactionSigningIntent.createMany({ data: rows });
+    const first = await request(app).get(url);
+    expect(first.body.items).toHaveLength(20);
+    const before = first.body.nextCursor;
+    await db.transactionSigningIntent.update({ where: { id: rows[1].id }, data: { broadcastState: 'complete', broadcastCompletedAt: new Date() } });
+    const older = await request(app).get(url).query({ before });
+    expect(older.body).toEqual({ hasMore: false, items: [{
+      txid: rows[0].broadcastTxid, status: 'accepted', acceptedAt: intent.createdAt.toISOString(),
+    }] });
+    expect((await request(app).get('/api/v1/wallets/another-wallet/broadcasts/unresolved')
+      .query({ before })).body).toEqual({ hasMore: false, items: [] });
+    expect(mocks.broadcastTransaction).not.toHaveBeenCalled();
+  });
+
   it('limits recovery data to this wallet and excludes signing material and terminal rows', async () => {
     const { db, wallet, intent } = await seed();
     const list = (id: string) => request(app).get(`/api/v1/wallets/${id}/broadcasts/unresolved`);
@@ -176,7 +201,7 @@ describeIfDatabase('broadcast retry policy usage (real PolicyUsageWindow)', () =
     mocks.broadcastTransaction.mockRejectedValueOnce(new Error('Broadcast outcome is unknown: connection lost'));
     expect((await broadcast()).status).toBe(500);
     const pending = await request(app).get(`/api/v1/wallets/${wallet.id}/broadcasts/unresolved`);
-    expect(pending.body).toEqual({ items: [{ txid, status: 'checking' }], hasMore: false });
+    expect(pending.body).toEqual({ items: [{ txid, status: 'checking', lastAttemptAt: expect.any(String) }], hasMore: false });
     await expect(db.transactionSigningIntent.findUnique({ where: { id: intent.id } }))
       .resolves.toMatchObject({ broadcastState: 'unknown', broadcastTxid: txid });
 

@@ -511,14 +511,21 @@ export const deferAcceptedReconciliation = (id: string, now: Date) =>
   });
 
 /** Read only the fields required for wallet recovery. Never return signing material. */
-export const listUnresolvedBroadcasts = (walletId: string, take: number) =>
+export const listUnresolvedBroadcasts = (walletId: string, take: number, before?: { createdAt: Date; id: string }) =>
   prisma.transactionSigningIntent.findMany({
     where: {
       walletId,
+      ...(before && { OR: [
+        { createdAt: { lt: before.createdAt } },
+        { createdAt: before.createdAt, id: { lt: before.id } },
+      ] }),
       broadcastState: { in: ['accepted', 'claimed', 'unknown'] },
       broadcastTxid: { not: null },
     },
-    select: { broadcastTxid: true, broadcastState: true, broadcastAttemptCount: true },
+    select: {
+      id: true, createdAt: true, broadcastTxid: true, broadcastState: true, broadcastAttemptCount: true,
+      broadcastLastAttemptAt: true, broadcastAcceptedAt: true,
+    },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     take,
   });

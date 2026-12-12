@@ -6,11 +6,18 @@ export const DRAFT_LIFECYCLE_STATUS_VALUES = [
 ] as const;
 
 /** Read-only payment progress. Signature and approval status remain independent. */
-export const DRAFT_PAYMENT_STAGES = ['checking', 'stalled', 'accepted', 'recorded', 'confirmed'] as const;
+export const PENDING_PAYMENT_STAGES = ['checking', 'stalled', 'accepted'] as const;
+export const DRAFT_PAYMENT_STAGES = [...PENDING_PAYMENT_STAGES, 'recorded', 'confirmed'] as const;
+export const PENDING_PAYMENT_PAGE_SIZE = 20;
 export type DraftPaymentStage = (typeof DRAFT_PAYMENT_STAGES)[number];
 
 export type DraftStatus = typeof ACTIONABLE_DRAFT_STATUS_VALUES[number];
 export type DraftLifecycleStatus = typeof DRAFT_LIFECYCLE_STATUS_VALUES[number];
+
+/** A retained record may predate signing intents and have no payment stage. */
+export function isSubmittedDraft(draft: { status: DraftLifecycleStatus; paymentStage?: DraftPaymentStage }): boolean {
+  return draft.status === BROADCASTED_DRAFT_STATUS || draft.paymentStage !== undefined;
+}
 
 /**
  * Vault approval state of a draft (`draft_transactions.approvalStatus`).

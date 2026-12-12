@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { PsbtSigningContextSchema } from './psbtSigningContext';
-import { DRAFT_LIFECYCLE_STATUS_VALUES, DRAFT_PAYMENT_STAGES } from '../constants/drafts';
+import { DRAFT_LIFECYCLE_STATUS_VALUES, DRAFT_PAYMENT_STAGES, PENDING_PAYMENT_STAGES, PENDING_PAYMENT_PAGE_SIZE } from '../constants/drafts';
 
 /**
  * Runtime shapes for the responses a user signs against.
@@ -91,6 +91,19 @@ export const DraftTransactionSchema = z.looseObject({
   // Read by `.length` to count signatures against the quorum; a missing array
   // would throw, and a wrong one would misreport how far along a draft is.
   signedDeviceIds: z.array(z.string()),
+});
+
+// Stable boundary even when the last payment on a page finishes reconciling.
+export const PendingPaymentCursor = z.string().regex(/^\d{1,13}:[a-zA-Z0-9_-]{1,128}$/);
+export const PendingPaymentsSchema = z.object({
+  hasMore: z.boolean(),
+  nextCursor: PendingPaymentCursor.optional(),
+  items: z.array(z.object({
+    txid: z.string().regex(/^[a-f0-9]{64}$/i),
+    status: z.enum(PENDING_PAYMENT_STAGES),
+    lastAttemptAt: z.iso.datetime().optional(),
+    acceptedAt: z.iso.datetime().optional(),
+  })).max(PENDING_PAYMENT_PAGE_SIZE),
 });
 
 export const DraftTransactionsResponseSchema = z.array(DraftTransactionSchema);

@@ -257,7 +257,7 @@ describe('useLayoutNotifications draft sync ownership', () => {
     const actions = createActions();
     vi.mocked(getDrafts)
       .mockResolvedValueOnce([{ id: 'd1' }, { id: 'd2' }, { paymentStage: 'accepted' }] as never)
-      .mockResolvedValueOnce([{ paymentStage: 'checking' }, { paymentStage: 'confirmed' }] as never);
+      .mockResolvedValueOnce([{ paymentStage: 'checking' }, { paymentStage: 'confirmed' }, { status: 'broadcasted' }] as never);
 
     await syncDraftNotifications([walletA, walletB], actions);
 
