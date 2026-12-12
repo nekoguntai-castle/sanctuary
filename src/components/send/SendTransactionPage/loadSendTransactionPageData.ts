@@ -35,6 +35,24 @@ function getMempoolNetwork(walletNetwork: Wallet['network']): BitcoinDashboardNe
   return walletNetwork;
 }
 
+// A second tab may have submitted the payment since the browser saved this route.
+async function loadResumableDraft(walletId: string, reference: Pick<DraftTransaction, 'id' | 'replacesTxid'>) {
+  const draftData = await getDraft(walletId, reference.id);
+  if (draftData.walletId !== walletId || draftData.id !== reference.id) {
+    throw new Error('The requested draft could not be verified.');
+  }
+  if (draftData.paymentStage) {
+    throw new Error('This payment was already submitted. Check wallet activity before sending again.');
+  }
+  if (draftData.expiresAt && Date.parse(draftData.expiresAt) <= Date.now()) {
+    throw new Error('This draft has expired. Return to the wallet to review your drafts.');
+  }
+  if (draftData.isRBF && reference.replacesTxid) {
+    return { ...draftData, replacesTxid: reference.replacesTxid };
+  }
+  return draftData;
+}
+
 export async function loadSendTransactionPageData({
   draftData: reference,
   preSelectedUTXOs,
@@ -48,25 +66,7 @@ export async function loadSendTransactionPageData({
     return { kind: 'readOnly' };
   }
 
-  // Browser history can survive a submission in another tab. Only the server
-  // can supply the current signing artifact and payment state.
-  let draftData: DraftTransaction | undefined;
-  if (reference) {
-    draftData = await getDraft(walletId, reference.id);
-    if (draftData.walletId !== walletId || draftData.id !== reference.id) {
-      throw new Error('The requested draft could not be verified.');
-    }
-    if (draftData.paymentStage) {
-      throw new Error('This payment was already submitted. Check wallet activity before sending again.');
-    }
-    if (draftData.expiresAt && Date.parse(draftData.expiresAt) <= Date.now()) {
-      throw new Error('This draft has expired. Return to the wallet to review your drafts.');
-    }
-    if (draftData.isRBF && reference.replacesTxid) {
-      draftData = { ...draftData, replacesTxid: reference.replacesTxid };
-    }
-  }
-
+  const draftData = reference ? await loadResumableDraft(walletId, reference) : undefined;
   const wallet = formatWallet(apiWallet, userId);
   const walletNetwork = apiWallet.network ?? 'mainnet';
   const mempoolNetwork = getMempoolNetwork(apiWallet.network);

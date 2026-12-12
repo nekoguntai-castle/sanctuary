@@ -34,7 +34,6 @@ const wizardMockHelpers = vi.hoisted(() => ({
 
   getInitialStateValues(initialState: any) {
     return [
-      ["replacement", initialState?.replacesTxid ?? ""],
       ["tx-type", initialState?.transactionType ?? ""],
       ["selected-utxos", (initialState?.selectedUTXOs ?? []).join(",")],
       ["show-coin-control", String(!!initialState?.showCoinControl)],
@@ -100,6 +99,7 @@ vi.mock("../../../src/components/send/SendTransactionWizard", () => ({
 
     return (
       <div data-testid="wizard">
+        <span data-testid="replacement">{props.initialState?.replacesTxid}</span>
         {values.map(([testId, value]) => (
           <span key={testId} data-testid={testId}>
             {value}

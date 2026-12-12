@@ -1072,6 +1072,7 @@ n_src_components_send__collapsed-->n_shared_utils_bitcoin_ts
 n_src_components_send__collapsed-->n_shared_utils_errors_ts
 n_src_components_send__collapsed-->n_src_api_bitcoin_ts
 n_src_components_send__collapsed-->n_src_api_devices_ts
+n_src_components_send__collapsed-->n_src_api_drafts_ts
 n_src_components_send__collapsed-->n_src_api_transactions__collapsed
 n_src_components_send__collapsed-->n_src_api_wallets_ts
 n_src_components_send__collapsed-->n_src_app_feeTiers_ts
