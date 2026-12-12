@@ -42,7 +42,7 @@ export interface SendTransactionPageController extends LoadedSendTransactionPage
 }
 
 export interface SendTransactionRouteState {
-  draft?: DraftTransaction;
+  draft?: Pick<DraftTransaction, 'id' | 'replacesTxid'>;
   preSelected?: string[];
 }
 

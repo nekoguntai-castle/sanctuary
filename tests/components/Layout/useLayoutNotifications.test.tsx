@@ -256,8 +256,8 @@ describe('useLayoutNotifications draft sync ownership', () => {
   it('preserves exported syncDraftNotifications default behavior when current', async () => {
     const actions = createActions();
     vi.mocked(getDrafts)
-      .mockResolvedValueOnce([{ id: 'd1' }, { id: 'd2' }] as never)
-      .mockResolvedValueOnce([]);
+      .mockResolvedValueOnce([{ id: 'd1' }, { id: 'd2' }, { paymentStage: 'accepted' }] as never)
+      .mockResolvedValueOnce([{ paymentStage: 'checking' }, { paymentStage: 'confirmed' }] as never);
 
     await syncDraftNotifications([walletA, walletB], actions);
 
@@ -265,7 +265,7 @@ describe('useLayoutNotifications draft sync ownership', () => {
       type: 'pending_drafts',
       scopeId: 'wallet-a',
       title: '2 pending drafts',
-      message: 'Alice Vault: Resume or broadcast',
+      message: 'Alice Vault: Review pending drafts',
     }));
     expect(actions.removeNotificationsByType).toHaveBeenCalledWith('pending_drafts', 'wallet-b');
   });

@@ -42,7 +42,6 @@ import {
   currentApplicationVersion,
   currentHardwareEvidenceSourceManifest,
   currentPackageLockSha256,
-  hardwareEvidenceSourceManifestSha256,
   type HardwareEvidenceVerificationContext,
 } from "../../../helpers/hardwareSignedEvidenceProvenance";
 import {
@@ -279,10 +278,8 @@ let cachedAppVersion: string | null = null;
 function getCachedVendorManifest(vendor: HardwareSignedPsbtVector["vendor"]) {
   let cached = CACHED_SOURCE_MANIFESTS.get(vendor);
   if (!cached) {
-    cached = {
-      entries: currentHardwareEvidenceSourceManifest(vendor),
-      sha256: hardwareEvidenceSourceManifestSha256(vendor),
-    };
+    const entries = currentHardwareEvidenceSourceManifest(vendor);
+    cached = { entries, sha256: hash(JSON.stringify(entries)) };
     CACHED_SOURCE_MANIFESTS.set(vendor, cached);
   }
   return {
@@ -796,7 +793,9 @@ function malformedTaprootVector(): HardwareSignedPsbtVector {
   });
 }
 
-describe("Hardware-signed PSBT fixture replay harness", () => {
+// Intake independently walks and hashes the source tree for each replay.
+// Several negative controls perform multiple replays in a single test.
+describe("Hardware-signed PSBT fixture replay harness", { timeout: 30_000 }, () => {
   it("binds Ledger Taproot signatures to the tweaked P2TR output key", () => {
     const internal = Buffer.alloc(32, 7);
     const output = Buffer.alloc(32, 8);

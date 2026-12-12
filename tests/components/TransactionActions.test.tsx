@@ -596,7 +596,7 @@ describe('TransactionActions', () => {
           enableRBF: false,
         }));
         expect(mockNavigate).toHaveBeenCalledWith('/wallets/wallet-1/send', {
-          state: { draft: { id: 'draft-1', psbtBase64: 'cHNidP8...' } },
+          state: { draft: { id: 'draft-1' } },
         });
       });
       expect(screen.queryByText(/CPFP transaction created/)).not.toBeInTheDocument();

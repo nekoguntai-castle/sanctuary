@@ -174,7 +174,7 @@ export async function renderMobileDrawerNotificationsRemainInline(page: Page, da
   await page.locator('[data-testid="mobile-sidebar-panel"] [title="Notifications"]').click();
   await expect(dialog).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Notifications' })).toBeVisible();
-  const mainnetDraft = page.getByText('Render Main Wallet: Resume or broadcast').locator('xpath=../../..');
+  const mainnetDraft = page.getByText('Render Main Wallet: Review pending drafts').locator('xpath=../../..');
   await expect(page.getByRole('heading', { name: 'Notifications', includeHidden: true })).toHaveCount(1);
   await mainnetDraft.getByRole('button', { name: 'View Drafts' }).click();
   await expect(page).toHaveURL(/#\/wallets\/wallet-mainnet-1$/);

@@ -1,3 +1,5 @@
+import { getDraft } from '../../../src/api/drafts';
+vi.mock('../../../src/api/drafts', () => ({ getDraft: vi.fn() }));
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -32,6 +34,7 @@ const wizardMockHelpers = vi.hoisted(() => ({
 
   getInitialStateValues(initialState: any) {
     return [
+      ["replacement", initialState?.replacesTxid ?? ""],
       ["tx-type", initialState?.transactionType ?? ""],
       ["selected-utxos", (initialState?.selectedUTXOs ?? []).join(",")],
       ["show-coin-control", String(!!initialState?.showCoinControl)],
@@ -256,7 +259,8 @@ describe("SendTransactionPage branch coverage", () => {
       updatedAt: new Date().toISOString(),
     };
 
-    renderPage({ draft });
+    vi.mocked(getDraft).mockResolvedValueOnce(draft as never);
+    renderPage({ draft: { id: draft.id } });
 
     await waitFor(() => {
       expect(screen.getByTestId("wizard")).toBeInTheDocument();
@@ -326,7 +330,8 @@ describe("SendTransactionPage branch coverage", () => {
       updatedAt: new Date().toISOString(),
     };
 
-    renderPage({ draft });
+    vi.mocked(getDraft).mockResolvedValueOnce(draft as never);
+    renderPage({ draft: { id: draft.id } });
 
     await waitFor(() => {
       expect(screen.getByTestId("wizard")).toBeInTheDocument();
@@ -340,6 +345,18 @@ describe("SendTransactionPage branch coverage", () => {
     expect(showInfoMock).toHaveBeenCalledWith(
       "1 UTXOs are no longer available",
     );
+  });
+
+  it.each([
+    [{ paymentStage: 'checking' }, /already submitted/],
+    [{ expiresAt: '2000-01-01T00:00:00Z' }, /has expired/],
+    [{ id: 'other' }, /could not be verified/],
+    [{ walletId: 'other' }, /could not be verified/],
+  ] as const)('prevents stale draft resume for %o', async (change, message) => {
+    vi.mocked(getDraft).mockResolvedValueOnce({ id: 'draft', walletId: 'wallet-1', ...change } as never);
+    renderPage({ draft: { id: 'draft' } });
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.queryByTestId('wizard')).toBeNull();
   });
 
   it("covers RBF draft branch that preserves selected UTXOs without availability filtering", async () => {
@@ -368,7 +385,9 @@ describe("SendTransactionPage branch coverage", () => {
       updatedAt: new Date().toISOString(),
     };
 
-    renderPage({ draft });
+    vi.mocked(getDraft).mockResolvedValueOnce(draft as never);
+    renderPage({ draft: { id: draft.id, replacesTxid: 'original' } });
+    expect(await screen.findByTestId('replacement')).toHaveTextContent('original');
 
     await waitFor(() => {
       expect(screen.getByTestId("wizard")).toBeInTheDocument();
@@ -514,7 +533,8 @@ describe("SendTransactionPage branch coverage", () => {
       updatedAt: new Date().toISOString(),
     };
 
-    renderPage({ draft });
+    vi.mocked(getDraft).mockResolvedValueOnce(draft as never);
+    renderPage({ draft: { id: draft.id } });
 
     await waitFor(() => {
       expect(screen.getByTestId("wizard")).toBeInTheDocument();

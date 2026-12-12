@@ -109,8 +109,7 @@ export function useTransactionActions({
       if (!actions.isCurrent(token)) return;
       // `replacesTxid` is structural RBF linkage for the eventual broadcast
       // request; it is not part of the draft-creation schema, so it is
-      // stripped before posting and reattached to the client-held draft
-      // object that travels through router state.
+      // stripped before posting and passed alongside the ID in router state.
       const { replacesTxid, ...createDraftRequest } = rbfDraftRequest({
         originalLabel: originalTx.label,
         rbfStatus,
@@ -122,7 +121,7 @@ export function useTransactionActions({
       // Accepted server drafts remain saved; only their current UI may navigate.
       if (!actions.isCurrent(token)) return;
       setShowRBFModal(false);
-      navigate(`/wallets/${walletId}/send`, { state: { draft: { ...draft, replacesTxid } } });
+      navigate(`/wallets/${walletId}/send`, { state: { draft: { id: draft.id, replacesTxid } } });
       if (actions.isCurrent(token)) onActionComplete?.();
     } catch (err) {
       if (!actions.isCurrent(token)) return;
@@ -153,7 +152,7 @@ export function useTransactionActions({
       // Accepted server drafts remain saved; only their current UI may navigate.
       if (!actions.isCurrent(token)) return;
       setShowCPFPModal(false);
-      navigate(`/wallets/${walletId}/send`, { state: { draft } });
+      navigate(`/wallets/${walletId}/send`, { state: { draft: { id: draft.id } } });
       if (actions.isCurrent(token)) onActionComplete?.();
     } catch (err) {
       if (!actions.isCurrent(token)) return;

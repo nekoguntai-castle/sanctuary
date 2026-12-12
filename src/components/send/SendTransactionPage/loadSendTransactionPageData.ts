@@ -1,7 +1,7 @@
 import * as bitcoinApi from '../../../api/bitcoin';
 import * as devicesApi from '../../../api/devices';
 import type { BitcoinDashboardNetwork } from '../../../api/bitcoin';
-import type { DraftTransaction } from '../../../api/drafts';
+import { getDraft, type DraftTransaction } from '../../../api/drafts';
 import * as transactionsApi from '../../../api/transactions';
 import * as walletsApi from '../../../api/wallets';
 import type { Device, Wallet } from '../../../types';
@@ -22,7 +22,7 @@ import type { SendTransactionLoadResult } from './types';
 const log = createLogger('SendTxPage');
 
 interface LoadSendTransactionPageDataParams {
-  draftData?: DraftTransaction;
+  draftData?: Pick<DraftTransaction, 'id' | 'replacesTxid'>;
   preSelectedUTXOs?: string[];
   showInfo: (message: string) => void;
   userId: string;
@@ -36,7 +36,7 @@ function getMempoolNetwork(walletNetwork: Wallet['network']): BitcoinDashboardNe
 }
 
 export async function loadSendTransactionPageData({
-  draftData,
+  draftData: reference,
   preSelectedUTXOs,
   showInfo,
   userId,
@@ -46,6 +46,25 @@ export async function loadSendTransactionPageData({
 
   if (!canEditWallet(apiWallet)) {
     return { kind: 'readOnly' };
+  }
+
+  // Browser history can survive a submission in another tab. Only the server
+  // can supply the current signing artifact and payment state.
+  let draftData: DraftTransaction | undefined;
+  if (reference) {
+    draftData = await getDraft(walletId, reference.id);
+    if (draftData.walletId !== walletId || draftData.id !== reference.id) {
+      throw new Error('The requested draft could not be verified.');
+    }
+    if (draftData.paymentStage) {
+      throw new Error('This payment was already submitted. Check wallet activity before sending again.');
+    }
+    if (draftData.expiresAt && Date.parse(draftData.expiresAt) <= Date.now()) {
+      throw new Error('This draft has expired. Return to the wallet to review your drafts.');
+    }
+    if (draftData.isRBF && reference.replacesTxid) {
+      draftData = { ...draftData, replacesTxid: reference.replacesTxid };
+    }
   }
 
   const wallet = formatWallet(apiWallet, userId);
@@ -66,7 +85,6 @@ export async function loadSendTransactionPageData({
 
   logWalletAddressResult(walletAddresses);
   logDeviceFiltering(walletId, allDevices, devices);
-  logDraftLoad(draftData);
 
   return {
     kind: 'loaded',
@@ -126,20 +144,5 @@ function logDeviceFiltering(walletId: string, allDevices: Device[], matchedDevic
       type: device.type,
       label: device.label,
     })),
-  });
-}
-
-function logDraftLoad(draftData?: DraftTransaction) {
-  if (!draftData) return;
-
-  const unsignedPsbtToUse = draftData.signedPsbtBase64 || draftData.psbtBase64;
-  log.info('Loading draft data:', {
-    draftId: draftData.id,
-    hasPsbtBase64: !!draftData.psbtBase64,
-    hasSignedPsbtBase64: !!draftData.signedPsbtBase64,
-    outputCount: draftData.outputs?.length ?? 1,
-    psbtLength: unsignedPsbtToUse?.length,
-    psbtPreview: `${unsignedPsbtToUse?.substring(0, 30)}...`,
-    recipient: `${draftData.recipient?.substring(0, 20)}...`,
   });
 }

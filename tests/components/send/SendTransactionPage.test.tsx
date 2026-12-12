@@ -2,6 +2,8 @@
  * Tests for SendTransactionPage component
  */
 
+import { getDraft } from '../../../src/api/drafts';
+vi.mock('../../../src/api/drafts', () => ({ getDraft: vi.fn() }));
 import { render,screen,waitFor } from '@testing-library/react';
 import { MemoryRouter,Route,Routes } from 'react-router-dom';
 import { beforeEach,describe,expect,it,vi } from 'vitest';
@@ -467,7 +469,7 @@ describe('SendTransactionPage', () => {
   });
 
   describe('draft loading', () => {
-    it('loads draft from location state', async () => {
+    it('loads the latest draft even when browser history has a stale fee', async () => {
       const draftData = {
         id: 'draft-1',
         walletId: 'wallet-1',
@@ -493,8 +495,9 @@ describe('SendTransactionPage', () => {
         updatedAt: new Date().toISOString(),
       };
 
+      vi.mocked(getDraft).mockResolvedValueOnce(draftData as never);
       render(
-        <MemoryRouter initialEntries={[{ pathname: '/wallets/wallet-1/send', state: { draft: draftData } }]}>
+        <MemoryRouter initialEntries={[{ pathname: '/wallets/wallet-1/send', state: { draft: { ...draftData, fee: 99 } } }]}>
           <Routes>
             <Route path="/wallets/:id/send" element={<SendTransactionPage />} />
           </Routes>
@@ -506,6 +509,7 @@ describe('SendTransactionPage', () => {
       });
 
       expect(screen.getByTestId('wizard-initial-step')).toHaveTextContent('review');
+      expect(getDraft).toHaveBeenCalledWith('wallet-1', 'draft-1');
       expect(screen.getByTestId('wizard-draft-id')).toHaveTextContent('draft-1');
       expect(screen.getByTestId('wizard-draft-fee')).toHaveTextContent('1000');
     });

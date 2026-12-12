@@ -123,11 +123,40 @@ export function useDraftListController({
     void loadDrafts();
   }, [walletId]);
 
+  // A second tab can submit or sign while this list is idle. Refresh quietly
+  // so returning from a file picker never unmounts the upload control.
+  useEffect(() => {
+    if (loading || displayError) return;
+    let active = true;
+    let fetching = false;
+    const refresh = async () => {
+      if (fetching) return;
+      fetching = true;
+      try {
+        const next = await getDrafts(walletId);
+        if (active && draftsRef.current === drafts) {
+          applyDrafts(next);
+          onDraftsChange?.(next.length);
+        }
+      } catch {
+        // Resume independently verifies the current draft before showing it.
+        log.warn('Could not refresh draft payment status');
+      } finally {
+        fetching = false;
+      }
+    };
+    window.addEventListener('focus', refresh);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', refresh);
+    };
+  }, [applyDrafts, displayError, drafts, loading, onDraftsChange, walletId]);
+
   const handleResume = React.useCallback((draft: DraftTransaction) => {
     if (onResume) {
       onResume(draft);
     } else {
-      navigate(`/wallets/${walletId}/send`, { state: { draft } });
+      navigate(`/wallets/${walletId}/send`, { state: { draft: { id: draft.id } } });
     }
   }, [navigate, onResume, walletId]);
 

@@ -54,7 +54,7 @@ const syncWalletDraftNotification = async (
   isCurrent: () => boolean,
 ) => {
   try {
-    const drafts = await getDrafts(wallet.id);
+    const drafts = (await getDrafts(wallet.id)).filter(draft => !draft.paymentStage);
     if (!isCurrent()) return;
 
     if (drafts.length > 0) {
@@ -64,7 +64,7 @@ const syncWalletDraftNotification = async (
         scopeId: wallet.id,
         severity: 'warning',
         title: `${drafts.length} pending draft${drafts.length > 1 ? 's' : ''}`,
-        message: `${wallet.name}: Resume or broadcast`,
+        message: `${wallet.name}: Review pending drafts`,
         count: drafts.length,
         actionUrl: `/wallets/${wallet.id}`,
         actionLabel: 'View Drafts',
