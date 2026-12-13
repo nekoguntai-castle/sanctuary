@@ -66,6 +66,19 @@ baseline and at least 95% observer availability.
 
 ### Wallet-sync persistence replay policy
 
+Migrations and the replay seal: `scripts/perf/wallet-sync-persistence-manifest.json`
+pins two migration-tree digests. `rc10MigrationTreeSha256` is the tree inside the
+immutable RC10 negative-control image and never changes. `migrationTreeSha256`
+is the candidate's tree. A pull request that adds a migration must, in the same
+pull request, append the migration directory name to `postRc10Migrations` and
+update `migrationTreeSha256`. The controller and
+`server/tests/unit/prisma/replayManifestMigrationPin.test.ts` reject a stale
+candidate pin and any tree that edits or removes an RC10-era migration. The
+controller also rejects a new migration that is not timestamped after the last
+timestamped RC10 migration ("Candidate migrations do not extend the RC10
+tree"). Each subject applies its own tree to its own database, so the candidate
+schema may extend RC10's but may not diverge from it.
+
 The replay-image job requires at least two host CPUs, 4 GiB RAM, and 15 GiB
 free disk before building. It builds each RC10/RC11 subject once, exports a
 Docker-loadable OCI-layout archive containing `oci-layout`, `index.json`, and

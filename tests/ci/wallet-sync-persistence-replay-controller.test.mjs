@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRequire } from 'node:module';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
@@ -28,6 +28,9 @@ import {
   validateReceiptValidationTrace,
   validateLiveReceiptInvariants,
   validateArchitectureReceipts,
+  expectedImageMigrationDigest,
+  migrationDigest,
+  verifyMigrationPins,
   validateMaxArchitectureReceipts,
   validateProductionEvidenceReleaseReceipts,
   validatePhaseAndMutationTrace,
@@ -958,4 +961,40 @@ test('RC10 observation stops as soon as an authorized failure is fully evidenced
   ), false);
   assert.match(replayControllerSource,
     /shouldStopQualifiedRc10Observation\([\s\S]*docker', 'kill'[\s\S]*activeResourceIdentity\('compose_container', names\.worker\)/);
+});
+
+test('sealed manifest pins the checked-in migration tree and its RC10 baseline', function sealedMigrationPins() {
+  const sealed = JSON.parse(readFileSync(new URL('../../scripts/perf/wallet-sync-persistence-manifest.json', import.meta.url), 'utf8'));
+  assert.doesNotThrow(() => verifyMigrationPins(sealed, new URL('../../server/prisma/migrations', import.meta.url).pathname));
+  assert.equal(sealed.rc10MigrationTreeSha256, '6bb7b3e284e229778e0a0584b7f80be062c21d3237135b1e5daa79670ff62fd2');
+  assert.equal(expectedImageMigrationDigest('rc10', sealed), sealed.rc10MigrationTreeSha256);
+  assert.deepEqual(['rc11', 'other'].map(role => expectedImageMigrationDigest(role, sealed)), [sealed.migrationTreeSha256, undefined]);
+});
+
+test('migration pins accept additions after RC10 and reject every other change', function additiveMigrationPins() {
+  const root = mkdtempSync(join(tmpdir(), 'replay-migrations-'));
+  const add = (name, sql) => { mkdirSync(join(root, name), { recursive: true }); writeFileSync(join(root, name, 'migration.sql'), sql); };
+  add('20260101000000_first', 'CREATE TABLE a();');
+  add('manual_fix', 'SELECT 1;');
+  const rc10MigrationTreeSha256 = migrationDigest(root);
+  const seal = postRc10Migrations => ({ rc10MigrationTreeSha256, postRc10Migrations, migrationTreeSha256: migrationDigest(root) });
+  const added = '20260201000000_added';
+  assert.doesNotThrow(() => verifyMigrationPins(seal([]), root));
+  add(added, 'CREATE TABLE b();');
+  assert.throws(() => verifyMigrationPins({ ...seal([]), migrationTreeSha256: rc10MigrationTreeSha256 }, root), /Sealed manifest digest mismatch/);
+  assert.throws(() => verifyMigrationPins(seal([]), root), /do not extend the RC10 tree/);
+  assert.doesNotThrow(() => verifyMigrationPins(seal([added]), root));
+  assert.throws(() => verifyMigrationPins(seal([added, '20260301000000_absent']), root), /do not extend/);
+  assert.throws(() => verifyMigrationPins(seal([added, added]), root), /unique migration names/);
+  assert.throws(() => verifyMigrationPins(seal(undefined), root), /unique migration names/);
+  // An RC10-era migration may not be edited, even when the candidate pin is re-sealed.
+  add('20260101000000_first', 'CREATE TABLE changed();');
+  assert.throws(() => verifyMigrationPins(seal([added]), root), /do not extend/);
+  add('20260101000000_first', 'CREATE TABLE a();');
+  // A new migration may not be ordered before the RC10 baseline, nor be untimestamped.
+  add('20250101000000_early', 'CREATE TABLE c();');
+  assert.throws(() => verifyMigrationPins(seal([added, '20250101000000_early']), root), /do not extend/);
+  add('manual_late', 'SELECT 2;');
+  assert.throws(() => verifyMigrationPins(seal([added, '20250101000000_early', 'manual_late']), root), /do not extend/);
+  rmSync(root, { recursive: true, force: true });
 });

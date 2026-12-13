@@ -331,16 +331,42 @@ const run = (args, options = {}) => execFileSync(args[0], args.slice(1), {
 });
 const sha256File = path => createHash('sha256').update(readFileSync(path)).digest('hex');
 
-function migrationDigest(root) {
+/** Digest of a migration tree. `excluded` names top-level migrations to leave out. */
+export function migrationDigest(root, excluded = []) {
   const files = [];
-  const walk = directory => readdirSync(directory).sort().forEach(name => {
+  const walk = (directory, top) => readdirSync(directory).sort().forEach(name => {
+    if (top && excluded.includes(name)) return;
     const path = join(directory, name);
-    statSync(path).isDirectory() ? walk(path) : files.push(path);
+    statSync(path).isDirectory() ? walk(path, false) : files.push(path);
   });
-  walk(root);
+  walk(root, true);
   const hash = createHash('sha256');
   files.forEach(path => { hash.update(path.slice(root.length + 1)); hash.update('\0'); hash.update(readFileSync(path)); hash.update('\0'); });
   return hash.digest('hex');
+}
+
+/**
+ * RC10 is the immutable negative control, so its migration tree is pinned on
+ * its own. The candidate may add migrations after it, each named in the
+ * manifest, and may not change, remove, or insert before an RC10 migration.
+ */
+export function verifyMigrationPins(manifest, root, treeDigest = migrationDigest(root)) {
+  const added = manifest.postRc10Migrations;
+  if (!Array.isArray(added) || new Set(added).size !== added.length || added.some(name => typeof name !== 'string')) {
+    throw new Error('Sealed manifest postRc10Migrations must be a list of unique migration names');
+  }
+  if (treeDigest !== manifest.migrationTreeSha256) throw new Error('Sealed manifest digest mismatch');
+  const entries = readdirSync(root).filter(name => statSync(join(root, name)).isDirectory());
+  // Prisma applies timestamped migrations in name order.
+  const lastBaseline = entries.filter(name => /^\d/.test(name) && !added.includes(name)).sort().at(-1) ?? '';
+  const additive = added.every(name => /^\d{14}_/.test(name) && entries.includes(name) && name > lastBaseline)
+    && migrationDigest(root, added) === manifest.rc10MigrationTreeSha256;
+  if (!additive) throw new Error('Candidate migrations do not extend the RC10 tree');
+}
+
+export function expectedImageMigrationDigest(role, manifest) {
+  // An unknown role has no pin, so its image can never match.
+  return { rc10: manifest.rc10MigrationTreeSha256, rc11: manifest.migrationTreeSha256 }[role];
 }
 
 function imageMigrationDigest(image) {
@@ -990,20 +1016,21 @@ export async function main(argv = process.argv.slice(2)) {
   if (existsSync(options.evidenceDir) && readdirSync(options.evidenceDir).length) throw new Error('Evidence directory must be empty');
   mkdirSync(options.evidenceDir, { recursive: true });
   const manifest = JSON.parse(readFileSync(options.manifestPath, 'utf8'));
-  const local = { driverSha256: sha256File(DRIVER_PATH), driverHelperSha256: sha256File(DRIVER_HELPER_PATH), fixtureBuilderSha256: sha256File(FIXTURE_PATH), manifestSha256: sha256File(options.manifestPath), migrationTreeSha256: migrationDigest(resolve(REPO_ROOT, 'server/prisma/migrations')) };
+  const migrationRoot = resolve(REPO_ROOT, 'server/prisma/migrations');
+  const local = { driverSha256: sha256File(DRIVER_PATH), driverHelperSha256: sha256File(DRIVER_HELPER_PATH), fixtureBuilderSha256: sha256File(FIXTURE_PATH), manifestSha256: sha256File(options.manifestPath), migrationTreeSha256: migrationDigest(migrationRoot) };
   if (local.driverSha256 !== manifest.driverSha256
     || local.driverHelperSha256 !== manifest.driverHelperSha256
-    || local.fixtureBuilderSha256 !== manifest.fixtureBuilderSha256
-    || local.migrationTreeSha256 !== manifest.migrationTreeSha256) throw new Error('Sealed manifest digest mismatch');
+    || local.fixtureBuilderSha256 !== manifest.fixtureBuilderSha256) throw new Error('Sealed manifest digest mismatch');
+  verifyMigrationPins(manifest, migrationRoot, local.migrationTreeSha256);
   const subjects = options.mode === 'live'
     ? [{ role: 'rc10', mode: 'live', image: options.rc10Image, revision: options.rc10Revision }, { role: 'rc11', mode: 'live', image: options.rc11Image, revision: options.rc11Revision }]
     : [{ role: 'rc11', mode: 'max', image: options.rc11Image, revision: options.rc11Revision }];
   const identities = subjects.map(subject => {
     const lockBytes = run(['git', 'show', `${subject.revision}:config/container-image-lock.json`]);
     const lockSha = createHash('sha256').update(lockBytes).digest('hex');
-    return { ...verifyImage(subject.image, subject.revision, lockSha), migrationTreeSha256: imageMigrationDigest(subject.image) };
+    return { ...verifyImage(subject.image, subject.revision, lockSha), role: subject.role, migrationTreeSha256: imageMigrationDigest(subject.image) };
   });
-  if (identities.some(identity => identity.migrationTreeSha256 !== manifest.migrationTreeSha256)) throw new Error('Image migration digest mismatch');
+  if (identities.some(identity => identity.migrationTreeSha256 !== expectedImageMigrationDigest(identity.role, manifest))) throw new Error('Image migration digest mismatch');
   const seal = { schemaVersion: 1, preflight: preflight(), local, identities };
   writeFileSync(join(options.evidenceDir, 'sealed-identity-receipt.json'), `${JSON.stringify(seal, null, 2)}\n`);
   const results = [];

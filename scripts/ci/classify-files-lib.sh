@@ -207,7 +207,7 @@ is_backend_file() {
 # tests/ci/vitestRepoInputsClassified.test.ts.
 is_backend_vitest_input_file() {
   case "$1" in
-    config/hardware-physical-evidence-trust.json|config/jade-emulator-proof.json|config/jade-protocol-harness.json|scripts/verify-psbt/proof-manifest.json)
+    config/hardware-physical-evidence-trust.json|config/jade-emulator-proof.json|config/jade-protocol-harness.json|scripts/perf/wallet-sync-persistence-manifest.json|scripts/verify-psbt/proof-manifest.json)
       return 0
       ;;
   esac
