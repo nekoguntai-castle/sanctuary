@@ -312,6 +312,25 @@ describe('signing intent broadcast reconciliation', () => {
     expect(mocks.claimLookup).toHaveBeenCalledWith('intent-3', expect.any(Date));
   });
 
+  it('reports an accepted record with no usable artifact as an error once, then at debug', async () => {
+    const broken = { ...record('accepted'), id: 'intent-broken', broadcastRawTx: null };
+    const healthy = { ...record('accepted'), id: 'intent-flaky' };
+    mocks.list.mockResolvedValue([broken, healthy]);
+    mocks.persist.mockRejectedValue(new Error('database unavailable'));
+    const failed = 'Signing intent broadcast reconciliation failed';
+    const reports = (level: 'error' | 'debug', intentId: string) => mocks.log[level].mock.calls
+      .filter(([message, context]) => message === failed && context.intentId === intentId).length;
+
+    await reconcileSigningIntentBroadcasts();
+    await reconcileSigningIntentBroadcasts();
+
+    expect(reports('error', 'intent-broken')).toBe(1);
+    expect(reports('debug', 'intent-broken')).toBe(1);
+    // A failure that can heal keeps its error on every pass.
+    expect(reports('error', 'intent-flaky')).toBe(2);
+    expect(mocks.defer).toHaveBeenCalledWith('intent-broken', expect.any(Date));
+  });
+
   it('skips malformed durable records without touching the network', async () => {
     mocks.list.mockResolvedValue([{ ...record('unknown'), broadcastMetadata: null }]);
     await expect(reconcileSigningIntentBroadcasts()).resolves.toEqual({ examined: 1, completed: 0 });

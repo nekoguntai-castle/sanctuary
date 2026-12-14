@@ -1,10 +1,13 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { mockPrismaClient, resetPrismaMocks } from '../../../mocks/prisma';
 import { deliverBroadcastAlert, drainBroadcastAlerts } from '../../../../src/services/notifications/broadcastOutbox';
-import { stageBroadcastAlerts } from '../../../../src/repositories/broadcastNotificationRepository';
+import { broadcastAlertsExhausted } from '../../../../src/observability/metrics';
+import { getBroadcastAlertBacklog, stageBroadcastAlerts } from '../../../../src/repositories/broadcastNotificationRepository';
 import type { PrismaTxClient } from '../../../../src/models/prisma';
 
 const handoff = vi.hoisted(() => vi.fn());
+const outboxLog = vi.hoisted(() => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }));
+vi.mock('../../../../src/utils/logger', () => ({ createLogger: () => outboxLog }));
 vi.mock('../../../../src/models/prisma', () => ({ default: mockPrismaClient }));
 vi.mock('../../../../src/services/notifications/dispatch', () => ({ handoffBroadcastAlert: handoff }));
 
@@ -14,6 +17,11 @@ const alert = { transactionId: 'row', type: 'sent' as const, amount: 1000n, feeS
 beforeEach(() => {
   resetPrismaMocks();
   handoff.mockReset().mockResolvedValue(true);
+  outbox.count.mockResolvedValue(0);
+  outbox.updateMany.mockResolvedValue({ count: 1 });
+  outbox.deleteMany.mockResolvedValue({ count: 1 });
+  outboxLog.error.mockClear();
+  outboxLog.warn.mockClear();
 });
 
 it('stages only the new postings on the caller transaction', async () => {
@@ -58,6 +66,51 @@ it('retains an exhausted alert outside the automatic retry scan', async () => {
     failures: { increment: 1 }, leaseToken: null, availableAt: null,
   });
   expect(outbox.deleteMany).not.toHaveBeenCalled();
+});
+
+it('counts a lease its holder never settled as a failure before reading due alerts', async () => {
+  outbox.findMany.mockResolvedValue([]);
+  await drainBroadcastAlerts();
+  const [capped, released] = outbox.updateMany.mock.calls.map(([args]) => args);
+  const expired = { leaseToken: { not: null }, availableAt: { lte: expect.any(Date) } };
+  expect(capped).toEqual({
+    where: { ...expired, failures: { gte: 11 } },
+    data: { leaseToken: null, failures: { increment: 1 }, availableAt: null },
+  });
+  expect(released).toEqual({ where: expired, data: { leaseToken: null, failures: { increment: 1 } } });
+  expect(outbox.updateMany.mock.invocationCallOrder[1]).toBeLessThan(outbox.findMany.mock.invocationCallOrder[0]);
+  expect(outbox.findMany.mock.calls[0][0].where.availableAt.lte).toBe(released.where.availableAt.lte);
+});
+
+it('reports the exhausted backlog and logs leases abandoned at the cap', async () => {
+  outbox.findMany.mockResolvedValue([]);
+  outbox.updateMany.mockResolvedValueOnce({ count: 2 });
+  outbox.count.mockResolvedValueOnce(3);
+  await expect(drainBroadcastAlerts()).resolves.toEqual({ due: 0, exhausted: 3 });
+  expect(outbox.count).toHaveBeenCalledExactlyOnceWith({ where: { availableAt: null } });
+  expect((await broadcastAlertsExhausted.get()).values[0].value).toBe(3);
+  expect(outboxLog.error).toHaveBeenCalledExactlyOnceWith('Broadcast alert handoff exhausted', { abandonedLeases: 2 });
+
+  outbox.updateMany.mockResolvedValue({ count: 0 });
+  await drainBroadcastAlerts();
+  expect(outboxLog.error).toHaveBeenCalledOnce();
+});
+
+it('splits the backlog into pending and exhausted alerts', async () => {
+  outbox.count.mockResolvedValueOnce(5).mockResolvedValueOnce(2);
+  await expect(getBroadcastAlertBacklog()).resolves.toEqual({ pending: 3, exhausted: 2 });
+  expect(outbox.count).toHaveBeenNthCalledWith(1);
+  expect(outbox.count).toHaveBeenNthCalledWith(2, { where: { availableAt: null } });
+});
+
+it.each([true, false])('says so when a handoff outlives its lease (delivered %s)', async delivered => {
+  outbox.updateManyAndReturn.mockResolvedValueOnce([{ ...alert, failures: 11 }]);
+  handoff.mockResolvedValueOnce(delivered);
+  outbox.deleteMany.mockResolvedValueOnce({ count: 0 });
+  outbox.updateMany.mockResolvedValueOnce({ count: 0 });
+  await deliverBroadcastAlert(key);
+  expect(outboxLog.warn).toHaveBeenCalledExactlyOnceWith('Broadcast alert lease lost before settlement', { delivered });
+  expect(outboxLog.error).not.toHaveBeenCalled();
 });
 
 it('survives an unavailable database without handing off an unclaimed payment', async () => {

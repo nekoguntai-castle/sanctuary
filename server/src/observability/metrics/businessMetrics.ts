@@ -29,6 +29,15 @@ export const walletSyncDuration = new Histogram({
 });
 
 /**
+ * Broadcast alerts whose handoff retries are exhausted and need an operator.
+ */
+export const broadcastAlertsExhausted = new Gauge({
+  name: 'sanctuary_broadcast_alerts_exhausted',
+  help: 'Broadcast alert outbox rows retained after exhausting handoff retries',
+  registers: [registry],
+});
+
+/**
  * Transaction broadcast counter
  */
 export const transactionBroadcastsTotal = new Counter({

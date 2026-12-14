@@ -179,6 +179,12 @@ export function buildBaselineRecurringSchedules(
     ),
     defineSchedule(
       'maintenance',
+      'notifications:drain-broadcast-alerts',
+      {},
+      utcCron('* * * * *'),
+    ),
+    defineSchedule(
+      'maintenance',
       WEBHOOK_RECOVERY_JOB_NAME,
       {},
       utcCron('* * * * *'),

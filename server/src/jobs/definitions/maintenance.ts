@@ -31,11 +31,28 @@ export const reconcileSigningIntentBroadcastsJob: JobDefinition<Record<string, n
     execution?.throwIfAborted();
     const result = await reconcileSigningIntentBroadcasts();
     execution?.throwIfAborted();
-    await drainBroadcastAlerts();
-    execution?.throwIfAborted();
     return result;
   },
   options: { attempts: 3, backoff: { type: 'exponential', delay: 5000 } },
+};
+
+/**
+ * Runs apart from broadcast reconciliation so alerts for payments that are
+ * already posted do not wait on a failing reconciliation pass, and a failing
+ * drain does not rerun reconciliation. The next minute's run is the retry.
+ */
+export const drainBroadcastAlertsJob: JobDefinition<Record<string, never>, {
+  due: number;
+  exhausted: number;
+}> = {
+  name: 'notifications:drain-broadcast-alerts',
+  handler: async (_job, execution) => {
+    execution?.throwIfAborted();
+    const result = await drainBroadcastAlerts();
+    execution?.throwIfAborted();
+    return result;
+  },
+  options: { attempts: 1 },
 };
 
 const log = createLogger('JOB:MAINTENANCE');
@@ -515,5 +532,6 @@ export const maintenanceJobs = [
   monthlyCleanupJob,
   persistPriceFeesJob,
   reconcileSigningIntentBroadcastsJob,
+  drainBroadcastAlertsJob,
   scheduledBackupJob,
 ];

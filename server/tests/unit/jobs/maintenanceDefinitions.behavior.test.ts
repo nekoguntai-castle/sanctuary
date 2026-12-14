@@ -128,6 +128,7 @@ import {
   persistPriceFeesJob,
   scheduledBackupJob,
   reconcileSigningIntentBroadcastsJob,
+  drainBroadcastAlertsJob,
   expireApprovalRequestsJob,
   maintenanceJobs,
 } from '../../../src/jobs/definitions/maintenance';
@@ -795,7 +796,8 @@ describe('Maintenance job definitions behavior', () => {
       reconcileSigningIntentBroadcastsJob,
       expireApprovalRequestsJob,
     ]));
-    expect(maintenanceJobs).toHaveLength(12);
+    expect(maintenanceJobs).toContain(drainBroadcastAlertsJob);
+    expect(maintenanceJobs).toHaveLength(13);
   });
 
   it('runs signing-intent reconciliation with abort checks around the durable pass', async () => {
@@ -806,8 +808,25 @@ describe('Maintenance job definitions behavior', () => {
     await expect(reconcileSigningIntentBroadcastsJob.handler(createMockJob({}), execution))
       .resolves.toEqual({ examined: 2, completed: 1 });
     expect(reconcileSigningIntentBroadcasts).toHaveBeenCalledOnce();
-    expect(drainBroadcastAlerts).toHaveBeenCalledOnce();
-    expect(execution.throwIfAborted).toHaveBeenCalledTimes(3);
+    expect(drainBroadcastAlerts).not.toHaveBeenCalled();
+    expect(execution.throwIfAborted).toHaveBeenCalledTimes(2);
+  });
+
+  it('drains broadcast alerts in its own job, without retries of its own', async () => {
+    const execution: JobExecutionContext = {
+      signal: new AbortController().signal,
+      throwIfAborted: vi.fn(),
+    };
+    vi.mocked(reconcileSigningIntentBroadcasts).mockClear();
+    vi.mocked(drainBroadcastAlerts).mockResolvedValueOnce({ due: 3, exhausted: 1 });
+    await expect(drainBroadcastAlertsJob.handler(createMockJob({}), execution))
+      .resolves.toEqual({ due: 3, exhausted: 1 });
+    expect(reconcileSigningIntentBroadcasts).not.toHaveBeenCalled();
+    expect(execution.throwIfAborted).toHaveBeenCalledTimes(2);
+    expect(drainBroadcastAlertsJob.options).toEqual({ attempts: 1 });
+
+    vi.mocked(drainBroadcastAlerts).mockRejectedValueOnce(new Error('db down'));
+    await expect(drainBroadcastAlertsJob.handler(createMockJob({}))).rejects.toThrow('db down');
   });
 
   it('expires overdue approval requests with abort checks around the sweep', async () => {

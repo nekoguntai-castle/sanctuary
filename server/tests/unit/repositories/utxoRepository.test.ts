@@ -605,19 +605,6 @@ describe('UTXO Repository', () => {
         orderBy: { amount: 'desc' },
       });
     });
-
-    it('keeps payjoin eligibility at the receiver depth of one confirmation', async () => {
-      (prisma.uTXO.count as Mock).mockResolvedValue(0);
-
-      await utxoRepository.countEligibility('wallet-456');
-
-      expect(prisma.uTXO.count).toHaveBeenNthCalledWith(1, {
-        where: { walletId: 'wallet-456', spent: false, frozen: false, confirmations: { gte: 1 }, draftLock: null },
-      });
-      expect(prisma.uTXO.count).toHaveBeenNthCalledWith(4, {
-        where: { walletId: 'wallet-456', spent: false, confirmations: 0 },
-      });
-    });
   });
 
   describe('getConfirmedUnconfirmedBalance', () => {

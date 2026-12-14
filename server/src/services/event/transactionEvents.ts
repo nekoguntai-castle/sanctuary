@@ -5,7 +5,6 @@
  */
 
 import { eventBus } from '../../events/eventBus';
-import { broadcastAccounting } from '../bitcoin/transactions/broadcastAccounting';
 import { broadcastTransaction, broadcastConfirmation } from '../../websocket/broadcast';
 import { createLogger } from '../../utils/logger';
 import type { TransactionBroadcastResult, TransactionReceivedData, TransactionConfirmationData } from './types';
@@ -22,7 +21,6 @@ export function emitTransactionSent(data: TransactionBroadcastResult): void {
     amount: data.amount,
     fee: data.fee,
     recipients: data.recipients,
-    accounting: broadcastAccounting(data.type ?? 'sent', data.amount, data.fee, data.recipients),
   });
 
   // Also emit broadcast event with raw tx

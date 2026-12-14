@@ -17,6 +17,7 @@ export {
   walletSyncsTotal,
   walletSyncDuration,
   transactionBroadcastsTotal,
+  broadcastAlertsExhausted,
   activeWallets,
   activeUsers,
   authCsrfSessionStaleTotal,

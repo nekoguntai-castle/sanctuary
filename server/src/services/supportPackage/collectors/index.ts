@@ -43,6 +43,7 @@ import './container';
 import './agentWallets';
 import './aiIntelligence';
 import './backups';
+import './broadcastAlerts';
 import './devices';
 import './drafts';
 import './mcp';

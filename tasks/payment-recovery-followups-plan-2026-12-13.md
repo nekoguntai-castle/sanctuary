@@ -50,6 +50,17 @@ Acceptance: unit coverage stays at 100% for `tests/unit`; the new integration te
 
 Acceptance: no behaviour change visible to the UI or API other than the removed event field and the removed OpenAPI schema; server cycle baseline stays empty; e2e mock maps untouched (no endpoint added or removed).
 
+## Delivery record
+
+- PR A merged as #1576 (`7ab48dba9`) on 2026-12-13. Both replay lanes passed on the PR head.
+- PR B and PR C ship together in one pull request.
+- Differences from the text above, decided during implementation:
+  - B3: exhausted alerts are surfaced in three places instead of one: a new `broadcastAlerts` support-package collector, the `sanctuary_broadcast_alerts_exhausted` gauge, and an error log when an abandoned lease exhausts an alert.
+  - B2: the integration case was added to `payjoinBroadcastPersistence.integration.test.ts`, which is already registered, instead of a new file.
+  - C2: `payjoin.publicUrl` and `PAYJOIN_PUBLIC_URL` stay. Setup, the Tor compose file, the deployment-state manifest and install tests all name the variable, and it is the only configuration receiver support would need.
+  - C2: the legacy URI route keeps its address-safety check. Existing tests rely on it returning 403 before 503 for wallets that must not display an address.
+  - C3: not done. The claim that an expired draft with a stalled payment is removed with its locks was not verified by a test, so nothing was written to the docs.
+
 ## Order and effort
 
 | PR | Why this order | Rough size |

@@ -50,6 +50,7 @@ export {
   walletSyncsTotal,
   walletSyncDuration,
   transactionBroadcastsTotal,
+  broadcastAlertsExhausted,
   activeWallets,
   activeUsers,
   syncPollingModeTransitions,

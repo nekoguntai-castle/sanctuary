@@ -22,6 +22,7 @@ import {
   persistPriceFeesJob,
   scheduledBackupJob,
   reconcileSigningIntentBroadcastsJob,
+  drainBroadcastAlertsJob,
 } from '../../jobs/definitions/maintenance';
 
 // Type for handlers that accept any job data
@@ -148,6 +149,16 @@ export const maintenanceJobs: WorkerJobHandler<unknown, unknown>[] = [
     options: reconcileSigningIntentBroadcastsJob.options,
     lockOptions: {
       lockKey: () => `maintenance:${reconcileSigningIntentBroadcastsJob.name}`,
+      lockTtlMs: CLEANUP_LOCK_TTL_MS,
+    },
+  },
+  {
+    name: drainBroadcastAlertsJob.name,
+    queue: 'maintenance',
+    handler: drainBroadcastAlertsJob.handler as AnyJobHandler,
+    options: drainBroadcastAlertsJob.options,
+    lockOptions: {
+      lockKey: () => `maintenance:${drainBroadcastAlertsJob.name}`,
       lockTtlMs: CLEANUP_LOCK_TTL_MS,
     },
   },

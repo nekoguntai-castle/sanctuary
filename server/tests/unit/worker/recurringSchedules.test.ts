@@ -242,6 +242,7 @@ describe('recurring schedule contracts', () => {
       'maintenance:maintenance:monthly-cleanup',
       'maintenance:backup:scheduled',
       'maintenance:reconcile:signing-intent-broadcasts',
+      'maintenance:notifications:drain-broadcast-alerts',
       'maintenance:webhook:recover-due-deliveries',
     ]);
     expect(

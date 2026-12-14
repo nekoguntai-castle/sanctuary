@@ -31,15 +31,6 @@ export const payjoinSchemas = {
     },
     required: ['eligible', 'status', 'eligibleUtxoCount', 'totalUtxoCount', 'reason'],
   },
-  PayjoinUriResponse: {
-    type: 'object',
-    properties: {
-      uri: { type: 'string' },
-      address: { type: 'string' },
-      payjoinUrl: { type: 'string', format: 'uri' },
-    },
-    required: ['uri', 'address', 'payjoinUrl'],
-  },
   PayjoinParseUriRequest: {
     type: 'object',
     properties: {

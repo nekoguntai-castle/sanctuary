@@ -14,6 +14,9 @@ const mockJobs = vi.hoisted(() => ({
   reconcileSigningIntentBroadcastsJob: {
     name: 'reconcile:signing-intent-broadcasts', handler: vi.fn(), options: { attempts: 3 },
   },
+  drainBroadcastAlertsJob: {
+    name: 'notifications:drain-broadcast-alerts', handler: vi.fn(), options: { attempts: 1 },
+  },
   expireApprovalRequestsJob: { name: 'cleanup:expired-approvals', handler: vi.fn(), options: { attempts: 2 } },
 }));
 
@@ -41,6 +44,7 @@ const FORWARDED_MAINTENANCE_JOBS: Array<{
   { name: 'monthlyCleanup', definition: mockJobs.monthlyCleanupJob },
   { name: 'persist:price-fees', definition: mockJobs.persistPriceFeesJob },
   { name: 'reconcile:signing-intent-broadcasts', definition: mockJobs.reconcileSigningIntentBroadcastsJob },
+  { name: 'notifications:drain-broadcast-alerts', definition: mockJobs.drainBroadcastAlertsJob },
   { name: 'backup:scheduled', definition: mockJobs.scheduledBackupJob },
 ];
 
@@ -66,7 +70,7 @@ function expectForwardedMaintenanceJob(
 
 describe('worker maintenanceJobs', () => {
   it('exports all maintenance job handlers with queue and lock configuration', () => {
-    expect(maintenanceJobs).toHaveLength(12);
+    expect(maintenanceJobs).toHaveLength(13);
     expect(maintenanceJobs.map(j => j.name)).toEqual([
       'cleanupAuditLogs',
       'cleanupPriceData',
@@ -79,6 +83,7 @@ describe('worker maintenanceJobs', () => {
       'monthlyCleanup',
       'persist:price-fees',
       'reconcile:signing-intent-broadcasts',
+      'notifications:drain-broadcast-alerts',
       'backup:scheduled',
     ]);
     expect(maintenanceJobs.every(j => j.queue === 'maintenance')).toBe(true);
@@ -97,6 +102,7 @@ describe('worker maintenanceJobs', () => {
       'cleanupExpiredTokens',
       'persist:price-fees',
       'reconcile:signing-intent-broadcasts',
+      'notifications:drain-broadcast-alerts',
     ]) {
       const job = byName.get(name)!;
       expect(readLockKey(job)).toBe(`maintenance:${name}`);

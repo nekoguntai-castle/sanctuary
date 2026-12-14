@@ -196,49 +196,6 @@ export function isSpendableUtxo(
 }
 
 /**
- * Depth a coin needs before the payjoin receiver contributes it. This is the
- * receiver's own rule (`selectContributionUtxo` in services/payjoin/receiver.ts
- * asks for `minConfirmations: 1`), not the operator's spend threshold: BIP 78
- * lets a receiver add any confirmed coin, and eligibility must report what the
- * receiver will actually do.
- */
-const PAYJOIN_CONTRIBUTION_MIN_CONFIRMATIONS = 1;
-
-/**
- * Count UTXOs by eligibility categories for payjoin
- * Returns counts for: eligible, total, frozen, unconfirmed, locked
- */
-export async function countEligibility(walletId: string): Promise<{
-  eligible: number;
-  total: number;
-  frozen: number;
-  unconfirmed: number;
-  locked: number;
-}> {
-  const [eligible, total, frozen, unconfirmed, locked] = await Promise.all([
-    prisma.uTXO.count({
-      where: spendableUtxoWhere(walletId, {
-        threshold: PAYJOIN_CONTRIBUTION_MIN_CONFIRMATIONS,
-        excludeLocked: true,
-      }),
-    }),
-    prisma.uTXO.count({
-      where: { walletId, spent: false },
-    }),
-    prisma.uTXO.count({
-      where: { walletId, spent: false, frozen: true },
-    }),
-    prisma.uTXO.count({
-      where: { walletId, spent: false, ...UNCONFIRMED_UTXO_WHERE },
-    }),
-    prisma.uTXO.count({
-      where: { walletId, spent: false, draftLock: { isNot: null } },
-    }),
-  ]);
-  return { eligible, total, frozen, unconfirmed, locked };
-}
-
-/**
  * Find a UTXO by ID with wallet access check
  */
 export async function findByIdWithAccess(
@@ -905,7 +862,6 @@ export const utxoRepository = {
   deleteByWalletIds,
   countByWalletId,
   countUnspentUnfrozen,
-  countEligibility,
   findByIdWithAccess,
   findByIdWithWalletAccess,
   findWalletIdByUtxoId,

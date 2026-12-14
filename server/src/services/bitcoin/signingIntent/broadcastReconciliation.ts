@@ -27,6 +27,15 @@ import { BROADCAST_LEASE_MS, parseSigningIntentSource } from './types';
 const log = createLogger('BITCOIN:SIGNING_INTENT_RECONCILIATION');
 const CPFP_PARENT_CONFIRMED_ERROR = 'CPFP parent confirmed; child withheld';
 
+/** A row that cannot heal itself. Report it once per process, then quietly. */
+class MalformedAcceptedBroadcastError extends Error {
+  constructor() {
+    super('Accepted broadcast lacks a valid durable artifact');
+  }
+}
+// Holds one id per broken row, so it stays as small as that set of rows.
+const reportedMalformedIntents = new Set<string>();
+
 const parseMetadata = (value: Prisma.JsonValue | null): DurableBroadcastMetadata | null => {
   const parsed = DurableBroadcastMetadataSchema.safeParse(value);
   return parsed.success ? parsed.data : null;
@@ -43,7 +52,7 @@ const reconcileAccepted = async (record: {
   if (!record.broadcastTxid || !record.broadcastRawTx || !metadata) {
     // Use the same deferral path as a posting failure. Otherwise broken rows
     // can occupy every slot ahead of recoverable payments indefinitely.
-    throw new Error('Accepted broadcast lacks a valid durable artifact');
+    throw new MalformedAcceptedBroadcastError();
   }
   const persisted = await persistTransaction(record.walletId, record.broadcastTxid, record.broadcastRawTx, metadata, {
     signingIntentId: record.id,
@@ -235,7 +244,9 @@ export const reconcileSigningIntentBroadcasts = async (
         : await reconcileUncertain(record, now);
       if (done) completed += 1;
     } catch (error) {
-      log.error('Signing intent broadcast reconciliation failed', {
+      const repeated = error instanceof MalformedAcceptedBroadcastError && reportedMalformedIntents.has(record.id);
+      if (error instanceof MalformedAcceptedBroadcastError) reportedMalformedIntents.add(record.id);
+      log[repeated ? 'debug' : 'error']('Signing intent broadcast reconciliation failed', {
         intentId: record.id,
         txid: record.broadcastTxid,
         error: getErrorMessage(error),

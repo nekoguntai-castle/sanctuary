@@ -274,6 +274,33 @@ describeWithDb('Payjoin broadcast persistence integration', () => {
     expect(await prisma.broadcastNotification.count({ where: { transaction: { walletId } } })).toBe(0);
   });
 
+  it('counts an abandoned lease as a failed handoff and exhausts it at the cap', async () => {
+    const { txid, rawTx } = buildPayjoinTx();
+    const key = { txid, walletId };
+    const row = () => prisma.broadcastNotification.findFirstOrThrow({ where: { transaction: key } });
+    await persistTransaction(walletId, txid, rawTx, payjoinMetadata);
+    const abandoned = await claimBroadcastAlert(key, new Date());
+
+    // A live lease is left alone.
+    await drainBroadcastAlerts();
+    expect(await row()).toMatchObject({ failures: 0, leaseToken: abandoned!.leaseToken });
+    expect(mocks.notify).not.toHaveBeenCalled();
+
+    // Once it expires the holder is presumed dead: one failure, then a retry in the same pass.
+    await prisma.broadcastNotification.updateMany({ where: { transaction: key }, data: { availableAt: new Date(0) } });
+    mocks.notify.mockResolvedValueOnce(false);
+    await expect(drainBroadcastAlerts()).resolves.toEqual({ due: 1, exhausted: 0 });
+    expect(await row()).toMatchObject({ failures: 2, leaseToken: null });
+
+    // A holder that dies on its last allowed attempt leaves the row exhausted, not due.
+    await prisma.broadcastNotification.updateMany({
+      where: { transaction: key }, data: { availableAt: new Date(0), leaseToken: 'dead-worker', failures: 11 },
+    });
+    await expect(drainBroadcastAlerts()).resolves.toEqual({ due: 0, exhausted: 1 });
+    expect(await row()).toMatchObject({ failures: 12, leaseToken: null, availableAt: null });
+    expect(mocks.notify).toHaveBeenCalledOnce();
+  });
+
   it('recovers a committed payment after a crash before dispatch and fences stale workers', async () => {
     const { txid, rawTx } = buildPayjoinTx();
     const key = { txid, walletId };
