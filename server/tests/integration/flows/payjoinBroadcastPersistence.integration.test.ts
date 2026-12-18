@@ -313,8 +313,13 @@ describeWithDb('Payjoin broadcast persistence integration', () => {
     mocks.notify.mockResolvedValueOnce(false);
     await Promise.all([drainBroadcastAlerts(), deliverBroadcastAlert(key)]);
     expect(mocks.notify).toHaveBeenCalledOnce();
-    await settleBroadcastAlert(abandoned!.transactionId, abandoned!.leaseToken, 0, true);
-    expect(await prisma.broadcastNotification.findFirst({ where: { transaction: key } })).toMatchObject({ failures: 1, leaseToken: null });
+    // The race has two valid orders. If the drain releases the expired lease
+    // first, the abandoned holder counts as a failure before the failed
+    // handoff (2). If the direct delivery claims first, the drain finds no
+    // expired lease and only the failed handoff counts (1).
+    await expect(settleBroadcastAlert(abandoned!.transactionId, abandoned!.leaseToken, 0, true)).resolves.toBe(false);
+    expect(await prisma.broadcastNotification.findFirst({ where: { transaction: key } }))
+      .toMatchObject({ failures: expect.toBeOneOf([1, 2]), leaseToken: null });
     await drainBroadcastAlerts();
     expect(mocks.notify).toHaveBeenCalledOnce();
     await prisma.broadcastNotification.updateMany({ where: { transaction: key }, data: { availableAt: new Date(0) } });

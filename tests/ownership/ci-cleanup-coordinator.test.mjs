@@ -117,12 +117,20 @@ function ciEnvironment(runnerTemp, bin, runId, runAttempt = '1') {
   };
 }
 
-async function waitForFile(filePath) {
-  for (let attempt = 0; attempt < 500; attempt += 1) {
+// Same budget as the synchronous CLI calls above. The coordinator normally
+// reaches each marker in 2-4 s, so a 5 s budget timed out on the loaded full
+// scheduled quality run (quality.yml run 27109, job 327897). Pass the child to
+// fail at once, with its stderr, when it exits before writing the marker.
+async function waitForFile(filePath, { child, stderr = () => '', timeoutMs = 30_000 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
     if (existsSync(filePath)) return;
+    if (child && (child.exitCode !== null || child.signalCode !== null)) {
+      throw new Error(`exited (${child.exitCode ?? child.signalCode}) before writing ${filePath}\n${stderr()}`);
+    }
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
-  throw new Error(`timed out waiting for ${filePath}`);
+  throw new Error(`timed out waiting for ${filePath}\n${stderr()}`);
 }
 
 test('run coordinator preserves failing subject status after verified no-op evidence', () => {
@@ -545,7 +553,7 @@ test('run coordinator keeps INT handling through finish and preserves subject fa
         child.once('error', reject);
         child.once('close', resolve);
       });
-      await waitForFile(finishWindow);
+      await waitForFile(finishWindow, { child, stderr: () => stderr });
       process.kill(child.pid, 'SIGINT');
       assert.equal(await closed, fixture.expectedStatus, stderr);
       const outcome = JSON.parse(stdout);
