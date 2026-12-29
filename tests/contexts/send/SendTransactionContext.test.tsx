@@ -11,7 +11,6 @@ import { beforeEach,describe,expect,it,vi } from 'vitest';
 import {
 SendTransactionProvider,
 useSendTransaction,
-useSendTransactionDispatch,
 } from '../../../src/contexts/send/SendTransactionContext';
 import type { Device,FeeEstimate,UTXO,Wallet } from '../../../src/types';
 import { buildInitialState } from '../../../src/components/send/SendTransactionPage/sendTransactionPageHelpers';
@@ -132,18 +131,6 @@ function TestConsumer({ onMount }: { onMount?: (ctx: ReturnType<typeof useSendTr
       </button>
       <button data-testid="reset" onClick={ctx.reset}>Reset</button>
     </div>
-  );
-}
-
-function DispatchOnlyConsumer() {
-  const dispatch = useSendTransactionDispatch();
-  return (
-    <button
-      data-testid="dispatch-standard"
-      onClick={() => dispatch({ type: 'SET_TRANSACTION_TYPE', txType: 'standard' })}
-    >
-      Dispatch Standard
-    </button>
   );
 }
 
@@ -530,40 +517,6 @@ describe('SendTransactionContext', () => {
     });
   }
 
-  function registerDispatchHookTests(): void {
-    describe('useSendTransactionDispatch hook', () => {
-    it('throws when used outside provider', () => {
-      // Component that uses the hook without provider
-      const TestComponent = () => {
-        useSendTransactionDispatch();
-        return null;
-      };
-
-      // Suppress console.error for expected error
-      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-
-      expect(() => render(<TestComponent />)).toThrow(
-        'useSendTransactionDispatch must be used within a SendTransactionProvider'
-      );
-
-      consoleSpy.mockRestore();
-    });
-
-    it('returns dispatch function when used inside provider', async () => {
-      const user = userEvent.setup();
-      renderWithProvider(
-        <>
-          <TestConsumer />
-          <DispatchOnlyConsumer />
-        </>
-      );
-
-      await user.click(screen.getByTestId('dispatch-standard'));
-      expect(screen.getByTestId('tx-type')).toHaveTextContent('standard');
-    });
-    });
-  }
-
   function registerContextHookTests(): void {
     describe('useSendTransaction hook', () => {
     it('throws when used outside provider', () => {
@@ -739,7 +692,6 @@ describe('SendTransactionContext', () => {
   registerCoinControlTests();
   registerResetTests();
   registerDraftLoadingTests();
-  registerDispatchHookTests();
   registerContextHookTests();
   registerComputedValueTests();
   registerStepValidationTests();

@@ -128,9 +128,15 @@ export const registerAppNotificationSelectorsPanelContracts = () => {
           title: 'Drafts',
           count: 5,
         });
+        result.current.addNotification({
+          type: 'sync_error',
+          scope: 'wallet',
+          scopeId: 'w1',
+          title: 'Sync error',
+        });
       });
 
-      expect(result.current.getWalletCount('w1')).toBe(5);
+      expect(result.current.getWalletCount('w1')).toBe(6);
       expect(result.current.getWalletCount('w2')).toBe(0);
     });
 
@@ -144,9 +150,16 @@ export const registerAppNotificationSelectorsPanelContracts = () => {
           scopeId: 'd1',
           title: 'Error',
         });
+        result.current.addNotification({
+          type: 'backup_reminder',
+          scope: 'device',
+          scopeId: 'd1',
+          title: 'Backup',
+          count: 2,
+        });
       });
 
-      expect(result.current.getDeviceCount('d1')).toBe(1);
+      expect(result.current.getDeviceCount('d1')).toBe(3);
     });
 
     it('should return total count', () => {

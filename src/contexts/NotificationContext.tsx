@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useCallback, useRef, useEffect } from 'react';
+import React, { createContext, useContext, useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import { onTerminalLogout } from '../api/refresh';
 import { Notification, generateNotificationId } from '../components/NotificationToast';
 import { useOptionalUserId } from './UserContext';
@@ -101,15 +101,18 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
     setNotifications([]);
   }, []);
 
+  const value = useMemo(
+    () => ({
+      notifications,
+      addNotification,
+      removeNotification,
+      clearAll,
+    }),
+    [notifications, addNotification, removeNotification, clearAll]
+  );
+
   return (
-    <NotificationContext.Provider
-      value={{
-        notifications,
-        addNotification,
-        removeNotification,
-        clearAll,
-      }}
-    >
+    <NotificationContext.Provider value={value}>
       {children}
     </NotificationContext.Provider>
   );

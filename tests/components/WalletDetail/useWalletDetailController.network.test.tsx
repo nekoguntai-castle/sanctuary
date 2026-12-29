@@ -518,6 +518,30 @@ describe('useWalletDetailController network preference alignment', () => {
       expect(controllerState.clearAllFilters).toHaveBeenCalledTimes(2);
       expect(controllerState.setAiQueryFilter).toHaveBeenCalledTimes(2);
     });
+
+    it('resets sub-tab and danger-zone UI state when switching to a different wallet id', () => {
+      const view = renderHook(() => useWalletDetailController());
+
+      act(() => {
+        view.result.current.setAddressSubTab('change');
+        view.result.current.setAccessSubTab('transfers');
+        view.result.current.setSettingsSubTab('advanced');
+        view.result.current.setShowDangerZone(true);
+      });
+
+      expect(view.result.current.addressSubTab).toBe('change');
+      expect(view.result.current.accessSubTab).toBe('transfers');
+      expect(view.result.current.settingsSubTab).toBe('advanced');
+      expect(view.result.current.showDangerZone).toBe(true);
+
+      controllerState.routeId = 'wallet-2';
+      view.rerender();
+
+      expect(view.result.current.addressSubTab).toBe('receive');
+      expect(view.result.current.accessSubTab).toBe('ownership');
+      expect(view.result.current.settingsSubTab).toBe('general');
+      expect(view.result.current.showDangerZone).toBe(false);
+    });
   });
 
 });

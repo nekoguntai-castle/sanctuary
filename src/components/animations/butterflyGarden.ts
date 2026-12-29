@@ -407,7 +407,7 @@ function drawButterflyShape(
 export function useButterflyGarden(
   canvasRef: React.RefObject<HTMLCanvasElement>,
   darkMode: boolean,
-  opacity: number,
+  _opacity: number,
   active: boolean
 ): void {
   const butterfliesRef = useRef<Butterfly[]>([]);
@@ -562,5 +562,5 @@ export function useButterflyGarden(
       window.removeEventListener('resize', resize);
       cancelAnimationFrame(animationRef.current);
     };
-  }, [canvasRef, darkMode, opacity, active]);
+  }, [canvasRef, darkMode, active]);
 }

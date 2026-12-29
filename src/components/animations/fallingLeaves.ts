@@ -42,6 +42,8 @@ export function useFallingLeaves(
   opacity: number,
   active: boolean
 ) {
+  const opacityRef = useRef(opacity);
+  opacityRef.current = opacity;
   const leavesRef = useRef<Leaf[]>([]);
   const animationRef = useRef<number | undefined>(undefined);
   const timeRef = useRef<number>(0);
@@ -196,7 +198,7 @@ export function useFallingLeaves(
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       timeRef.current += 0.016;
 
-      const opacityMultiplier = opacity / 50;
+      const opacityMultiplier = opacityRef.current / 50;
 
       leavesRef.current.forEach((leaf, index) => {
         // Update flutter timer
@@ -266,5 +268,5 @@ export function useFallingLeaves(
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [canvasRef, opacity, createLeaf, drawLeaf, active]);
+  }, [canvasRef, createLeaf, drawLeaf, active]);
 }

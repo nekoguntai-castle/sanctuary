@@ -116,11 +116,7 @@ describe('useHardwareWallet', () => {
   });
 
   const renderHardwareWallet = async () => {
-    const hook = renderHook(() => useHardwareWallet());
-    await waitFor(() => {
-      expect(mockGetDevices).toHaveBeenCalled();
-    });
-    return hook;
+    return renderHook(() => useHardwareWallet());
   };
 
   function registerTransactionSigningTests(): void {

@@ -24,6 +24,8 @@ export function useStackingBlocks(
   opacity: number,
   active: boolean
 ) {
+  const opacityRef = useRef(opacity);
+  opacityRef.current = opacity;
   const blocksRef = useRef<Block[]>([]);
   const animationRef = useRef<number | undefined>(undefined);
   const timeRef = useRef<number>(0);
@@ -152,7 +154,7 @@ export function useStackingBlocks(
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       timeRef.current += 0.016;
 
-      const opacityMultiplier = opacity / 50;
+      const opacityMultiplier = opacityRef.current / 50;
 
       if (timeRef.current - lastBlockTime > 2 + Math.random() * 3) {
         const col = Math.floor(Math.random() * columnHeightsRef.current.length);
@@ -200,5 +202,5 @@ export function useStackingBlocks(
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [canvasRef, darkMode, opacity, createBlock, drawBlock, active]);
+  }, [canvasRef, darkMode, createBlock, drawBlock, active]);
 }

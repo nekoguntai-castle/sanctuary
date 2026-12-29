@@ -1,5 +1,5 @@
 import { isSubmittedDraft } from '@sanctuary/shared/constants/drafts';
-import { useEffect } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import {
   type CreateNotificationInput,
   type NotificationType,
@@ -89,10 +89,12 @@ export const syncDraftNotifications = async (
   notificationActions: NotificationActions,
   isCurrent: () => boolean = () => true,
 ) => {
-  for (const wallet of wallets) {
-    if (!isCurrent()) return;
-    await syncWalletDraftNotification(wallet, notificationActions, isCurrent);
-  }
+  if (!isCurrent()) return;
+  await Promise.allSettled(
+    wallets.map(wallet =>
+      syncWalletDraftNotification(wallet, notificationActions, isCurrent),
+    ),
+  );
 };
 
 export const checkBitcoinConnection = async (
@@ -143,17 +145,23 @@ export function useLayoutNotifications({
   // and must not re-sync drafts or restart the connection poll.
   const userId = user?.id ?? null;
   const isAdmin = !!user?.isAdmin;
+  const walletsRef = useRef(wallets);
+  walletsRef.current = wallets;
+  const walletIdsSignature = useMemo(
+    () => wallets.map(wallet => wallet.id).sort().join(','),
+    [wallets],
+  );
 
   useEffect(() => {
-    if (!userId || wallets.length === 0) return;
+    if (!userId || !walletIdsSignature) return;
 
     let active = true;
-    void syncDraftNotifications(wallets, notificationActions, () => active);
+    void syncDraftNotifications(walletsRef.current, notificationActions, () => active);
 
     return () => {
       active = false;
     };
-  }, [userId, wallets, notificationActions]);
+  }, [userId, walletIdsSignature, notificationActions]);
 
   useEffect(() => {
     if (!userId) return;
@@ -171,12 +179,27 @@ export function useLayoutNotifications({
       );
     };
 
-    runConnectionCheck();
-    const interval = setInterval(runConnectionCheck, 60000);
+    const pollConnection = () => {
+      if (document.hidden) return;
+      runConnectionCheck();
+    };
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        runConnectionCheck();
+      }
+    };
+
+    if (!document.hidden) {
+      runConnectionCheck();
+    }
+    const interval = setInterval(pollConnection, 60000);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       active = false;
       clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [userId, isAdmin, selectedNetwork, notificationActions]);
 }

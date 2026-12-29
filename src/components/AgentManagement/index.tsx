@@ -126,18 +126,29 @@ export function AgentManagement() {
   const [createdKey, setCreatedKey] = useState<CreatedAgentApiKey | null>(null);
   const [copiedKey, setCopiedKey] = useState(false);
 
-  const loadData = async (isCurrent = () => true) => {
-    setLoading(true);
-    setLoadError(null);
+  const loadData = async (
+    isCurrent = () => true,
+    { background = false }: { background?: boolean } = {},
+  ) => {
+    if (!background) {
+      setLoading(true);
+      setLoadError(null);
+    }
     try {
       const [agentList, optionList] = await Promise.all([adminApi.getWalletAgents(), adminApi.getWalletAgentOptions()]);
       if (!isCurrent()) return;
       setAgents(agentList);
       setOptions(optionList);
     } catch (error) {
-      if (isCurrent()) setLoadError(extractErrorMessage(error, 'Failed to load wallet agents'));
+      if (!isCurrent()) return;
+      const message = extractErrorMessage(error, 'Failed to load wallet agents');
+      if (background) {
+        setActionError(message);
+      } else {
+        setLoadError(message);
+      }
     } finally {
-      if (isCurrent()) setLoading(false);
+      if (!background && isCurrent()) setLoading(false);
     }
   };
 
@@ -192,7 +203,7 @@ export function AgentManagement() {
     await runAction(`update-${editingAgent.id}`, async () => {
       await adminApi.updateWalletAgent(editingAgent.id, buildUpdatePayload(form));
       setEditingAgent(null);
-      await loadData();
+      await loadData(undefined, { background: true });
     });
   };
 
@@ -200,7 +211,7 @@ export function AgentManagement() {
     if (!confirm(`Revoke agent "${agent.name}"? Existing wallet descriptors will not change.`)) return;
     await runAction(`revoke-${agent.id}`, async () => {
       await adminApi.revokeWalletAgent(agent.id);
-      await loadData();
+      await loadData(undefined, { background: true });
     });
   };
 
@@ -224,7 +235,7 @@ export function AgentManagement() {
       const key = await adminApi.createAgentApiKey(keyAgent.id, payload);
       setCreatedKey(key);
       setCopiedKey(false);
-      await loadData();
+      await loadData(undefined, { background: true });
     });
   };
 
@@ -232,7 +243,7 @@ export function AgentManagement() {
     if (!confirm('Revoke this agent API key?')) return;
     await runAction(`revoke-key-${keyId}`, async () => {
       await adminApi.revokeAgentApiKey(agent.id, keyId);
-      await loadData();
+      await loadData(undefined, { background: true });
     });
   };
 

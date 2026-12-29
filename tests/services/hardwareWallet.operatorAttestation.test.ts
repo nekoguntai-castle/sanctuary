@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OPERATOR_ATTESTED_EVIDENCE_LABEL } from '@sanctuary/shared/constants/hardwareWalletCapabilities';
 import {
   applyHardwareWalletAttestationFromUser,
@@ -6,6 +6,7 @@ import {
   getAttestedHardwareWalletVendors,
   getOperatorAttestationLabel,
   setHardwareWalletAttestation,
+  subscribeOperatorAttestation,
 } from '../../src/services/hardwareWallet/operatorAttestation';
 
 const modelT = { type: 'trezor', model: 'Trezor Model T' };
@@ -55,5 +56,28 @@ describe('operator attestation store', () => {
     setHardwareWalletAttestation(['trezor']);
     clearHardwareWalletAttestation();
     expect(getAttestedHardwareWalletVendors()).toEqual([]);
+  });
+
+  it('notifies subscribers only when the attested vendor list changes and supports unsubscribe', () => {
+    const listener = vi.fn();
+    const unsubscribe = subscribeOperatorAttestation(listener);
+
+    setHardwareWalletAttestation(['trezor']);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    // Setting the same list is a no-op
+    setHardwareWalletAttestation(['trezor']);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    // Different vendor with same length still notifies
+    setHardwareWalletAttestation(['ledger']);
+    expect(listener).toHaveBeenCalledTimes(2);
+
+    clearHardwareWalletAttestation();
+    expect(listener).toHaveBeenCalledTimes(3);
+
+    unsubscribe();
+    setHardwareWalletAttestation(['trezor']);
+    expect(listener).toHaveBeenCalledTimes(3);
   });
 });

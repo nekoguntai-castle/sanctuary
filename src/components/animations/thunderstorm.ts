@@ -43,7 +43,7 @@ interface Ripple {
 export function useThunderstorm(
   canvasRef: React.RefObject<HTMLCanvasElement>,
   darkMode: boolean,
-  opacity: number,
+  _opacity: number,
   enabled: boolean
 ) {
   const rainRef = useRef<RainDrop[]>([]);
@@ -351,5 +351,5 @@ export function useThunderstorm(
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [canvasRef, darkMode, opacity, enabled]);
+  }, [canvasRef, darkMode, enabled]);
 }

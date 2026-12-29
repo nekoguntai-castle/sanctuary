@@ -23,6 +23,8 @@ export function useBreath(
   opacity: number,
   active: boolean
 ): void {
+  const opacityRef = useRef(opacity);
+  opacityRef.current = opacity;
   const orbsRef = useRef<BreathOrb[]>([]);
   const animationRef = useRef<number>(0);
   const globalPhaseRef = useRef<number>(0);
@@ -72,7 +74,7 @@ export function useBreath(
     };
 
     const drawOrb = (orb: BreathOrb) => {
-      const opacityMult = (opacity / 50) * 0.4;
+      const opacityMult = (opacityRef.current / 50) * 0.4;
       const breathAmount = easeBreath(orb.phase);
       const globalBreath = easeBreath(globalPhaseRef.current);
 
@@ -167,5 +169,5 @@ export function useBreath(
       window.removeEventListener('resize', resize);
       cancelAnimationFrame(animationRef.current);
     };
-  }, [canvasRef, darkMode, opacity, active]);
+  }, [canvasRef, darkMode, active]);
 }

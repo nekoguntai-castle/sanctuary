@@ -21,10 +21,22 @@ export interface WalletAddress {
 // ============================================================================
 
 export interface OutputEntry {
+  id?: string;
   address: string;
   amount: string;
   sendMax?: boolean;
   displayValue?: string; // Temporary display value while typing decimals
+}
+
+let nextOutputEntryId = 1;
+
+export function createOutputEntry(sendMax = false): OutputEntry {
+  return {
+    id: `output-${nextOutputEntryId++}`,
+    address: '',
+    amount: '',
+    sendMax,
+  };
 }
 
 // ============================================================================

@@ -1,4 +1,4 @@
-import type { OutputEntry, TransactionAction, TransactionState } from '../types';
+import { createOutputEntry, type OutputEntry, type TransactionAction, type TransactionState } from '../types';
 import type { ReducerResult } from './types';
 
 export function reduceTransactionType(
@@ -15,11 +15,11 @@ export function reduceTransactionType(
 
   if (action.txType === 'consolidation' || action.txType === 'sweep') {
     // Consolidation/sweep: single output with sendMax
-    outputs = [{ address: '', amount: '', sendMax: true }];
+    outputs = [createOutputEntry(true)];
     outputsValid = [null];
   } else if (action.txType === 'standard' && state.transactionType !== 'standard') {
     // Reset to standard output
-    outputs = [{ address: '', amount: '', sendMax: false }];
+    outputs = [createOutputEntry(false)];
     outputsValid = [null];
   }
 

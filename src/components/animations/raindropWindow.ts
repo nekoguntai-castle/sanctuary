@@ -38,7 +38,7 @@ interface StreamLine {
 export function useRaindropWindow(
   canvasRef: React.RefObject<HTMLCanvasElement>,
   darkMode: boolean,
-  opacity: number,
+  _opacity: number,
   active: boolean
 ): void {
   const dropsRef = useRef<Raindrop[]>([]);
@@ -56,9 +56,39 @@ export function useRaindropWindow(
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    const frameWidth = 20;
+    let cachedBackgroundGradient: CanvasGradient | null = null;
+    let cachedFrameGradient: CanvasGradient | null = null;
+    let cachedTopGradient: CanvasGradient | null = null;
+
+    const buildStaticGradients = () => {
+      const bg = ctx.createLinearGradient(0, 0, 0, canvas.height);
+      if (darkMode) {
+        bg.addColorStop(0, '#1a1a25');
+        bg.addColorStop(0.5, '#15152a');
+        bg.addColorStop(1, '#101020');
+      } else {
+        bg.addColorStop(0, '#4a5568');
+        bg.addColorStop(0.5, '#3d4a5c');
+        bg.addColorStop(1, '#2d3748');
+      }
+      cachedBackgroundGradient = bg;
+
+      const frame = ctx.createLinearGradient(0, 0, frameWidth, 0);
+      frame.addColorStop(0, darkMode ? 'rgba(30, 30, 40, 0.8)' : 'rgba(60, 60, 70, 0.6)');
+      frame.addColorStop(1, 'transparent');
+      cachedFrameGradient = frame;
+
+      const top = ctx.createLinearGradient(0, 0, 0, 100);
+      top.addColorStop(0, darkMode ? 'rgba(80, 100, 130, 0.2)' : 'rgba(150, 170, 200, 0.15)');
+      top.addColorStop(1, 'transparent');
+      cachedTopGradient = top;
+    };
+
     const resize = () => {
       canvas.width = window.innerWidth;
       canvas.height = window.innerHeight;
+      buildStaticGradients();
       initializeElements();
     };
 
@@ -118,18 +148,8 @@ export function useRaindropWindow(
     });
 
     const drawBackground = () => {
-      // Rainy window background
-      const gradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
-      if (darkMode) {
-        gradient.addColorStop(0, '#1a1a25');
-        gradient.addColorStop(0.5, '#15152a');
-        gradient.addColorStop(1, '#101020');
-      } else {
-        gradient.addColorStop(0, '#4a5568');
-        gradient.addColorStop(0.5, '#3d4a5c');
-        gradient.addColorStop(1, '#2d3748');
-      }
-      ctx.fillStyle = gradient;
+      if (!cachedBackgroundGradient) buildStaticGradients();
+      ctx.fillStyle = cachedBackgroundGradient as CanvasGradient;
       ctx.fillRect(0, 0, canvas.width, canvas.height);
     };
 
@@ -258,14 +278,10 @@ export function useRaindropWindow(
     };
 
     const drawWindowFrame = () => {
-      // Subtle window frame edges
-      const frameWidth = 20;
-      const gradient = ctx.createLinearGradient(0, 0, frameWidth, 0);
-      gradient.addColorStop(0, darkMode ? 'rgba(30, 30, 40, 0.8)' : 'rgba(60, 60, 70, 0.6)');
-      gradient.addColorStop(1, 'transparent');
+      if (!cachedFrameGradient || !cachedTopGradient) buildStaticGradients();
 
       // Left edge
-      ctx.fillStyle = gradient;
+      ctx.fillStyle = cachedFrameGradient as CanvasGradient;
       ctx.fillRect(0, 0, frameWidth, canvas.height);
 
       // Right edge
@@ -276,10 +292,7 @@ export function useRaindropWindow(
       ctx.restore();
 
       // Top condensation effect
-      const topGradient = ctx.createLinearGradient(0, 0, 0, 100);
-      topGradient.addColorStop(0, darkMode ? 'rgba(80, 100, 130, 0.2)' : 'rgba(150, 170, 200, 0.15)');
-      topGradient.addColorStop(1, 'transparent');
-      ctx.fillStyle = topGradient;
+      ctx.fillStyle = cachedTopGradient as CanvasGradient;
       ctx.fillRect(0, 0, canvas.width, 100);
     };
 
@@ -316,5 +329,5 @@ export function useRaindropWindow(
       window.removeEventListener('resize', resize);
       cancelAnimationFrame(animationRef.current);
     };
-  }, [canvasRef, darkMode, opacity, active]);
+  }, [canvasRef, darkMode, active]);
 }

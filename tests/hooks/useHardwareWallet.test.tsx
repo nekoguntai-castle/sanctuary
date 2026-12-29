@@ -115,11 +115,7 @@ describe('useHardwareWallet', () => {
   });
 
   const renderHardwareWallet = async () => {
-    const hook = renderHook(() => useHardwareWallet());
-    await waitFor(() => {
-      expect(mockGetDevices).toHaveBeenCalled();
-    });
-    return hook;
+    return renderHook(() => useHardwareWallet());
   };
 
   function registerInitialStateTests(): void {
@@ -135,15 +131,17 @@ describe('useHardwareWallet', () => {
       expect(result.current.isSupported).toBe(true);
     });
 
-    it('should fetch devices on mount', async () => {
-      mockGetDevices.mockResolvedValue([mockDevice]);
+    it('should not eagerly load hardware wallet runtime or enumerate devices on mount', () => {
+      const { result, rerender } = renderHook(() => useHardwareWallet());
+      const initialReturn = result.current;
 
-      const { result } = renderHook(() => useHardwareWallet());
+      expect(mockLoadHardwareWalletRuntime).not.toHaveBeenCalled();
+      expect(mockGetDevices).not.toHaveBeenCalled();
+      expect(result.current.devices).toEqual([]);
 
-      await waitFor(() => {
-        expect(mockGetDevices).toHaveBeenCalled();
-        expect(result.current.devices).toEqual([mockDevice]);
-      });
+      // Return value is memoized across rerenders with unchanged state
+      rerender();
+      expect(result.current).toBe(initialReturn);
     });
     });
   }
@@ -687,14 +685,11 @@ describe('useHardwareWallet', () => {
   function registerDeviceRefreshTests(): void {
     describe('refreshDevices', () => {
     it('should refresh device list', async () => {
-        mockGetDevices.mockResolvedValueOnce([]).mockResolvedValueOnce([mockDevice]);
+      mockGetDevices.mockResolvedValueOnce([mockDevice]);
 
       const { result } = renderHook(() => useHardwareWallet());
 
-      // Initial fetch returns empty
-      await waitFor(() => {
-        expect(result.current.devices).toEqual([]);
-      });
+      expect(result.current.devices).toEqual([]);
 
       // Refresh should get the new device
       await act(async () => {
@@ -705,13 +700,9 @@ describe('useHardwareWallet', () => {
     });
 
     it('should handle refresh error gracefully', async () => {
-        mockGetDevices.mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('USB error'));
+      mockGetDevices.mockRejectedValueOnce(new Error('USB error'));
 
       const { result } = renderHook(() => useHardwareWallet());
-
-      await waitFor(() => {
-        expect(mockGetDevices).toHaveBeenCalled();
-      });
 
       // Should not throw, just log error
       await act(async () => {
@@ -719,6 +710,30 @@ describe('useHardwareWallet', () => {
       });
 
       // Devices should remain unchanged
+      expect(result.current.devices).toEqual([]);
+    });
+
+    it('should ignore refreshDevices resolution after unmount', async () => {
+      let resolveDevices!: (devices: MockDevice[]) => void;
+      mockGetDevices.mockImplementationOnce(
+        () => new Promise<MockDevice[]>((resolve) => { resolveDevices = resolve; })
+      );
+
+      const { result, unmount } = renderHook(() => useHardwareWallet());
+
+      let refreshPromise!: Promise<void>;
+      act(() => {
+        refreshPromise = result.current.refreshDevices();
+      });
+
+      await waitFor(() => expect(mockGetDevices).toHaveBeenCalledTimes(1));
+      unmount();
+
+      await act(async () => {
+        resolveDevices([mockDevice]);
+        await refreshPromise;
+      });
+
       expect(result.current.devices).toEqual([]);
     });
     });

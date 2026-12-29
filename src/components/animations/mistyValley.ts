@@ -36,7 +36,7 @@ interface Bird {
 export function useMistyValley(
   canvasRef: React.RefObject<HTMLCanvasElement>,
   darkMode: boolean,
-  opacity: number,
+  _opacity: number,
   active: boolean
 ): void {
   const mountainsRef = useRef<MountainLayer[]>([]);
@@ -292,5 +292,5 @@ export function useMistyValley(
       window.removeEventListener('resize', resize);
       cancelAnimationFrame(animationRef.current);
     };
-  }, [canvasRef, darkMode, opacity, active]);
+  }, [canvasRef, darkMode, active]);
 }

@@ -397,7 +397,6 @@ export function createWalletData(overrides: Partial<any> = {}) {
     draftsCount: 0,
     setDraftsCount: mocks.setDraftsCount,
     explorerUrl: 'https://mempool.space',
-    users: [],
     groups: [],
     walletShareInfo: { users: [], group: null },
     refreshWalletShareInfo: vi.fn().mockResolvedValue({

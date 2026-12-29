@@ -32,7 +32,7 @@ interface Dandelion {
 export function useDandelionWishes(
   canvasRef: React.RefObject<HTMLCanvasElement>,
   darkMode: boolean,
-  opacity: number,
+  _opacity: number,
   active: boolean
 ): void {
   const seedsRef = useRef<DandelionSeed[]>([]);
@@ -249,5 +249,5 @@ export function useDandelionWishes(
       window.removeEventListener('resize', resize);
       cancelAnimationFrame(animationRef.current);
     };
-  }, [canvasRef, darkMode, opacity, active]);
+  }, [canvasRef, darkMode, active]);
 }

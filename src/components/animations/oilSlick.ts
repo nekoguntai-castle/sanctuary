@@ -24,6 +24,8 @@ export function useOilSlick(
   opacity: number,
   active: boolean
 ): void {
+  const opacityRef = useRef(opacity);
+  opacityRef.current = opacity;
   const blobsRef = useRef<OilBlob[]>([]);
   const animationRef = useRef<number>(0);
   const timeRef = useRef<number>(0);
@@ -102,7 +104,7 @@ export function useOilSlick(
     };
 
     const drawBlob = (blob: OilBlob) => {
-      const opacityMult = (opacity / 50) * 0.5;
+      const opacityMult = (opacityRef.current / 50) * 0.5;
 
       // Draw multiple layers with different hue offsets for iridescence
       const layers = 8;
@@ -221,5 +223,5 @@ export function useOilSlick(
       window.removeEventListener('resize', resize);
       cancelAnimationFrame(animationRef.current);
     };
-  }, [canvasRef, darkMode, opacity, active]);
+  }, [canvasRef, darkMode, active]);
 }

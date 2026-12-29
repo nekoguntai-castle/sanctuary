@@ -2,7 +2,7 @@ import { useEffect, useState, useMemo, useCallback, useLayoutEffect, useRef } fr
 import { usePaginatedList } from '../../../hooks/usePaginatedList';
 import { useNavigate } from 'react-router-dom';
 import type {
-  Wallet, Transaction, UTXO, Device, User, Address,
+  Wallet, Transaction, UTXO, Device, Address,
 } from '../../../types';
 import type * as transactionsApi from '../../../api/transactions';
 import * as walletsApi from '../../../api/wallets';
@@ -101,7 +101,6 @@ export function useWalletData({
 
   const [explorerUrl, setExplorerUrl] = useState(getDefaultNodeExternalServiceUrl('mainnet'));
 
-  const [users] = useState<User[]>([]);
   const [groups, setGroups] = useState<authApi.UserGroup[]>([]);
   const [walletShareInfo, setWalletShareInfo] = useState<walletsApi.WalletShareInfo | null>(null);
   const shareInfoGenerationRef = useRef(0);
@@ -541,8 +540,7 @@ export function useWalletData({
     // Explorer
     explorerUrl,
 
-    // Users & Groups
-    users,
+    // Groups
     groups,
 
     // Share info

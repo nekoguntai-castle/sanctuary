@@ -19,10 +19,12 @@ export const registerOutputManagementReducerContracts = () => {
 
       expect(newState.outputs).toHaveLength(2);
       expect(newState.outputs[1]).toEqual({
+        id: expect.any(String),
         address: '',
         amount: '',
         sendMax: false,
       });
+      expect(newState.outputs[1].id).not.toBe(newState.outputs[0].id);
       expect(newState.outputsValid).toHaveLength(2);
     });
 

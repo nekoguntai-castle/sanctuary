@@ -537,6 +537,8 @@ export function useBambooSway(
   opacity: number,
   active: boolean,
 ) {
+  const opacityRef = useRef(opacity);
+  opacityRef.current = opacity;
   const stalksRef = useRef<BambooStalk[]>([]);
   const animationRef = useRef<number | undefined>(undefined);
   const timeRef = useRef<number>(0);
@@ -568,7 +570,7 @@ export function useBambooSway(
       timeRef.current += 0.016;
 
       stalksRef.current.forEach((stalk) => {
-        drawBamboo(ctx, stalk, timeRef.current, opacity, colorSchemes);
+        drawBamboo(ctx, stalk, timeRef.current, opacityRef.current, colorSchemes);
       });
 
       animationRef.current = requestAnimationFrame(animate);
@@ -582,5 +584,5 @@ export function useBambooSway(
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [canvasRef, darkMode, opacity, active]);
+  }, [canvasRef, darkMode, active]);
 }

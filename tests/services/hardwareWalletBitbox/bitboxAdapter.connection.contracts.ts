@@ -213,5 +213,58 @@ export function registerBitBoxConnectionTests(): void {
       await expect(adapter.verifyAddress("m/84'/0'/0'/0/0", 'bc1qxyz')).rejects.toThrow('No device connected');
       await expect(adapter.signPSBT({ psbt: 'abc', inputPaths: [] })).rejects.toThrow('No device connected');
     });
+
+    it('closes superseded api handle and does not commit connection when disconnect() runs during connect()', async () => {
+      let resolveConnect!: () => void;
+      mockApiConnect.mockImplementationOnce(async (_pairing, _userVerify, attestation) => {
+        attestation(true);
+        await new Promise<void>((resolve) => {
+          resolveConnect = resolve;
+        });
+      });
+
+      const adapter = createBitBoxAdapter();
+      const connectPromise = adapter.connect();
+      await vi.waitFor(() => expect(mockApiConnect).toHaveBeenCalledTimes(1));
+
+      await adapter.disconnect();
+      resolveConnect();
+
+      await expect(connectPromise).rejects.toThrow('BitBox02 connection superseded');
+      expect(mockApiClose).toHaveBeenCalledTimes(1);
+      expect(adapter.isConnected()).toBe(false);
+      expect(adapter.getDevice()).toBeNull();
+    });
+
+    it('ignores stale onClose callback from a previous connection after reconnect', async () => {
+      let firstOnClose!: () => void;
+      let secondOnClose!: () => void;
+
+      mockApiConnect
+        .mockImplementationOnce(async (_pairing, _userVerify, attestation, onClose) => {
+          attestation(true);
+          firstOnClose = onClose;
+        })
+        .mockImplementationOnce(async (_pairing, _userVerify, attestation, onClose) => {
+          attestation(true);
+          secondOnClose = onClose;
+        });
+
+      const adapter = createBitBoxAdapter();
+      await adapter.connect();
+      await adapter.connect();
+
+      expect(adapter.isConnected()).toBe(true);
+
+      // Late onClose from the first api must not clobber the second active connection
+      firstOnClose();
+      expect(adapter.isConnected()).toBe(true);
+      expect(adapter.getDevice()?.connected).toBe(true);
+
+      // Active connection's own onClose still marks disconnected
+      secondOnClose();
+      expect(adapter.isConnected()).toBe(false);
+      expect(adapter.getDevice()?.connected).toBe(false);
+    });
   });
 }

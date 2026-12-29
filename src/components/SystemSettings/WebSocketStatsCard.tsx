@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import * as adminApi from '../../api/admin';
 import type { WebSocketStats } from '../../api/admin';
 import { useLoadingState } from '../../hooks/useLoadingState';
@@ -9,25 +9,58 @@ import { WebSocketErrorCard, WebSocketLoadingCard } from './WebSocketStatsCard/W
 export const WebSocketStatsCard: React.FC = () => {
   const [stats, setStats] = useState<WebSocketStats | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const mountedRef = useRef(true);
+  const requestIdRef = useRef(0);
 
   // Loading state using hook
   const { loading, error, execute: runLoad } = useLoadingState({ initialLoading: true });
 
-  const loadStats = async (showRefreshing = false) => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      requestIdRef.current += 1;
+    };
+  }, []);
+
+  const loadStats = useCallback(async (showRefreshing = false) => {
+    const requestId = ++requestIdRef.current;
     if (showRefreshing) setIsRefreshing(true);
     await runLoad(async () => {
       const data = await adminApi.getWebSocketStats();
-      setStats(data);
+      if (mountedRef.current && requestId === requestIdRef.current) {
+        setStats(data);
+      }
     });
-    setIsRefreshing(false);
-  };
+    if (mountedRef.current && requestId === requestIdRef.current) {
+      setIsRefreshing(false);
+    }
+  }, [runLoad]);
 
   useEffect(() => {
-    loadStats();
-    // Auto-refresh every 10 seconds
-    const interval = setInterval(() => loadStats(), 10000);
-    return () => clearInterval(interval);
-  }, []);
+    if (!document.hidden) {
+      void loadStats();
+    }
+
+    const pollStats = () => {
+      if (document.hidden) return;
+      void loadStats();
+    };
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        void loadStats();
+      }
+    };
+
+    // Auto-refresh every 10 seconds while visible
+    const interval = setInterval(pollStats, 10000);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [loadStats]);
 
   if (loading && !stats) {
     return <WebSocketLoadingCard />;

@@ -5,7 +5,7 @@
  * for a UTXO when users click on a privacy badge.
  */
 
-import React, { useState, useEffect, useId } from 'react';
+import React, { useState, useEffect, useCallback, useId, useRef } from 'react';
 import { X, Shield, AlertTriangle, Info, ExternalLink } from 'lucide-react';
 import type { UtxoPrivacyInfo, PrivacyFactor } from '../api/transactions';
 import { usePriceFreeFormatter } from '../contexts/CurrencyContext';
@@ -263,6 +263,7 @@ function LearnMoreSection() {
 export function PrivacyDetailPanel({ utxo, privacyInfo, onClose }: PrivacyDetailPanelProps) {
   const { format } = usePriceFreeFormatter();
   const [isVisible, setIsVisible] = useState(false);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const scoreData = privacyInfo?.score;
   const score = normalizePrivacyScore(scoreData?.score);
@@ -278,11 +279,25 @@ export function PrivacyDetailPanel({ utxo, privacyInfo, onClose }: PrivacyDetail
     return () => clearTimeout(timer);
   }, []);
 
-  // Handle close with animation
-  const handleClose = () => {
+  // Cancel pending close timer on unmount
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current !== null) {
+        clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  // Handle close with animation (re-entry guarded)
+  const handleClose = useCallback(() => {
+    if (closeTimerRef.current !== null) return;
     setIsVisible(false);
-    setTimeout(onClose, 200);
-  };
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null;
+      onClose();
+    }, 200);
+  }, [onClose]);
 
   // Handle backdrop click
   const handleBackdropClick = (e: React.MouseEvent) => {
@@ -301,7 +316,7 @@ export function PrivacyDetailPanel({ utxo, privacyInfo, onClose }: PrivacyDetail
 
     document.addEventListener('keydown', handleEscape);
     return () => document.removeEventListener('keydown', handleEscape);
-  }, []);
+  }, [handleClose]);
 
   // Prevent body scroll when panel is open
   useEffect(() => lockBodyScroll(), []);

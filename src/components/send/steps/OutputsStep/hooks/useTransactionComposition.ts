@@ -125,9 +125,13 @@ export function useTransactionComposition(input: TransactionCompositionInput) {
 
   // Fetch UTXO privacy data for display
   useEffect(() => {
+    let cancelled = false;
+    setUtxoPrivacyMap(new Map());
+
     const fetchUtxoPrivacy = async () => {
       try {
         const data = await getWalletPrivacy(walletId);
+        if (cancelled) return;
         const privacyMap = new Map<string, UtxoPrivacyInfo>();
         for (const utxo of data.utxos) {
           // Use txid:vout as key to match how UTXOs are identified in the UI
@@ -136,11 +140,16 @@ export function useTransactionComposition(input: TransactionCompositionInput) {
         }
         setUtxoPrivacyMap(privacyMap);
       } catch (error) {
+        if (cancelled) return;
         log.debug('Optional wallet privacy data fetch failed', { error });
         // Silently fail - privacy data is optional
       }
     };
-    fetchUtxoPrivacy();
+    void fetchUtxoPrivacy();
+
+    return () => {
+      cancelled = true;
+    };
   }, [walletId]);
 
   // Fetch privacy analysis when UTXOs are selected

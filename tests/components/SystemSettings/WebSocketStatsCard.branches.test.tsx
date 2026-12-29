@@ -199,4 +199,105 @@ describe('WebSocketStatsCard branch coverage', () => {
     expect(screen.queryByText(/Wallets \(/)).not.toBeInTheDocument();
     expect(container.querySelector('[style="width: 0%;"]')).toBeInTheDocument();
   });
+
+  it('skips polling while document is hidden and refreshes when tab becomes visible', async () => {
+    let hidden = true;
+    const hiddenSpy = vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
+    const intervalCallbacks: Array<() => void> = [];
+    const setIntervalSpy = vi
+      .spyOn(globalThis, 'setInterval')
+      .mockImplementation(((cb: TimerHandler) => {
+        if (typeof cb === 'function') intervalCallbacks.push(cb as () => void);
+        return 0 as unknown as ReturnType<typeof setInterval>;
+      }) as unknown as typeof setInterval);
+    const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval').mockImplementation(() => undefined);
+
+    vi.mocked(adminApi.getWebSocketStats).mockResolvedValue(createStats() as never);
+
+    const view = render(<WebSocketStatsCard />);
+    expect(adminApi.getWebSocketStats).not.toHaveBeenCalled();
+
+    // Interval tick while hidden is skipped
+    await act(async () => {
+      intervalCallbacks[0]();
+      await Promise.resolve();
+    });
+    expect(adminApi.getWebSocketStats).not.toHaveBeenCalled();
+
+    // visibilitychange while still hidden does not fetch
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      await Promise.resolve();
+    });
+    expect(adminApi.getWebSocketStats).not.toHaveBeenCalled();
+
+    // Becoming visible triggers fetch
+    hidden = false;
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+
+    await waitFor(() => {
+      expect(adminApi.getWebSocketStats).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('WebSocket Status')).toBeInTheDocument();
+    });
+
+    view.unmount();
+    setIntervalSpy.mockRestore();
+    clearIntervalSpy.mockRestore();
+    hiddenSpy.mockRestore();
+  });
+
+  it('ignores late responses that resolve after unmount', async () => {
+    const pending = deferred<any>();
+    vi.mocked(adminApi.getWebSocketStats).mockImplementationOnce(() => pending.promise);
+
+    const view = render(<WebSocketStatsCard />);
+    expect(adminApi.getWebSocketStats).toHaveBeenCalledTimes(1);
+
+    view.unmount();
+
+    await act(async () => {
+      pending.resolve(createStats());
+      await Promise.resolve();
+    });
+  });
+
+  it('renders error card when loading stats fails and ignores superseded requests', async () => {
+    const first = deferred<any>();
+    const second = deferred<any>();
+    vi.mocked(adminApi.getWebSocketStats)
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementationOnce(() => second.promise);
+
+    render(<WebSocketStatsCard />);
+    expect(adminApi.getWebSocketStats).toHaveBeenCalledTimes(1);
+
+    // Trigger a newer visibility refresh while first request is still pending
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      await Promise.resolve();
+    });
+    expect(adminApi.getWebSocketStats).toHaveBeenCalledTimes(2);
+
+    // Resolve the newer request first, then the stale request
+    await act(async () => {
+      second.resolve(createStats({ connections: { current: 42, max: 100, maxPerUser: 5, uniqueUsers: 4 } }));
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(screen.getByText('42')).toBeInTheDocument());
+
+    await act(async () => {
+      first.resolve(createStats({ connections: { current: 1, max: 100, maxPerUser: 5, uniqueUsers: 1 } }));
+      await Promise.resolve();
+    });
+    expect(screen.getByText('42')).toBeInTheDocument();
+
+    // Error state rendering
+    vi.mocked(adminApi.getWebSocketStats).mockRejectedValueOnce(new Error('Stats unavailable'));
+    fireEvent.click(screen.getByRole('button'));
+    await waitFor(() => {
+      expect(screen.getByText('Stats unavailable')).toBeInTheDocument();
+    });
+  });
 });

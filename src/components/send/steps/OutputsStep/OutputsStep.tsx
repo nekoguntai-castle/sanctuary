@@ -5,7 +5,7 @@
  * All transaction composition happens here so max calculations are accurate.
  */
 
-import { useEffect, useCallback, useMemo, useState } from 'react';
+import { useEffect, useCallback, useMemo, useRef, useState } from 'react';
 import { WizardNavigation } from '../../WizardNavigation';
 import { useSendTransaction, type PayjoinAttemptStatus } from '../../../../contexts/send';
 import { getBoundPayjoinUrl } from '../../../../contexts/send/reducerParts/payjoin';
@@ -88,6 +88,15 @@ export function OutputsStep({ payjoinStatus = 'idle' }: OutputsStepProps) {
   const [coinControlExpanded, setCoinControlExpanded] = useState(state.showCoinControl);
   const [feeExpanded, setFeeExpanded] = useState(false);
   const [advancedExpanded, setAdvancedExpanded] = useState(false);
+
+  // Sync panel expansion if coin control is toggled externally (e.g. draft load)
+  useEffect(() => {
+    setCoinControlExpanded(state.showCoinControl);
+  }, [state.showCoinControl]);
+
+  // Ref for reading latest outputs inside memo-stable callbacks
+  const outputsRef = useRef(state.outputs);
+  outputsRef.current = state.outputs;
 
   const isConsolidation = state.transactionType === 'consolidation';
   const isSweep = state.transactionType === 'sweep';
@@ -231,10 +240,10 @@ export function OutputsStep({ payjoinStatus = 'idle' }: OutputsStepProps) {
     updateOutputAmount(index, finalSats, displayValue);
   }, [unit, updateOutputAmount]);
 
-  // Handle amount blur
+  // Handle amount blur (reads outputsRef so React.memo(OutputRow) stays effective across keystrokes)
   const handleAmountBlur = useCallback((index: number) => {
-    const output = state.outputs[index];
-    if (output.displayValue !== undefined) {
+    const output = outputsRef.current[index];
+    if (output?.displayValue !== undefined) {
       dispatch({
         type: 'UPDATE_OUTPUT',
         index,
@@ -242,7 +251,7 @@ export function OutputsStep({ payjoinStatus = 'idle' }: OutputsStepProps) {
         value: undefined,
       });
     }
-  }, [state.outputs, dispatch]);
+  }, [dispatch]);
 
   // Toggle coin control panel
   const handleToggleCoinControl = useCallback(() => {

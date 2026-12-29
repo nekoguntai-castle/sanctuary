@@ -602,4 +602,40 @@ describe('OutputsStep branch coverage', () => {
     render(<OutputsStep />);
     expect(await screen.findByText(/no confirmed UTXOs to spend/i)).toBeInTheDocument();
   });
+
+  it('keeps onAmountBlur referentially stable across output edits and syncs external showCoinControl changes', async () => {
+    vi.mocked(SendContext.useSendTransaction).mockReturnValue(
+      makeContext({
+        state: {
+          ...makeContext().state,
+          showCoinControl: false,
+          outputs: [{ id: 'out-1', address: 'bc1qdest', amount: '1000', sendMax: false, displayValue: '1000' }],
+        },
+      }) as never,
+    );
+
+    const view = render(<OutputsStep />);
+    await waitFor(() => expect(capture.outputRows[0]?.onAmountBlur).toEqual(expect.any(Function)));
+    const firstBlurHandler = capture.outputRows[0].onAmountBlur;
+    expect(capture.coinProps.expanded).toBe(false);
+
+    vi.mocked(SendContext.useSendTransaction).mockReturnValue(
+      makeContext({
+        state: {
+          ...makeContext().state,
+          showCoinControl: true,
+          outputs: [{ id: 'out-1', address: 'bc1qdest', amount: '2000', sendMax: false, displayValue: '2000' }],
+        },
+      }) as never,
+    );
+    view.rerender(<OutputsStep />);
+
+    expect(capture.outputRows[0].onAmountBlur).toBe(firstBlurHandler);
+    expect(capture.coinProps.expanded).toBe(true);
+
+    // Out-of-bounds index is a safe no-op
+    mockDispatch.mockClear();
+    capture.outputRows[0].onAmountBlur(99);
+    expect(mockDispatch).not.toHaveBeenCalled();
+  });
 });

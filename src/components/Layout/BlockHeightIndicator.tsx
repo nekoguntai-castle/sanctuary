@@ -52,12 +52,27 @@ export const BlockHeightIndicator: React.FC = () => {
       }
     };
 
-    fetchHeight();
-    const interval = setInterval(fetchHeight, 30000);
+    const pollHeight = () => {
+      if (document.hidden) return;
+      void fetchHeight();
+    };
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        void fetchHeight();
+      }
+    };
+
+    if (!document.hidden) {
+      void fetchHeight();
+    }
+    const interval = setInterval(pollHeight, 30000);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
       active = false;
       tickGeneration++;
       clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       if (tickResetTimeout) clearTimeout(tickResetTimeout);
     };
   }, [selectedNetwork]);

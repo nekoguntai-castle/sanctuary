@@ -2,7 +2,6 @@ import { useMemo } from 'react';
 import {
   keepPreviousData,
   useQuery,
-  useMutation,
   useQueryClient,
   type UseQueryOptions,
 } from '@tanstack/react-query';
@@ -192,6 +191,8 @@ export const useInvalidateAllWallets = createInvalidateAll(walletKeys, [
   walletActivityKeys.recentTransactions.all,
   walletActivityKeys.pendingTransactions.all,
   walletActivityKeys.balanceHistory.all,
+  walletActivityKeys.activitySummary.all,
+  walletActivityKeys.walletSparklines.all,
 ]);
 
 /**
@@ -317,7 +318,8 @@ export function useWalletSparklines(
   wallets: Array<{ id: string; balance: number }>,
   timeframe: Timeframe
 ) {
-  const inputs = sortedSparklineInputs(wallets);
+  const inputs = useMemo(() => sortedSparklineInputs(wallets), [wallets]);
+  const fallback = useMemo(() => unavailableSparklines(inputs), [inputs]);
 
   const query = useQuery({
     queryKey: walletActivityKeys.walletSparklines.list(inputs, timeframe),
@@ -329,24 +331,5 @@ export function useWalletSparklines(
     staleTime: 120000,
   });
 
-  return query.data ?? unavailableSparklines(inputs);
-}
-
-/**
- * Hook to update a wallet
- * Uses manual mutation because it needs dynamic detail key invalidation based on walletId
- */
-export function useUpdateWallet() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: ({ walletId, data }: { walletId: string; data: walletsApi.UpdateWalletRequest }) =>
-      walletsApi.updateWallet(walletId, data),
-    onSuccess: (_data, { walletId }) => {
-      queryClient.invalidateQueries({ queryKey: walletKeys.detail(walletId) });
-      queryClient.invalidateQueries({ queryKey: walletKeys.lists() });
-      // Device lists embed wallet names.
-      queryClient.invalidateQueries({ queryKey: deviceKeys.lists() });
-    },
-  });
+  return query.data ?? fallback;
 }

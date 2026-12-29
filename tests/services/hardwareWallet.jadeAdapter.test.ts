@@ -195,6 +195,16 @@ describe('JadeAdapter', () => {
     requestPort.mockResolvedValueOnce(unusable);
     await expect(new JadeAdapter().connect({ chainEnvironment: 'mainnet', expectedModel: 'Blockstream Jade Plus' }))
       .rejects.toThrow(/not readable\/writable/i);
+    expect(unusable.open).toHaveBeenCalledTimes(1);
+    expect(unusable.close).toHaveBeenCalledTimes(1);
+
+    const unwritable = port();
+    Object.assign(unwritable, { writable: null });
+    requestPort.mockResolvedValueOnce(unwritable);
+    await expect(new JadeAdapter().connect({ chainEnvironment: 'mainnet', expectedModel: 'Blockstream Jade Plus' }))
+      .rejects.toThrow(/not readable\/writable/i);
+    expect(unwritable.open).toHaveBeenCalledTimes(1);
+    expect(unwritable.close).toHaveBeenCalledTimes(1);
 
     requestPort.mockResolvedValueOnce(port());
     mocks.rpc.mockResolvedValueOnce({ id: 'version' });

@@ -753,4 +753,32 @@ describe('AgentManagement', () => {
     await user.click(screen.getAllByRole('button', { name: 'Revoke' }).at(-1)!);
     await waitFor(() => expect(adminApi.revokeWalletAgent).toHaveBeenCalledWith('agent-1'));
   });
+
+  it('keeps AgentKeyModal mounted during and after handleCreateKey background reload, even on reload failure', async () => {
+    const user = userEvent.setup();
+    renderAgentManagement();
+
+    await screen.findByText('Treasury Agent');
+
+    // Prepare a slow background reload that will eventually reject
+    let rejectReload!: (error: Error) => void;
+    vi.mocked(adminApi.getWalletAgents).mockImplementationOnce(
+      () => new Promise((_resolve, reject) => { rejectReload = reject; })
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Issue Key' }));
+    await user.type(screen.getByPlaceholderText('Agent runtime key'), 'Background Reload Key');
+    await user.click(screen.getByRole('button', { name: 'Create Key' }));
+
+    // One-time API key modal remains mounted while background reload is in flight
+    const keyInput = await screen.findByDisplayValue(/^agt_/);
+    expect(keyInput).toBeInTheDocument();
+    expect(screen.getByText(/This token is shown once/)).toBeInTheDocument();
+
+    // Background reload fails -> reports via actionError without unmounting AgentKeyModal
+    rejectReload(new Error('Background refresh failed'));
+
+    expect(await screen.findByText('Background refresh failed')).toBeInTheDocument();
+    expect(screen.getByDisplayValue(/^agt_/)).toBeInTheDocument();
+  });
 });

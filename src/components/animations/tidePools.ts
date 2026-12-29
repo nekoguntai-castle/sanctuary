@@ -21,6 +21,8 @@ export function useTidePools(
   opacity: number,
   active: boolean
 ) {
+  const opacityRef = useRef(opacity);
+  opacityRef.current = opacity;
   const ripplesRef = useRef<TideRipple[]>([]);
   const animationRef = useRef<number | undefined>(undefined);
   const timeRef = useRef<number>(0);
@@ -72,7 +74,7 @@ export function useTidePools(
     window.addEventListener('resize', resizeCanvas);
 
     const drawRipple = (ripple: TideRipple) => {
-      const opacityMultiplier = opacity / 50;
+      const opacityMultiplier = opacityRef.current / 50;
       const colors = colorSchemes[ripple.colorScheme];
       const fadeOut = 1 - ripple.radius / ripple.maxRadius;
 
@@ -132,5 +134,5 @@ export function useTidePools(
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [canvasRef, darkMode, opacity, active]);
+  }, [canvasRef, darkMode, active]);
 }

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { isHardwareWalletSupported } from '../services/hardwareWallet/environment';
 import type {
   HardwareWalletDevice,
@@ -82,6 +82,7 @@ export const useHardwareWallet = (): UseHardwareWalletReturn => {
   const connectGenerationRef = useRef(0);
   const signGenerationRef = useRef(0);
   const connectionLeaseRef = useRef<HardwareWalletConnectionLease | null>(null);
+  const mountedRef = useRef(true);
 
   /**
    * Refresh list of connected devices
@@ -90,18 +91,13 @@ export const useHardwareWallet = (): UseHardwareWalletReturn => {
     try {
       const { getConnectedDevices } = await loadHardwareWalletRuntime();
       const connectedDevices = await getConnectedDevices();
-      setDevices(connectedDevices);
+      if (mountedRef.current) {
+        setDevices(connectedDevices);
+      }
     } catch (err) {
       log.error('Failed to refresh devices', { error: err });
     }
   }, []);
-
-  /**
-   * Initial device discovery
-   */
-  useEffect(() => {
-    refreshDevices();
-  }, [refreshDevices]);
 
   /**
    * Connect to a hardware wallet
@@ -185,7 +181,9 @@ export const useHardwareWallet = (): UseHardwareWalletReturn => {
    * Invalidate in-flight operations and release any active lease on unmount
    */
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       connectGenerationRef.current += 1;
       signGenerationRef.current += 1;
       const lease = connectionLeaseRef.current;
@@ -307,7 +305,7 @@ export const useHardwareWallet = (): UseHardwareWalletReturn => {
     setError(null);
   }, []);
 
-  return {
+  return useMemo(() => ({
     device,
     devices,
     isConnected: device !== null && device.connected,
@@ -321,5 +319,18 @@ export const useHardwareWallet = (): UseHardwareWalletReturn => {
     signPSBT,
     refreshDevices,
     clearError,
-  };
+  }), [
+    device,
+    devices,
+    isSupported,
+    connecting,
+    signing,
+    error,
+    connect,
+    disconnect,
+    signTransaction,
+    signPSBT,
+    refreshDevices,
+    clearError,
+  ]);
 };

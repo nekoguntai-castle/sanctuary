@@ -21,6 +21,8 @@ export function useDigitalRain(
   opacity: number,
   active: boolean
 ) {
+  const opacityRef = useRef(opacity);
+  opacityRef.current = opacity;
   const dropsRef = useRef<RainDrop[]>([]);
   const animationRef = useRef<number | undefined>(undefined);
 
@@ -65,7 +67,7 @@ export function useDigitalRain(
 
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-      const opacityMultiplier = opacity / 50;
+      const opacityMultiplier = opacityRef.current / 50;
 
       ctx.font = '14px monospace';
 
@@ -114,5 +116,5 @@ export function useDigitalRain(
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [canvasRef, darkMode, opacity, createDrop, chars, active]);
+  }, [canvasRef, darkMode, createDrop, chars, active]);
 }

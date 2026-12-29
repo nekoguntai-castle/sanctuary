@@ -1,4 +1,4 @@
-import type { OutputEntry, TransactionAction, TransactionState } from '../types';
+import { createOutputEntry, type OutputEntry, type TransactionAction, type TransactionState } from '../types';
 import { clearPayjoinIfUnbound } from './payjoin';
 import type { ReducerResult } from './types';
 
@@ -24,7 +24,7 @@ function reduceOutputCollectionChange(
   if (action.type === 'ADD_OUTPUT') {
     return {
       ...state,
-      outputs: [...state.outputs, { address: '', amount: '', sendMax: false }],
+      outputs: [...state.outputs, createOutputEntry(false)],
       outputsValid: [...state.outputsValid, null],
     };
   }

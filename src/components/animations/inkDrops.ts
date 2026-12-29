@@ -28,6 +28,8 @@ export function useInkDrops(
   opacity: number,
   active: boolean
 ) {
+  const opacityRef = useRef(opacity);
+  opacityRef.current = opacity;
   const dropsRef = useRef<InkDrop[]>([]);
   const animationRef = useRef<number | undefined>(undefined);
   const timeRef = useRef<number>(0);
@@ -89,7 +91,7 @@ export function useInkDrops(
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       timeRef.current += 0.016;
 
-      const opacityMultiplier = opacity / 50;
+      const opacityMultiplier = opacityRef.current / 50;
 
       if (timeRef.current - lastDropTimeRef.current > 2.5 + Math.random() * 2) {
         if (dropsRef.current.length < 8) {
@@ -164,5 +166,5 @@ export function useInkDrops(
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [canvasRef, darkMode, opacity, active, createDrop]);
+  }, [canvasRef, darkMode, active, createDrop]);
 }

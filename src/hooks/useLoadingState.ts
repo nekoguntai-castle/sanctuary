@@ -7,6 +7,7 @@
 
 import { useState, useCallback } from 'react';
 import { extractErrorMessage } from '@sanctuary/shared/utils/errors';
+import { useLatestRequest } from './useLatestRequest';
 
 interface LoadingState<T = void> {
   /** Whether an async operation is in progress */
@@ -70,37 +71,47 @@ export function useLoadingState<T = void>(
   const [loading, setLoading] = useState(initialLoading);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<T | null>(null);
+  const request = useLatestRequest();
 
   const clearError = useCallback(() => {
     setError(null);
   }, []);
 
   const reset = useCallback(() => {
+    request.invalidate();
     setLoading(false);
     setError(null);
     setData(null);
-  }, []);
+  }, [request]);
 
   const execute = useCallback(
     async (operation: () => Promise<T>): Promise<T | null> => {
+      const token = request.begin();
       setLoading(true);
       setError(null);
 
       try {
         const result = await operation();
-        setData(result);
-        onSuccess?.();
+        if (request.isCurrent(token)) {
+          setData(result);
+          onSuccess?.();
+        }
         return result;
       } catch (err) {
+        if (!request.isCurrent(token)) {
+          return null;
+        }
         const errorMessage = extractErrorMessage(err);
         setError(errorMessage);
         onError?.(errorMessage);
         return null;
       } finally {
-        setLoading(false);
+        if (request.isCurrent(token)) {
+          setLoading(false);
+        }
       }
     },
-    [onSuccess, onError]
+    [onSuccess, onError, request]
   );
 
   return {
@@ -110,27 +121,5 @@ export function useLoadingState<T = void>(
     execute,
     clearError,
     reset,
-  };
-}
-
-/**
- * Simpler hook for operations that don't return data
- *
- * @example
- * const { loading, error, run } = useAsyncAction();
- *
- * const handleDelete = () => run(async () => {
- *   await api.deleteItem(id);
- * });
- */
-export function useAsyncAction(options: UseLoadingStateOptions = {}) {
-  const state = useLoadingState<void>(options);
-
-  return {
-    loading: state.loading,
-    error: state.error,
-    run: state.execute,
-    clearError: state.clearError,
-    reset: state.reset,
   };
 }

@@ -7,7 +7,7 @@
 
 import { useEffect, useState, useCallback } from 'react';
 import { WebSocketChannels } from '@sanctuary/shared/types/websocket';
-import { websocketClient } from '../../services/websocket';
+import { websocketClient, type WebSocketState } from '../../services/websocket';
 
 export interface UseWebSocketReturn {
   connected: boolean;
@@ -40,8 +40,12 @@ export const useWebSocket = (): UseWebSocketReturn => {
       setConnected(isConnected);
       setState(websocketClient.getState());
     };
+    const handleStateChange = (nextState: WebSocketState) => {
+      setState(nextState);
+    };
 
     websocketClient.onConnectionChange(handleConnectionChange);
+    websocketClient.onStateChange(handleStateChange);
 
     // Connect if not already connected.
     // ADR 0001 / 0002: same-origin WebSocket upgrades carry the
@@ -58,14 +62,9 @@ export const useWebSocket = (): UseWebSocketReturn => {
       setState('connected');
     }
 
-    // Update state periodically
-    const interval = setInterval(() => {
-      setState(websocketClient.getState());
-    }, 1000);
-
     return () => {
       websocketClient.offConnectionChange(handleConnectionChange);
-      clearInterval(interval);
+      websocketClient.offStateChange(handleStateChange);
     };
   }, []);
 

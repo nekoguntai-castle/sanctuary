@@ -169,6 +169,27 @@ describe('AnimatedQRCode', () => {
       // Should reset to frame 1
       expect(screen.getByText('Frame 1 / 2')).toBeInTheDocument();
     });
+
+    it('clamps frame index safely and resets when maxFragmentLength shrinks frames while currentFrame > 0', () => {
+      const { rerender } = render(
+        <AnimatedQRCode psbtBase64={mockPsbtBase64} maxFragmentLength={100} />
+      );
+
+      // Advance to frame 3 (index 2)
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(screen.getByText('Frame 3 / 3')).toBeInTheDocument();
+      expect(screen.getByTestId('qr-code')).toHaveAttribute('data-value', mockFrames[2]);
+
+      // Increase maxFragmentLength so frames shrink to 1 frame while currentFrame is still 2
+      vi.mocked(urPsbt.encodePsbtToUrFrames).mockReturnValue(['ur:crypto-psbt/single-large']);
+      rerender(<AnimatedQRCode psbtBase64={mockPsbtBase64} maxFragmentLength={300} />);
+
+      // Must clamp safely to frame 0 without ever passing undefined to QRCodeSVG
+      expect(screen.getByTestId('qr-code')).toHaveAttribute('data-value', 'ur:crypto-psbt/single-large');
+      expect(screen.queryByText(/Frame/)).not.toBeInTheDocument();
+    });
   });
 
   describe('error handling', () => {

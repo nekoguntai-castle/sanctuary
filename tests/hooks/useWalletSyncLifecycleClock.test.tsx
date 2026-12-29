@@ -74,8 +74,9 @@ describe('useWalletSyncLifecycleClock', () => {
   });
 
   it('resets the reading and timer on scope change', () => {
+    const activeWallets = [active('2026-08-26T12:05:00.000Z')];
     const view = renderHook(
-      ({ scope }) => useWalletSyncLifecycleClock([], scope, { maxTickMs: 10_000 }),
+      ({ scope }) => useWalletSyncLifecycleClock(activeWallets, scope, { maxTickMs: 10_000 }),
       { initialProps: { scope: 'wallet-1' } },
     );
     act(() => vi.advanceTimersByTime(5_000));
@@ -85,9 +86,30 @@ describe('useWalletSyncLifecycleClock', () => {
   });
 
   it('clears its only timer on unmount', () => {
-    const view = renderHook(() => useWalletSyncLifecycleClock([], 'wallet-1'));
+    const view = renderHook(() => useWalletSyncLifecycleClock(
+      [active('2026-08-26T12:05:00.000Z')],
+      'wallet-1',
+    ));
     expect(vi.getTimerCount()).toBe(1);
     view.unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('schedules no idle timer when all subjects are settled or empty', () => {
+    const settled: WalletSyncSubject = {
+      syncInProgress: false,
+      lastSyncStatus: 'success',
+      requestedIncrementalSyncGeneration: 1,
+      processedIncrementalSyncGeneration: 1,
+    };
+    const emptyView = renderHook(() => useWalletSyncLifecycleClock([], 'mainnet'));
+    expect(vi.getTimerCount()).toBe(0);
+    emptyView.unmount();
+
+    const settledView = renderHook(() => useWalletSyncLifecycleClock([settled], 'mainnet'));
+    expect(vi.getTimerCount()).toBe(0);
+    act(() => vi.advanceTimersByTime(120_000));
+    expect(settledView.result.current).toBe(START);
     expect(vi.getTimerCount()).toBe(0);
   });
 });

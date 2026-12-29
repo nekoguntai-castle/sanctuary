@@ -32,7 +32,7 @@ interface Sparkle {
 export function useTidalPatterns(
   canvasRef: React.RefObject<HTMLCanvasElement>,
   darkMode: boolean,
-  opacity: number,
+  _opacity: number,
   enabled: boolean
 ) {
   const ripplesRef = useRef<SandRipple[]>([]);
@@ -240,5 +240,5 @@ export function useTidalPatterns(
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [canvasRef, darkMode, opacity, enabled]);
+  }, [canvasRef, darkMode, enabled]);
 }

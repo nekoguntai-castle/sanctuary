@@ -40,7 +40,7 @@ interface Star {
 export function useWindChimes(
   canvasRef: React.RefObject<HTMLCanvasElement>,
   darkMode: boolean,
-  opacity: number,
+  _opacity: number,
   active: boolean
 ): void {
   const chimesRef = useRef<Chime[]>([]);
@@ -295,5 +295,5 @@ export function useWindChimes(
       window.removeEventListener('resize', resize);
       cancelAnimationFrame(animationRef.current);
     };
-  }, [canvasRef, darkMode, opacity, active]);
+  }, [canvasRef, darkMode, active]);
 }

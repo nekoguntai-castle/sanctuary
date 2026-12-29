@@ -46,7 +46,7 @@ interface Cloud {
 export function useSunsetSailing(
   canvasRef: React.RefObject<HTMLCanvasElement>,
   darkMode: boolean,
-  opacity: number,
+  _opacity: number,
   active: boolean
 ): void {
   const boatsRef = useRef<Sailboat[]>([]);
@@ -378,5 +378,5 @@ export function useSunsetSailing(
       window.removeEventListener('resize', resize);
       cancelAnimationFrame(animationRef.current);
     };
-  }, [canvasRef, darkMode, opacity, active]);
+  }, [canvasRef, darkMode, active]);
 }

@@ -20,6 +20,8 @@ export function useRipplingWater(
   opacity: number,
   active: boolean
 ) {
+  const opacityRef = useRef(opacity);
+  opacityRef.current = opacity;
   const ripplesRef = useRef<Ripple[]>([]);
   const animationRef = useRef<number | undefined>(undefined);
   const timeRef = useRef<number>(0);
@@ -64,7 +66,7 @@ export function useRipplingWater(
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       timeRef.current += 0.016;
 
-      const opacityMultiplier = opacity / 50;
+      const opacityMultiplier = opacityRef.current / 50;
 
       if (timeRef.current - lastRippleTimeRef.current > 1 + Math.random() * 2) {
         if (ripplesRef.current.length < 8) {
@@ -110,5 +112,5 @@ export function useRipplingWater(
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [canvasRef, darkMode, opacity, createRipple, active]);
+  }, [canvasRef, darkMode, createRipple, active]);
 }

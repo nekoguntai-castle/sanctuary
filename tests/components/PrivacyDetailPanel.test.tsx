@@ -355,6 +355,49 @@ describe('PrivacyDetailPanel', () => {
 
       expect(onClose).not.toHaveBeenCalled();
     });
+
+    it('guards against duplicate close calls and cancels pending close timer on unmount', async () => {
+      const onClose = vi.fn();
+      const { unmount } = render(<PrivacyDetailPanel {...defaultProps} onClose={onClose} />);
+
+      await act(async () => {
+        vi.advanceTimersByTime(50);
+      });
+
+      // Trigger close twice rapidly via close button and Escape
+      fireEvent.click(screen.getByLabelText('Close panel'));
+      fireEvent.keyDown(document, { key: 'Escape' });
+
+      act(() => {
+        vi.advanceTimersByTime(250);
+      });
+      expect(onClose).toHaveBeenCalledTimes(1);
+
+      // Start closing again and unmount before 200ms timer completes
+      fireEvent.click(screen.getByLabelText('Close panel'));
+      unmount();
+
+      act(() => {
+        vi.advanceTimersByTime(250);
+      });
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('invokes the latest onClose prop when Escape is pressed after rerender', async () => {
+      const firstOnClose = vi.fn();
+      const secondOnClose = vi.fn();
+      const { rerender } = render(<PrivacyDetailPanel {...defaultProps} onClose={firstOnClose} />);
+
+      rerender(<PrivacyDetailPanel {...defaultProps} onClose={secondOnClose} />);
+
+      fireEvent.keyDown(document, { key: 'Escape' });
+      act(() => {
+        vi.advanceTimersByTime(250);
+      });
+
+      expect(firstOnClose).not.toHaveBeenCalled();
+      expect(secondOnClose).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('learn more section', () => {

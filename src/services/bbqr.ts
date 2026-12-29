@@ -58,6 +58,8 @@ export function isBBQr(content: string): boolean {
   return content.startsWith('B$') && content.length >= 8;
 }
 
+const BASE36_PAIR_REGEX = /^[0-9A-Z]{2}$/i;
+
 /**
  * Parse Base36 string to number
  */
@@ -69,14 +71,12 @@ function parseBase36(str: string): number {
  * Parse BBQr header from QR content
  */
 export function parseBBQrHeader(content: string): BBQrHeader | null {
-  if (!isBBQr(content) || content.length < 8) {
+  if (!isBBQr(content)) {
     return null;
   }
 
   const encoding = content[2] as BBQrEncoding;
   const fileType = content[3] as BBQrFileType;
-  const totalParts = parseBase36(content.substring(4, 6));
-  const partIndex = parseBase36(content.substring(6, 8));
 
   // Validate encoding
   if (!['H', '2', 'Z'].includes(encoding)) {
@@ -87,6 +87,20 @@ export function parseBBQrHeader(content: string): BBQrHeader | null {
   // Validate file type
   if (!['P', 'T', 'J', 'C', 'U', 'B', 'X'].includes(fileType)) {
     log.warn('Unknown file type', { fileType });
+    return null;
+  }
+
+  const totalPartsStr = content.substring(4, 6);
+  const partIndexStr = content.substring(6, 8);
+  if (!BASE36_PAIR_REGEX.test(totalPartsStr) || !BASE36_PAIR_REGEX.test(partIndexStr)) {
+    log.warn('Invalid Base36 part header', { totalPartsStr, partIndexStr });
+    return null;
+  }
+
+  const totalParts = parseBase36(totalPartsStr);
+  const partIndex = parseBase36(partIndexStr);
+  if (totalParts < 1 || partIndex >= totalParts) {
+    log.warn('Out-of-range BBQr part header', { totalParts, partIndex });
     return null;
   }
 
@@ -105,16 +119,14 @@ export function extractBBQrData(content: string): string {
  */
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
+const BASE32_LOOKUP: Record<string, number> = Object.fromEntries(
+  Array.from(BASE32_ALPHABET, (char, index) => [char, index]),
+);
+
 /**
  * Decode Base32 string to bytes (RFC 4648, no padding)
  */
 export function decodeBase32(input: string): Uint8Array {
-  // Build lookup table
-  const lookup: Record<string, number> = {};
-  for (let i = 0; i < BASE32_ALPHABET.length; i++) {
-    lookup[BASE32_ALPHABET[i]] = i;
-  }
-
   // Remove any padding (shouldn't be there per BBQr spec)
   const data = input.replace(/=+$/, '').toUpperCase();
 
@@ -129,7 +141,7 @@ export function decodeBase32(input: string): Uint8Array {
 
   for (let i = 0; i < data.length; i++) {
     const char = data[i];
-    const charValue = lookup[char];
+    const charValue = BASE32_LOOKUP[char];
 
     if (charValue === undefined) {
       throw new Error(`Invalid Base32 character: ${char}`);

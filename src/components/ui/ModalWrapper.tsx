@@ -6,8 +6,33 @@
  * and backdrop-click-to-close behavior.
  */
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
+import { lockBodyScroll } from '../../utils/bodyScrollLock';
+
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function trapModalFocus(container: HTMLElement, event: KeyboardEvent): void {
+  const focusable = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  const active = document.activeElement;
+  const isOutside = !container.contains(active);
+
+  if (event.shiftKey) {
+    if (isOutside || active === container || active === first) {
+      event.preventDefault();
+      last.focus();
+    }
+    return;
+  }
+
+  if (isOutside || active === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
 
 const MAX_WIDTH_CLASSES = {
   sm: 'max-w-sm',
@@ -39,10 +64,34 @@ export function ModalWrapper({
   headerBorder = false,
   animation = 'animate-modal-enter',
 }: ModalWrapperProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => lockBodyScroll(), []);
+
+  useEffect(() => {
+    const previouslyFocused = document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
+    const container = containerRef.current as HTMLElement;
+    if (!container.contains(document.activeElement)) {
+      container.focus();
+    }
+
+    return () => {
+      if (previouslyFocused && previouslyFocused.isConnected) {
+        previouslyFocused.focus();
+      }
+    };
+  }, []);
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         onClose();
+        return;
+      }
+      if (event.key === 'Tab') {
+        trapModalFocus(containerRef.current as HTMLElement, event);
       }
     };
     document.addEventListener('keydown', handleKeyDown);
@@ -58,7 +107,9 @@ export function ModalWrapper({
       onClick={onClose}
     >
       <div
-        className={`surface-elevated rounded-xl w-full ${MAX_WIDTH_CLASSES[maxWidth]} max-h-[90vh] overflow-y-auto shadow-xl border border-sanctuary-200 dark:border-sanctuary-700 ${animation} ${className}`}
+        ref={containerRef}
+        tabIndex={-1}
+        className={`surface-elevated rounded-xl w-full ${MAX_WIDTH_CLASSES[maxWidth]} max-h-[90vh] overflow-y-auto shadow-xl border border-sanctuary-200 dark:border-sanctuary-700 outline-none ${animation} ${className}`}
         onClick={(e) => e.stopPropagation()}
       >
         <div
@@ -72,6 +123,7 @@ export function ModalWrapper({
             {title}
           </h3>
           <button
+            type="button"
             onClick={onClose}
             aria-label="Close"
             className="p-1 text-sanctuary-400 hover:text-sanctuary-600 dark:hover:text-sanctuary-300 rounded"

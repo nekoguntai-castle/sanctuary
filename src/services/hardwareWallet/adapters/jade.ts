@@ -177,8 +177,8 @@ export class JadeAdapter implements DeviceAdapter {
           throw new Error(`Selected device is not the requested ${requested.expectedModel ?? 'Jade model'}`);
         }
         await port.open(SERIAL_OPTIONS);
-        if (!port.readable || !port.writable) throw new Error('Serial port not readable/writable');
         this.port = port;
+        if (!port.readable || !port.writable) throw new Error('Serial port not readable/writable');
         this.reader = port.readable.getReader();
         this.writer = port.writable.getWriter();
         const protocol = new JadeProtocolSession({

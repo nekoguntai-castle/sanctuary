@@ -461,7 +461,7 @@ function updateAndDrawPaperAirplane(
 export function usePaperAirplanes(
   canvasRef: React.RefObject<HTMLCanvasElement>,
   darkMode: boolean,
-  opacity: number,
+  _opacity: number,
   enabled: boolean
 ) {
   const airplanesRef = useRef<PaperAirplane[]>([]);
@@ -740,5 +740,5 @@ export function usePaperAirplanes(
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [canvasRef, darkMode, opacity, enabled]);
+  }, [canvasRef, darkMode, enabled]);
 }

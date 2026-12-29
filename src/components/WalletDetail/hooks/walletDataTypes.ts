@@ -102,8 +102,7 @@ export interface UseWalletDataReturn {
   // Explorer
   explorerUrl: string;
 
-  // Users & Groups
-  users: User[];
+  // Groups
   groups: authApi.UserGroup[];
 
   // Share info

@@ -46,6 +46,8 @@ export function useSakuraRedux(
   opacity: number,
   active: boolean
 ) {
+  const opacityRef = useRef(opacity);
+  opacityRef.current = opacity;
   const fallingPetalsRef = useRef<FallingPetal[]>([]);
   const groundPetalsRef = useRef<GroundPetal[]>([]);
   const animationRef = useRef<number | undefined>(undefined);
@@ -230,7 +232,7 @@ export function useSakuraRedux(
       timeRef.current += 0.016;
       const currentTime = Date.now();
 
-      const opacityMultiplier = opacity / 50;
+      const opacityMultiplier = opacityRef.current / 50;
 
       // Calculate ground level - starts at bottom, rises as petals accumulate
       const groundPetalCount = groundPetalsRef.current.length;
@@ -347,5 +349,5 @@ export function useSakuraRedux(
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [canvasRef, darkMode, opacity, createFallingPetal, createGroundPetal, drawPetal, active]);
+  }, [canvasRef, darkMode, createFallingPetal, createGroundPetal, drawPetal, active]);
 }

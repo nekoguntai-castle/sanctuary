@@ -25,6 +25,8 @@ export function useKoiShadows(
   opacity: number,
   active: boolean
 ) {
+  const opacityRef = useRef(opacity);
+  opacityRef.current = opacity;
   const koiRef = useRef<KoiFish[]>([]);
   const animationRef = useRef<number | undefined>(undefined);
   const timeRef = useRef<number>(0);
@@ -85,7 +87,7 @@ export function useKoiShadows(
       ctx.translate(koi.x, koi.y);
       ctx.rotate(koi.angle);
 
-      const opacityMultiplier = opacity / 50;
+      const opacityMultiplier = opacityRef.current / 50;
       const baseOpacity = koi.opacity * opacityMultiplier;
       const colors = getKoiColors(koi.colorScheme, baseOpacity);
 
@@ -237,5 +239,5 @@ export function useKoiShadows(
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [canvasRef, darkMode, opacity, active]);
+  }, [canvasRef, darkMode, active]);
 }

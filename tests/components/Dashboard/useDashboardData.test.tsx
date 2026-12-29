@@ -213,6 +213,27 @@ describe('useDashboardData', () => {
     expect(result.current.selectedNetwork).toBe('mainnet');
   });
 
+  it('does not churn WS wallet subscriptions when wallet balances change with unchanged wallet IDs and memoizes refreshMempoolData', async () => {
+    const { result, rerender } = renderHook(() => useDashboardData());
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const initialRefresh = result.current.refreshMempoolData;
+    expect(mockSubscribeWallets).toHaveBeenCalledTimes(1);
+    expect(mockUnsubscribeWallets).not.toHaveBeenCalled();
+
+    // Update wallet balances (even swapping their balance sort order), keeping the same wallet IDs
+    state.walletsData = (state.walletsData ?? []).map((wallet: any) =>
+      wallet.id === 'w-main-low' ? { ...wallet, balance: 999_999 } : { ...wallet },
+    );
+    rerender();
+
+    expect(mockSubscribeWallets).toHaveBeenCalledTimes(1);
+    expect(mockUnsubscribeWallets).not.toHaveBeenCalled();
+    expect(result.current.refreshMempoolData).toBe(initialRefresh);
+  });
+
   describe('nodeStatusQuery (PR B data → presenter boundary)', () => {
     it('surfaces same-network data as current when not a placeholder', async () => {
       state.bitcoinStatusData = { connected: true, network: 'mainnet', blockHeight: 900000 };

@@ -31,6 +31,13 @@ describe('BBQr helpers', () => {
     expect(parseBBQrHeader('B$XP0201ABC')).toBeNull();
     expect(parseBBQrHeader('B$H?0201ABC')).toBeNull();
     expect(parseBBQrHeader('short')).toBeNull();
+    // Invalid Base36 characters in totalParts or partIndex
+    expect(parseBBQrHeader('B$HP!100ABC')).toBeNull();
+    expect(parseBBQrHeader('B$HP02!0ABC')).toBeNull();
+    // Out-of-range part counts / indices
+    expect(parseBBQrHeader('B$HP0000ABC')).toBeNull();
+    expect(parseBBQrHeader('B$HP0202ABC')).toBeNull();
+    expect(parseBBQrHeader('B$HP0105ABC')).toBeNull();
   });
 
   it('extracts payload after header', () => {
@@ -148,7 +155,7 @@ describe('BBQrDecoder', () => {
 
   it('throws when an expected part index is missing', () => {
     const decoder = new BBQrDecoder();
-    decoder.receivePart('B$HP0101AA');
+    decoder.receivePart('B$HP0201AA');
     // Force metadata to look complete while missing index 0.
     (decoder as any)._totalParts = 1;
     expect(decoder.isComplete()).toBe(true);

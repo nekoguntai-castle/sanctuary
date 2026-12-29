@@ -15,10 +15,11 @@ import { reducePayjoin } from './reducerParts/payjoin';
 import { reduceSigning } from './reducerParts/signing';
 import { reduceTransactionType } from './reducerParts/transactionType';
 import type { ActionReducer, ReducerResult } from './reducerParts/types';
-import type {
-  TransactionState,
-  TransactionAction,
-  WizardStep,
+import {
+  createOutputEntry,
+  type TransactionState,
+  type TransactionAction,
+  type WizardStep,
 } from './types';
 
 // ============================================================================
@@ -39,7 +40,7 @@ export function createInitialState(defaultFeeRate = 1): TransactionState {
     transactionType: null,
 
     // Outputs
-    outputs: [{ address: '', amount: '', sendMax: false }],
+    outputs: [createOutputEntry(false)],
     outputsValid: [null],
     scanningOutputIndex: null,
 

@@ -37,7 +37,7 @@ interface Particle {
 export function useEclipse(
   canvasRef: React.RefObject<HTMLCanvasElement>,
   darkMode: boolean,
-  opacity: number,
+  _opacity: number,
   enabled: boolean
 ) {
   const starsRef = useRef<Star[]>([]);
@@ -336,5 +336,5 @@ export function useEclipse(
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [canvasRef, darkMode, opacity, enabled]);
+  }, [canvasRef, darkMode, enabled]);
 }

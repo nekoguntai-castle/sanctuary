@@ -13,7 +13,7 @@ import type { HardwareDeviceModel } from '../../src/types';
 const mockGetDeviceModels = vi.fn();
 
 vi.mock('../../src/api/devices', () => ({
-  getDeviceModels: () => mockGetDeviceModels(),
+  getDeviceModels: (...args: unknown[]) => mockGetDeviceModels(...args),
 }));
 
 // Mock logger
@@ -424,6 +424,72 @@ describe('useDeviceModels', () => {
       expect(result.current.selectedManufacturer).toBeNull();
       expect(result.current.searchQuery).toBe('');
       expect(result.current.filteredModels).toHaveLength(4);
+    });
+
+    it('keeps clearFilters reference stable across rerenders', async () => {
+      const { result, rerender } = renderHook(() => useDeviceModels());
+
+      await waitFor(() => {
+        expect(result.current.loading).toBe(false);
+      });
+
+      const firstClear = result.current.clearFilters;
+      rerender();
+      expect(result.current.clearFilters).toBe(firstClear);
+    });
+  });
+
+  describe('Abort cleanup', () => {
+    it('passes an AbortSignal and aborts the request on unmount without updating state', async () => {
+      let capturedSignal: AbortSignal | undefined;
+      let resolveModels!: (models: HardwareDeviceModel[]) => void;
+      mockGetDeviceModels.mockImplementationOnce((_filters: unknown, signal?: AbortSignal) => {
+        capturedSignal = signal;
+        return new Promise<HardwareDeviceModel[]>((resolve) => {
+          resolveModels = resolve;
+        });
+      });
+
+      const { unmount } = renderHook(() => useDeviceModels());
+
+      expect(capturedSignal).toBeInstanceOf(AbortSignal);
+      expect(capturedSignal?.aborted).toBe(false);
+
+      unmount();
+      expect(capturedSignal?.aborted).toBe(true);
+
+      await act(async () => {
+        resolveModels(mockModels);
+      });
+    });
+
+    it('ignores AbortError rejections without setting error state', async () => {
+      const abortError = new Error('Aborted');
+      abortError.name = 'AbortError';
+      mockGetDeviceModels.mockRejectedValueOnce(abortError);
+
+      const { result } = renderHook(() => useDeviceModels());
+
+      await waitFor(() => {
+        expect(result.current.loading).toBe(false);
+      });
+
+      expect(result.current.error).toBeNull();
+      expect(result.current.deviceModels).toEqual([]);
+    });
+
+    it('ignores non-AbortError rejection if already unmounted/aborted', async () => {
+      let rejectModels!: (err: Error) => void;
+      mockGetDeviceModels.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+        rejectModels = reject;
+      }));
+
+      const { unmount } = renderHook(() => useDeviceModels());
+      unmount();
+
+      await act(async () => {
+        rejectModels(new Error('late network error'));
+      });
     });
   });
 

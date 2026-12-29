@@ -36,6 +36,8 @@ export function useSmokeCalligraphy(
   opacity: number,
   active: boolean
 ): void {
+  const opacityRef = useRef(opacity);
+  opacityRef.current = opacity;
   const particlesRef = useRef<SmokeParticle[]>([]);
   const sourcesRef = useRef<SmokeSource[]>([]);
   const animationRef = useRef<number>(0);
@@ -50,7 +52,23 @@ export function useSmokeCalligraphy(
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    const pendingTimers = new Set<ReturnType<typeof setTimeout>>();
+
+    const scheduleTimer = (fn: () => void, delay: number) => {
+      const timerId = setTimeout(() => {
+        pendingTimers.delete(timerId);
+        fn();
+      }, delay);
+      pendingTimers.add(timerId);
+    };
+
+    const clearPendingTimers = () => {
+      pendingTimers.forEach((timerId) => clearTimeout(timerId));
+      pendingTimers.clear();
+    };
+
     const resize = () => {
+      clearPendingTimers();
       canvas.width = window.innerWidth;
       canvas.height = window.innerHeight;
       initializeSources();
@@ -93,7 +111,7 @@ export function useSmokeCalligraphy(
     };
 
     const drawSmoke = () => {
-      const opacityMult = opacity / 50;
+      const opacityMult = opacityRef.current / 50;
 
       // Draw each particle
       particlesRef.current.forEach((p) => {
@@ -154,7 +172,7 @@ export function useSmokeCalligraphy(
         if (source.lifetime <= 0) {
           source.active = false;
           // Respawn after a delay
-          setTimeout(() => {
+          scheduleTimer(() => {
             source.x = width * 0.15 + Math.random() * width * 0.7;
             source.lifetime = 10000 + Math.random() * 20000;
             source.active = true;
@@ -203,6 +221,7 @@ export function useSmokeCalligraphy(
     return () => {
       window.removeEventListener('resize', resize);
       cancelAnimationFrame(animationRef.current);
+      clearPendingTimers();
     };
-  }, [canvasRef, darkMode, opacity, active]);
+  }, [canvasRef, darkMode, active]);
 }

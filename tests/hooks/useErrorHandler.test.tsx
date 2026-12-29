@@ -389,5 +389,26 @@ describe("useErrorHandler", () => {
 
       expect(result.current.showWarning).toBe(firstRef);
     });
+
+    it("works with only NotificationProvider without subscribing to AppNotificationContext", () => {
+      const toastOnlyWrapper = ({ children }: { children: ReactNode }) => (
+        <NotificationProvider>{children}</NotificationProvider>
+      );
+
+      const { result } = renderHook(
+        () => ({
+          errorHandler: useErrorHandler(),
+          notifications: useNotifications(),
+        }),
+        { wrapper: toastOnlyWrapper },
+      );
+
+      act(() => {
+        result.current.errorHandler.handleError(new Error("Toast only error"));
+      });
+
+      expect(result.current.notifications.notifications).toHaveLength(1);
+      expect(result.current.notifications.notifications[0].message).toBe("Toast only error");
+    });
   });
 });

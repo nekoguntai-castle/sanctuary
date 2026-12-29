@@ -191,15 +191,6 @@ export const useUser = () => {
 };
 
 /**
- * Hook for components that only need authentication status
- * Reduces re-renders when user preferences change
- */
-export const useAuth = () => {
-  const { isAuthenticated, isLoading, error, notice, login, logout, register, clearError, clearNotice } = useUser();
-  return { isAuthenticated, isLoading, error, notice, login, logout, register, clearError, clearNotice };
-};
-
-/**
  * Hook for components that only need the current user object
  */
 export const useCurrentUser = () => {
@@ -216,12 +207,4 @@ export const useUserPreferences = () => {
     preferences: user ? getUserPreferenceRecord(user) : null,
     updatePreferences,
   };
-};
-
-/**
- * Hook for two-factor authentication flow
- */
-export const useTwoFactor = () => {
-  const { twoFactorPending, verify2FA, cancel2FA } = useUser();
-  return { twoFactorPending, verify2FA, cancel2FA };
 };

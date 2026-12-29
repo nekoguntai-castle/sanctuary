@@ -8,7 +8,7 @@
  * - Computed filtered models list
  */
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { getDeviceModels, HardwareDeviceModel } from '../api/devices';
 import { createLogger } from '../utils/logger';
 
@@ -53,7 +53,6 @@ export interface UseDeviceModelsState {
  */
 export function useDeviceModels(): UseDeviceModelsState {
   const [deviceModels, setDeviceModels] = useState<HardwareDeviceModel[]>([]);
-  const [manufacturers, setManufacturers] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedManufacturer, setSelectedManufacturer] = useState<string | null>(null);
@@ -61,23 +60,37 @@ export function useDeviceModels(): UseDeviceModelsState {
 
   // Fetch device models on mount
   useEffect(() => {
+    const controller = new AbortController();
+
     const fetchModels = async () => {
       try {
-        const models = await getDeviceModels();
+        const models = await getDeviceModels(undefined, controller.signal);
+        if (controller.signal.aborted) return;
         setDeviceModels(models);
-
-        // Extract unique manufacturers
-        const uniqueManufacturers = [...new Set(models.map(m => m.manufacturer))].sort();
-        setManufacturers(uniqueManufacturers);
       } catch (err) {
+        if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+          return;
+        }
         log.error('Failed to fetch device models', { error: err });
         setError('Failed to load device models. Please try again.');
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
       }
     };
-    fetchModels();
+    void fetchModels();
+
+    return () => {
+      controller.abort();
+    };
   }, []);
+
+  // Derive unique sorted manufacturers from loaded models
+  const manufacturers = useMemo(
+    () => [...new Set(deviceModels.map(m => m.manufacturer))].sort(),
+    [deviceModels],
+  );
 
   // Filter models by manufacturer and search query
   const filteredModels = useMemo(() => {
@@ -100,10 +113,10 @@ export function useDeviceModels(): UseDeviceModelsState {
     return models;
   }, [deviceModels, selectedManufacturer, searchQuery]);
 
-  const clearFilters = () => {
+  const clearFilters = useCallback(() => {
     setSelectedManufacturer(null);
     setSearchQuery('');
-  };
+  }, []);
 
   return {
     deviceModels,

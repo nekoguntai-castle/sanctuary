@@ -86,7 +86,7 @@ export const RecipientsSection: React.FC<RecipientsSectionProps> = ({
 
         return (
           <OutputRow
-            key={index}
+            key={output.id ?? index}
             output={output}
             index={index}
             totalOutputs={outputs.length}

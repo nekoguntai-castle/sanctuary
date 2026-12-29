@@ -480,14 +480,3 @@ export function useSendTransaction(): SendTransactionContextValue {
   }
   return context;
 }
-
-/**
- * Hook to access just the dispatch function (for components that only dispatch)
- */
-export function useSendTransactionDispatch(): React.Dispatch<TransactionAction> {
-  const context = useContext(SendTransactionContext);
-  if (!context) {
-    throw new Error('useSendTransactionDispatch must be used within a SendTransactionProvider');
-  }
-  return context.dispatch;
-}

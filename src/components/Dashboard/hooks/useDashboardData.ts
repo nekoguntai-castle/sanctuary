@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from 'react';
+import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { WebSocketTransactionData, WebSocketBalanceData, WebSocketConfirmationData } from '../../../types';
 import * as adminApi from '../../../api/admin';
@@ -231,24 +231,27 @@ export function useDashboardData() {
   const priceChangePositive = priceChange24h !== null && priceChange24h >= 0;
 
   // Function to refresh mempool/block data
-  const refreshMempoolData = () => {
+  const refreshMempoolData = useCallback(() => {
     refetchMempool();
-  };
+  }, [refetchMempool]);
+
+  const filteredWalletIdsRef = useRef(filteredWalletIds);
+  filteredWalletIdsRef.current = filteredWalletIds;
+  const filteredWalletIdsSignature = useMemo(
+    () => [...filteredWalletIds].sort().join(','),
+    [filteredWalletIds],
+  );
 
   // Subscribe to active-network wallet events (single batch message for efficiency)
   useEffect(() => {
-    if (filteredWallets.length > 0) {
-      const walletIds = filteredWallets.map(wallet => wallet.id);
-      subscribeWallets(walletIds);
-    }
+    if (!filteredWalletIdsSignature) return;
+    const walletIds = filteredWalletIdsRef.current;
+    subscribeWallets(walletIds);
     // Cleanup: unsubscribe from all wallets when effect re-runs or component unmounts
     return () => {
-      if (filteredWallets.length > 0) {
-        const walletIds = filteredWallets.map(wallet => wallet.id);
-        unsubscribeWallets(walletIds);
-      }
+      unsubscribeWallets(walletIds);
     };
-  }, [filteredWallets, subscribeWallets, unsubscribeWallets]);
+  }, [filteredWalletIdsSignature, subscribeWallets, unsubscribeWallets]);
 
   // Refetch wallet data when window becomes visible (handles missed WS events)
   useEffect(() => {

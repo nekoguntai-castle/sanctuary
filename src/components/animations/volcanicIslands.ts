@@ -45,7 +45,7 @@ interface Star {
 export function useVolcanicIslands(
   canvasRef: React.RefObject<HTMLCanvasElement>,
   darkMode: boolean,
-  opacity: number,
+  _opacity: number,
   enabled: boolean
 ) {
   const particlesRef = useRef<LavaParticle[]>([]);
@@ -65,17 +65,50 @@ export function useVolcanicIslands(
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    let cachedSkyGradient: CanvasGradient | null = null;
+    let cachedOceanGradient: CanvasGradient | null = null;
+
+    const buildBackdropGradients = (h: number, currentHorizonY: number) => {
+      const skyGradient = ctx.createLinearGradient(0, 0, 0, currentHorizonY);
+      if (darkMode) {
+        skyGradient.addColorStop(0, '#050510');
+        skyGradient.addColorStop(0.4, '#0a0815');
+        skyGradient.addColorStop(0.7, '#150a10');
+        skyGradient.addColorStop(1, '#1a0a0a');
+      } else {
+        skyGradient.addColorStop(0, '#0a0a1a');
+        skyGradient.addColorStop(0.4, '#150f20');
+        skyGradient.addColorStop(0.7, '#201015');
+        skyGradient.addColorStop(1, '#251510');
+      }
+      cachedSkyGradient = skyGradient;
+
+      const oceanGradient = ctx.createLinearGradient(0, currentHorizonY, 0, h);
+      if (darkMode) {
+        oceanGradient.addColorStop(0, '#0a0515');
+        oceanGradient.addColorStop(0.3, '#080410');
+        oceanGradient.addColorStop(1, '#05030a');
+      } else {
+        oceanGradient.addColorStop(0, '#100a1a');
+        oceanGradient.addColorStop(0.3, '#0d0815');
+        oceanGradient.addColorStop(1, '#0a0610');
+      }
+      cachedOceanGradient = oceanGradient;
+    };
+
     const resizeCanvas = () => {
       canvas.width = window.innerWidth;
       canvas.height = window.innerHeight;
+      buildBackdropGradients(canvas.height, horizonY);
     };
 
-    resizeCanvas();
-    window.addEventListener('resize', resizeCanvas);
-
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
     const width = canvas.width;
     const height = canvas.height;
     const horizonY = height * 0.55;
+    buildBackdropGradients(height, horizonY);
+    window.addEventListener('resize', resizeCanvas);
     const volcanoX = width * 0.85;
     const volcanoY = horizonY - height * 0.15;
 
@@ -268,19 +301,7 @@ export function useVolcanicIslands(
       glowPulseRef.current += 0.02;
 
       // Night sky gradient
-      const skyGradient = ctx.createLinearGradient(0, 0, 0, horizonY);
-      if (darkMode) {
-        skyGradient.addColorStop(0, '#050510');
-        skyGradient.addColorStop(0.4, '#0a0815');
-        skyGradient.addColorStop(0.7, '#150a10');
-        skyGradient.addColorStop(1, '#1a0a0a');
-      } else {
-        skyGradient.addColorStop(0, '#0a0a1a');
-        skyGradient.addColorStop(0.4, '#150f20');
-        skyGradient.addColorStop(0.7, '#201015');
-        skyGradient.addColorStop(1, '#251510');
-      }
-      ctx.fillStyle = skyGradient;
+      ctx.fillStyle = cachedSkyGradient as CanvasGradient;
       ctx.fillRect(0, 0, currentWidth, horizonY);
 
       // Draw stars
@@ -298,17 +319,7 @@ export function useVolcanicIslands(
       drawVolcano(ctx, volcanoX, volcanoY);
 
       // Ocean
-      const oceanGradient = ctx.createLinearGradient(0, horizonY, 0, currentHeight);
-      if (darkMode) {
-        oceanGradient.addColorStop(0, '#0a0515');
-        oceanGradient.addColorStop(0.3, '#080410');
-        oceanGradient.addColorStop(1, '#05030a');
-      } else {
-        oceanGradient.addColorStop(0, '#100a1a');
-        oceanGradient.addColorStop(0.3, '#0d0815');
-        oceanGradient.addColorStop(1, '#0a0610');
-      }
-      ctx.fillStyle = oceanGradient;
+      ctx.fillStyle = cachedOceanGradient as CanvasGradient;
       ctx.fillRect(0, horizonY, currentWidth, currentHeight - horizonY);
 
       // Volcanic glow reflection on water
@@ -429,5 +440,5 @@ export function useVolcanicIslands(
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [canvasRef, darkMode, opacity, enabled]);
+  }, [canvasRef, darkMode, enabled]);
 }

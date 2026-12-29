@@ -38,7 +38,10 @@ export function useWalletSyncLifecycleClock(
       setReading({ scopeKey, now });
     }
     const boundary = getNextWalletSyncBoundary(subjects, now);
-    const boundaryDelay = boundary === null ? maxTickMs : Math.max(1, boundary - now);
+    if (boundary === null) {
+      return;
+    }
+    const boundaryDelay = Math.max(1, boundary - now);
     const timer = setTimeout(() => {
       setReading({ scopeKey, now: nowProvider() });
     }, Math.min(maxTickMs, boundaryDelay));

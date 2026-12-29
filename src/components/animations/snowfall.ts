@@ -24,6 +24,8 @@ export function useSnowfall(
   opacity: number,
   active: boolean
 ) {
+  const opacityRef = useRef(opacity);
+  opacityRef.current = opacity;
   const snowflakesRef = useRef<Snowflake[]>([]);
   const animationRef = useRef<number | undefined>(undefined);
   const timeRef = useRef<number>(0);
@@ -145,7 +147,7 @@ export function useSnowfall(
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       timeRef.current += 0.016;
 
-      const opacityMultiplier = opacity / 50;
+      const opacityMultiplier = opacityRef.current / 50;
 
       snowflakesRef.current.forEach((flake, index) => {
         flake.y += flake.speed;
@@ -170,5 +172,5 @@ export function useSnowfall(
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [canvasRef, darkMode, opacity, createSnowflake, drawSnowflake, active]);
+  }, [canvasRef, darkMode, createSnowflake, drawSnowflake, active]);
 }

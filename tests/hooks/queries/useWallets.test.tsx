@@ -10,7 +10,6 @@ useImportWallet,
 useInvalidateAllWallets,
 usePendingTransactions,
 useRecentTransactions,
-useUpdateWallet,
 useWalletSparklines,
 type WalletSparklineResult,
 useWallets,
@@ -23,7 +22,6 @@ vi.mock('../../../src/api/wallets', () => ({
   getWallets: vi.fn(),
   createWallet: vi.fn(),
   importWallet: vi.fn(),
-  updateWallet: vi.fn(),
 }));
 
 vi.mock('../../../src/api/transactions', () => ({
@@ -39,7 +37,6 @@ import * as walletsApi from '../../../src/api/wallets';
 const mockGetWallets = vi.mocked(walletsApi.getWallets);
 const mockCreateWallet = vi.mocked(walletsApi.createWallet);
 const mockImportWallet = vi.mocked(walletsApi.importWallet);
-const mockUpdateWallet = vi.mocked(walletsApi.updateWallet);
 const mockGetRecentTransactions = vi.mocked(transactionsApi.getRecentTransactions);
 const mockGetPendingTransactions = vi.mocked(transactionsApi.getPendingTransactions);
 const mockGetBalanceHistory = vi.mocked(transactionsApi.getBalanceHistory);
@@ -186,22 +183,6 @@ describe('wallet query and mutation hooks', () => {
     expect(mockImportWallet).toHaveBeenCalled();
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: walletKeys.lists() });
     // An import can create devices, so the sidebar device list must refresh too.
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: deviceKeys.lists() });
-  });
-
-  it('updates wallet and invalidates detail + list queries', async () => {
-    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
-    mockUpdateWallet.mockResolvedValue({ id: 'w1', name: 'Updated' } as any);
-
-    const { result } = renderHook(() => useUpdateWallet(), { wrapper: createWrapper(queryClient) });
-    await result.current.mutateAsync({
-      walletId: 'w1',
-      data: { name: 'Updated' } as any,
-    });
-
-    expect(mockUpdateWallet).toHaveBeenCalledWith('w1', { name: 'Updated' });
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: walletKeys.detail('w1') });
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: walletKeys.lists() });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: deviceKeys.lists() });
   });
 });
@@ -356,6 +337,12 @@ describe('wallet cache helper hooks', () => {
     });
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: walletActivityKeys.balanceHistory.all,
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: walletActivityKeys.activitySummary.all,
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: walletActivityKeys.walletSparklines.all,
     });
   });
 
@@ -563,8 +550,23 @@ describe('useWalletSparklines', () => {
   });
 
   it('returns empty object for empty wallets', () => {
-    const { result } = renderHook(() => useWalletSparklines([], '1W'), { wrapper: createWrapper(queryClient) });
-    expect(result.current).toEqual({});
+    const { result, rerender } = renderHook(
+      ({ wallets }) => useWalletSparklines(wallets, '1W'),
+      { initialProps: { wallets: [] as Array<{ id: string; balance: number }> }, wrapper: createWrapper(queryClient) },
+    );
+    const firstFallback = result.current;
+    expect(firstFallback).toEqual({});
+    rerender({ wallets: firstFallback ? [] : [] });
+    // When wallets reference is unchanged, fallback map is memoized
+    const stableWallets = [{ id: 'w-pending', balance: 100 }];
+    mockGetBalanceHistory.mockImplementation(() => new Promise(() => {}));
+    const pendingView = renderHook(
+      () => useWalletSparklines(stableWallets, '1W'),
+      { wrapper: createWrapper(queryClient) },
+    );
+    const pendingFallback1 = pendingView.result.current;
+    pendingView.rerender();
+    expect(pendingView.result.current).toBe(pendingFallback1);
   });
 
   it('marks wallets with fewer than 2 real points unavailable', async () => {

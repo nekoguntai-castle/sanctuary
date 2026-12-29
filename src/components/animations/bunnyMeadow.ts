@@ -8,7 +8,7 @@ import {
 export function useBunnyMeadow(
   canvasRef: RefObject<HTMLCanvasElement>,
   darkMode: boolean,
-  opacity: number,
+  _opacity: number,
   active: boolean,
 ) {
   useEffect(() => {
@@ -46,5 +46,5 @@ export function useBunnyMeadow(
         cancelAnimationFrame(animationId);
       }
     };
-  }, [canvasRef, darkMode, opacity, active]);
+  }, [canvasRef, darkMode, active]);
 }

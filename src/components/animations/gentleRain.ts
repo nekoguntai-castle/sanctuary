@@ -28,6 +28,8 @@ export function useGentleRain(
   opacity: number,
   active: boolean
 ) {
+  const opacityRef = useRef(opacity);
+  opacityRef.current = opacity;
   const dropsRef = useRef<RainDrop[]>([]);
   const splashesRef = useRef<Splash[]>([]);
   const animationRef = useRef<number | undefined>(undefined);
@@ -63,7 +65,7 @@ export function useGentleRain(
 
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-      const opacityMultiplier = opacity / 50;
+      const opacityMultiplier = opacityRef.current / 50;
 
       const rainColor = darkMode
         ? { r: 180, g: 200, b: 230 }
@@ -125,5 +127,5 @@ export function useGentleRain(
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [canvasRef, darkMode, opacity, active]);
+  }, [canvasRef, darkMode, active]);
 }

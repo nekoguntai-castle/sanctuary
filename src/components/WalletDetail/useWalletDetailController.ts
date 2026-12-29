@@ -281,6 +281,13 @@ export const useWalletDetailController = () => {
   const [showDangerZone, setShowDangerZone] = useState(false);
   const walletAgentLinks = useWalletAgentLinks(id, user?.isAdmin);
 
+  useEffect(() => {
+    setAddressSubTab('receive');
+    setAccessSubTab('ownership');
+    setSettingsSubTab('general');
+    setShowDangerZone(false);
+  }, [id]);
+
   const { logs, isPaused, isLoading: logsLoading, clearLogs, togglePause } = useWalletLogs(id, {
     enabled: visibleActiveTab === 'log',
     maxEntries: 500,

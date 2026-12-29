@@ -26,7 +26,7 @@ import { useAppNotifications, type CreateNotificationInput } from '../contexts/A
 
 export function useNotify() {
   const { addNotification: addToast, removeNotification: removeToast, clearAll: clearToasts } = useNotifications();
-  const appNotifications = useAppNotifications();
+  const { addNotification: addAppNotification, removeNotificationsByType } = useAppNotifications();
 
   // --- Toast shortcuts (transient) ---
 
@@ -49,12 +49,12 @@ export function useNotify() {
   // --- App notification shortcuts (persistent/scoped) ---
 
   const badge = useCallback((input: CreateNotificationInput) => {
-    return appNotifications.addNotification(input);
-  }, [appNotifications]);
+    return addAppNotification(input);
+  }, [addAppNotification]);
 
   const removeBadge = useCallback((type: string, scopeId?: string) => {
-    appNotifications.removeNotificationsByType(type, scopeId);
-  }, [appNotifications]);
+    removeNotificationsByType(type, scopeId);
+  }, [removeNotificationsByType]);
 
   return useMemo(() => ({
     // Toast (transient)
@@ -68,6 +68,5 @@ export function useNotify() {
     // App (persistent/scoped)
     badge,
     removeBadge,
-    appNotifications,
-  }), [success, error, info, warning, removeToast, clearToasts, badge, removeBadge, appNotifications]);
+  }), [success, error, info, warning, removeToast, clearToasts, badge, removeBadge]);
 }

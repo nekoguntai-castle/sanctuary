@@ -23,6 +23,8 @@ export function useFloatingShields(
   opacity: number,
   active: boolean
 ) {
+  const opacityRef = useRef(opacity);
+  opacityRef.current = opacity;
   const shieldsRef = useRef<Shield[]>([]);
   const animationRef = useRef<number | undefined>(undefined);
   const timeRef = useRef<number>(0);
@@ -113,7 +115,7 @@ export function useFloatingShields(
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       timeRef.current += 0.016;
 
-      const opacityMultiplier = opacity / 50;
+      const opacityMultiplier = opacityRef.current / 50;
 
       shieldsRef.current.forEach((shield) => {
         shield.x += shield.vx;
@@ -139,5 +141,5 @@ export function useFloatingShields(
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [canvasRef, darkMode, opacity, createShield, drawShield, active]);
+  }, [canvasRef, darkMode, createShield, drawShield, active]);
 }

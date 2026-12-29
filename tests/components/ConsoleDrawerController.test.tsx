@@ -685,4 +685,191 @@ describe("useConsoleDrawerController in-flight turn results after a session swit
       await firstReplay;
     });
   });
+
+  it("ignores stale refreshPrompts results and errors when a newer refresh supersedes it", async () => {
+    const firstRefresh = createDeferred<{ prompts: unknown[] }>();
+    const secondRefresh = createDeferred<{ prompts: unknown[] }>();
+    const thirdRefresh = createDeferred<{ prompts: unknown[] }>();
+    const fourthRefresh = createDeferred<{ prompts: unknown[] }>();
+
+    const { result } = renderHook(() =>
+      useConsoleDrawerController({
+        isOpen: true,
+        wallets,
+        selectedNetwork: "mainnet",
+      }),
+    );
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    vi.mocked(consoleApi.listPromptHistory)
+      .mockReturnValueOnce(firstRefresh.promise as any)
+      .mockReturnValueOnce(secondRefresh.promise as any)
+      .mockReturnValueOnce(thirdRefresh.promise as any)
+      .mockReturnValueOnce(fourthRefresh.promise as any);
+
+    let p1!: Promise<void>;
+    let p2!: Promise<void>;
+    act(() => {
+      p1 = result.current.refreshPrompts();
+      p2 = result.current.refreshPrompts();
+    });
+
+    await act(async () => {
+      secondRefresh.resolve({ prompts: [{ ...promptHistory, id: "prompt-fresh" }] });
+      await p2;
+    });
+    expect(result.current.prompts.map((p) => p.id)).toEqual(["prompt-fresh"]);
+
+    // Stale first resolve must not overwrite fresher prompt list
+    await act(async () => {
+      firstRefresh.resolve({ prompts: [{ ...promptHistory, id: "prompt-stale" }] });
+      await p1;
+    });
+    expect(result.current.prompts.map((p) => p.id)).toEqual(["prompt-fresh"]);
+
+    // Stale rejection after newer refresh must not set error
+    let p3!: Promise<void>;
+    let p4!: Promise<void>;
+    act(() => {
+      p3 = result.current.refreshPrompts();
+      p4 = result.current.refreshPrompts();
+    });
+    await act(async () => {
+      fourthRefresh.resolve({ prompts: [{ ...promptHistory, id: "prompt-newest" }] });
+      await p4;
+    });
+    await act(async () => {
+      thirdRefresh.reject(new Error("stale prompt error"));
+      await p3;
+    });
+    expect(result.current.error).toBeNull();
+    expect(result.current.prompts.map((p) => p.id)).toEqual(["prompt-newest"]);
+  });
+
+  it("ignores stale loadSessionTurns from an earlier visit to the same session (A -> B -> A)", async () => {
+    const firstA = createDeferred<{ turns: unknown[] }>();
+    const secondA = createDeferred<{ turns: unknown[] }>();
+    const failingFirstA = createDeferred<{ turns: unknown[] }>();
+    const freshSecondA = createDeferred<{ turns: unknown[] }>();
+
+    const { result } = renderHook(() =>
+      useConsoleDrawerController({
+        isOpen: true,
+        wallets,
+        selectedNetwork: "mainnet",
+      }),
+    );
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    vi.mocked(consoleApi.listConsoleTurns)
+      .mockReturnValueOnce(firstA.promise as any)
+      .mockResolvedValueOnce({ turns: [makeTurn("session-b")] } as any)
+      .mockReturnValueOnce(secondA.promise as any)
+      .mockReturnValueOnce(failingFirstA.promise as any)
+      .mockResolvedValueOnce({ turns: [makeTurn("session-b")] } as any)
+      .mockReturnValueOnce(freshSecondA.promise as any);
+
+    let load1!: Promise<void>;
+    let load2!: Promise<void>;
+    await act(async () => {
+      load1 = result.current.selectSession("session-a");
+    });
+    await act(async () => {
+      await result.current.selectSession("session-b");
+    });
+    await act(async () => {
+      load2 = result.current.selectSession("session-a");
+    });
+
+    await act(async () => {
+      secondA.resolve({ turns: [{ ...makeTurn("session-a"), response: "fresh-a" }] });
+      await load2;
+    });
+    expect(result.current.messages.map((m) => m.content)).toContain("fresh-a");
+
+    await act(async () => {
+      firstA.resolve({ turns: [{ ...makeTurn("session-a"), response: "stale-a" }] });
+      await load1;
+    });
+    expect(result.current.messages.map((m) => m.content)).toContain("fresh-a");
+    expect(result.current.messages.map((m) => m.content)).not.toContain("stale-a");
+
+    // Also verify stale rejection from earlier visit to session-a does not surface an error
+    let failLoad1!: Promise<void>;
+    let okLoad2!: Promise<void>;
+    await act(async () => {
+      failLoad1 = result.current.selectSession("session-a");
+    });
+    await act(async () => {
+      await result.current.selectSession("session-b");
+    });
+    await act(async () => {
+      okLoad2 = result.current.selectSession("session-a");
+    });
+    await act(async () => {
+      freshSecondA.resolve({ turns: [{ ...makeTurn("session-a"), response: "fresh-a-2" }] });
+      await okLoad2;
+    });
+    await act(async () => {
+      failingFirstA.reject(new Error("stale-a-error"));
+      await failLoad1;
+    });
+    expect(result.current.error).toBeNull();
+    expect(result.current.messages.map((m) => m.content)).toContain("fresh-a-2");
+  });
+
+  it("does not clear or overwrite error for session B when clearSelectedSession for session A settles after switching", async () => {
+    const deleteDeferred = createDeferred<void>();
+    const deleteFailDeferred = createDeferred<void>();
+    vi.mocked(consoleApi.listConsoleSessions).mockResolvedValue({
+      sessions: [
+        { ...session, id: "session-a" },
+        { ...session, id: "session-b" },
+      ],
+    } as any);
+    vi.mocked(consoleApi.deleteConsoleSession)
+      .mockReturnValueOnce(deleteDeferred.promise as any)
+      .mockReturnValueOnce(deleteFailDeferred.promise as any);
+
+    const result = await renderReadyController();
+    await act(async () => {
+      await result.current.selectSession("session-a");
+    });
+
+    let clearA!: Promise<void>;
+    act(() => {
+      clearA = result.current.clearSelectedSession();
+    });
+
+    // Switch to session B before delete of session A resolves
+    await act(async () => {
+      await result.current.selectSession("session-b");
+    });
+    expect(result.current.selectedSessionId).toBe("session-b");
+    expect(contentsOf(result)).toEqual(sessionBTranscript);
+
+    await act(async () => {
+      deleteDeferred.resolve();
+      await clearA;
+    });
+
+    // Session A removed from list, but session B remains selected with intact transcript
+    expect(result.current.sessions.map((s) => s.id)).toEqual(["session-b"]);
+    expect(result.current.selectedSessionId).toBe("session-b");
+    expect(contentsOf(result)).toEqual(sessionBTranscript);
+
+    // Now start clearing session B, switch to new session before rejection -> error suppressed
+    let clearB!: Promise<void>;
+    act(() => {
+      clearB = result.current.clearSelectedSession();
+    });
+    act(() => {
+      result.current.startNewSession();
+    });
+    await act(async () => {
+      deleteFailDeferred.reject(new Error("stale clear failure"));
+      await clearB;
+    });
+    expect(result.current.error).toBeNull();
+  });
 });

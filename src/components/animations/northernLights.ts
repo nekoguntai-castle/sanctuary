@@ -22,6 +22,8 @@ export function useNorthernLights(
   opacity: number,
   active: boolean
 ) {
+  const opacityRef = useRef(opacity);
+  opacityRef.current = opacity;
   const bandsRef = useRef<AuroraBand[]>([]);
   const animationRef = useRef<number | undefined>(undefined);
   const timeRef = useRef<number>(0);
@@ -59,7 +61,7 @@ export function useNorthernLights(
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       timeRef.current += 0.016;
 
-      const opacityMultiplier = opacity / 50;
+      const opacityMultiplier = opacityRef.current / 50;
 
       bandsRef.current.forEach((band) => {
         const colorPhase = timeRef.current * 0.1 + band.colorShift;
@@ -114,5 +116,5 @@ export function useNorthernLights(
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [canvasRef, darkMode, opacity, active]);
+  }, [canvasRef, darkMode, active]);
 }

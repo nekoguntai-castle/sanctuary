@@ -290,7 +290,7 @@ function drawButterflyShape(
 export function useLavenderFields(
   canvasRef: React.RefObject<HTMLCanvasElement>,
   darkMode: boolean,
-  opacity: number,
+  _opacity: number,
   active: boolean
 ): void {
   const stemsRef = useRef<LavenderStem[]>([]);
@@ -548,5 +548,5 @@ export function useLavenderFields(
       window.removeEventListener('resize', resize);
       cancelAnimationFrame(animationRef.current);
     };
-  }, [canvasRef, darkMode, opacity, active]);
+  }, [canvasRef, darkMode, active]);
 }

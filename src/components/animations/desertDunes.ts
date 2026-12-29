@@ -67,7 +67,7 @@ interface Star {
 export function useDesertDunes(
   canvasRef: RefObject<HTMLCanvasElement>,
   darkMode: boolean,
-  opacity: number,
+  _opacity: number,
   active: boolean
 ) {
   useEffect(() => {
@@ -710,5 +710,5 @@ export function useDesertDunes(
       window.removeEventListener('resize', resize);
       cancelAnimationFrame(animationId);
     };
-  }, [canvasRef, darkMode, opacity, active]);
+  }, [canvasRef, darkMode, active]);
 }

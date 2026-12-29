@@ -23,6 +23,8 @@ export function useEmbersRising(
   opacity: number,
   active: boolean
 ) {
+  const opacityRef = useRef(opacity);
+  opacityRef.current = opacity;
   const embersRef = useRef<Ember[]>([]);
   const animationRef = useRef<number | undefined>(undefined);
   const timeRef = useRef<number>(0);
@@ -68,7 +70,7 @@ export function useEmbersRising(
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       timeRef.current += 0.016;
 
-      const opacityMultiplier = opacity / 50;
+      const opacityMultiplier = opacityRef.current / 50;
 
       embersRef.current.forEach((ember, index) => {
         ember.y -= ember.speed;
@@ -119,5 +121,5 @@ export function useEmbersRising(
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [canvasRef, opacity, createEmber, active]);
+  }, [canvasRef, createEmber, active]);
 }

@@ -37,6 +37,8 @@ export function useSatsSymbol(
   opacity: number,
   active: boolean
 ) {
+  const opacityRef = useRef(opacity);
+  opacityRef.current = opacity;
   const symbolsRef = useRef<SatsSymbol[]>([]);
   const particlesRef = useRef<Particle[]>([]);
   const animationRef = useRef<number | undefined>(undefined);
@@ -84,7 +86,7 @@ export function useSatsSymbol(
 
       const pulse = Math.sin(symbol.pulsePhase) * 0.15 + 1;
       const size = symbol.size * pulse;
-      const opacityMultiplier = opacity / 50;
+      const opacityMultiplier = opacityRef.current / 50;
       const baseOpacity = symbol.opacity * opacityMultiplier;
 
       // Colors
@@ -167,7 +169,7 @@ export function useSatsSymbol(
 
     // Draw a particle
     const drawParticle = (particle: Particle) => {
-      const opacityMultiplier = opacity / 50;
+      const opacityMultiplier = opacityRef.current / 50;
       const lifeRatio = particle.life / particle.maxLife;
       const alpha = particle.opacity * lifeRatio * opacityMultiplier;
 
@@ -232,5 +234,5 @@ export function useSatsSymbol(
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [canvasRef, darkMode, opacity, active]);
+  }, [canvasRef, darkMode, active]);
 }

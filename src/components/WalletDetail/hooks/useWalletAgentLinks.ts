@@ -12,8 +12,8 @@ export function useWalletAgentLinks(walletId: string | undefined, isAdmin: boole
   const [walletAgentLinks, setWalletAgentLinks] = useState<WalletAgentLinkBadge[]>([]);
 
   useEffect(() => {
+    setWalletAgentLinks([]);
     if (!walletId || !isAdmin) {
-      setWalletAgentLinks([]);
       return;
     }
 

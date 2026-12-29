@@ -25,6 +25,8 @@ export function useHashStorm(
   opacity: number,
   active: boolean
 ): void {
+  const opacityRef = useRef(opacity);
+  opacityRef.current = opacity;
   const charsRef = useRef<HashChar[]>([]);
   const animationRef = useRef<number>(0);
   const timeRef = useRef<number>(0);
@@ -190,7 +192,7 @@ export function useHashStorm(
       const time = timeRef.current;
 
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      const opacityMult = opacity / 50;
+      const opacityMult = opacityRef.current / 50;
 
       // Spawn new characters from center
       if (Math.random() < 0.15) {
@@ -235,5 +237,5 @@ export function useHashStorm(
       window.removeEventListener('resize', resize);
       cancelAnimationFrame(animationRef.current);
     };
-  }, [canvasRef, darkMode, opacity, active]);
+  }, [canvasRef, darkMode, active]);
 }

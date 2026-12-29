@@ -21,6 +21,8 @@ export function useConstellation(
   opacity: number,
   active: boolean
 ) {
+  const opacityRef = useRef(opacity);
+  opacityRef.current = opacity;
   const nodesRef = useRef<Node[]>([]);
   const animationRef = useRef<number | undefined>(undefined);
   const timeRef = useRef<number>(0);
@@ -66,7 +68,7 @@ export function useConstellation(
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       timeRef.current += 0.016;
 
-      const opacityMultiplier = opacity / 50;
+      const opacityMultiplier = opacityRef.current / 50;
       const nodes = nodesRef.current;
 
       nodes.forEach((node) => {
@@ -142,5 +144,5 @@ export function useConstellation(
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [canvasRef, darkMode, opacity, createNode, active]);
+  }, [canvasRef, darkMode, createNode, active]);
 }

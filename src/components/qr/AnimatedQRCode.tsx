@@ -55,10 +55,10 @@ export const AnimatedQRCode: React.FC<AnimatedQRCodeProps> = ({
     return () => clearInterval(interval);
   }, [frames.length, frameInterval]);
 
-  // Reset frame when PSBT changes
+  // Reset frame when PSBT or fragment length changes
   useEffect(() => {
     setCurrentFrame(0);
-  }, [psbtBase64]);
+  }, [psbtBase64, maxFragmentLength]);
 
   if (frames.length === 0) {
     return (
@@ -71,7 +71,8 @@ export const AnimatedQRCode: React.FC<AnimatedQRCodeProps> = ({
     );
   }
 
-  const currentData = frames[currentFrame];
+  const safeFrame = currentFrame < frames.length ? currentFrame : 0;
+  const currentData = frames[safeFrame];
 
   return (
     <div className="flex flex-col items-center">
@@ -85,7 +86,7 @@ export const AnimatedQRCode: React.FC<AnimatedQRCodeProps> = ({
       </div>
       {showCounter && frames.length > 1 && (
         <div className="mt-2 text-sm text-sanctuary-500 dark:text-sanctuary-400">
-          Frame {currentFrame + 1} / {frames.length}
+          Frame {safeFrame + 1} / {frames.length}
         </div>
       )}
     </div>

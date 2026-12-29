@@ -23,6 +23,8 @@ export function useBitcoinParticles(
   opacity: number,
   active: boolean
 ) {
+  const opacityRef = useRef(opacity);
+  opacityRef.current = opacity;
   const particlesRef = useRef<BitcoinParticle[]>([]);
   const animationRef = useRef<number | undefined>(undefined);
 
@@ -101,7 +103,7 @@ export function useBitcoinParticles(
 
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-      const opacityMultiplier = opacity / 50;
+      const opacityMultiplier = opacityRef.current / 50;
 
       particlesRef.current.forEach((particle, index) => {
         particle.x += particle.vx;
@@ -134,5 +136,5 @@ export function useBitcoinParticles(
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [canvasRef, darkMode, opacity, createParticle, drawBitcoin, active]);
+  }, [canvasRef, darkMode, createParticle, drawBitcoin, active]);
 }

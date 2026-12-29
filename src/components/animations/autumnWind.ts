@@ -49,6 +49,8 @@ export function useAutumnWind(
   opacity: number,
   active: boolean
 ): void {
+  const opacityRef = useRef(opacity);
+  opacityRef.current = opacity;
   const leavesRef = useRef<Leaf[]>([]);
   const gustsRef = useRef<WindGust[]>([]);
   const animationRef = useRef<number>(0);
@@ -391,7 +393,7 @@ export function useAutumnWind(
       const time = timeRef.current;
 
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      const opacityMult = opacity / 50;
+      const opacityMult = opacityRef.current / 50;
 
       // Vary base wind
       baseWindRef.current.x = 1.5 + Math.sin(time * 0.001) * 0.5;
@@ -479,5 +481,5 @@ export function useAutumnWind(
       window.removeEventListener('resize', resize);
       cancelAnimationFrame(animationRef.current);
     };
-  }, [canvasRef, darkMode, opacity, active]);
+  }, [canvasRef, darkMode, active]);
 }

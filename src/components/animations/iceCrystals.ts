@@ -48,6 +48,8 @@ export function useIceCrystals(
   opacity: number,
   active: boolean
 ): void {
+  const opacityRef = useRef(opacity);
+  opacityRef.current = opacity;
   const crystalsRef = useRef<Crystal[]>([]);
   const particlesRef = useRef<FrostParticle[]>([]);
   const animationRef = useRef<number>(0);
@@ -320,7 +322,7 @@ export function useIceCrystals(
       const time = timeRef.current;
 
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      const opacityMult = opacity / 50;
+      const opacityMult = opacityRef.current / 50;
 
       // Draw frost edges
       drawFrostEdge(opacityMult, time);
@@ -395,5 +397,5 @@ export function useIceCrystals(
       window.removeEventListener('resize', resize);
       cancelAnimationFrame(animationRef.current);
     };
-  }, [canvasRef, darkMode, opacity, active]);
+  }, [canvasRef, darkMode, active]);
 }

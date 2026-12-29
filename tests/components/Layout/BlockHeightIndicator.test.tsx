@@ -232,4 +232,38 @@ describe('BlockHeightIndicator', () => {
     expect(vi.getTimerCount()).toBe(0);
     expect(mockBlockHeightLogDebug).not.toHaveBeenCalled();
   });
+
+  it('skips polling while document is hidden and fetches when tab becomes visible', async () => {
+    let hidden = true;
+    const hiddenSpy = vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
+    vi.mocked(bitcoinApi.getStatus).mockResolvedValue({
+      connected: true,
+      blockHeight: 850000,
+    });
+
+    render(<BlockHeightIndicator />);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60000);
+    });
+    expect(bitcoinApi.getStatus).not.toHaveBeenCalled();
+
+    // Firing visibilitychange while still hidden does not fetch
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(bitcoinApi.getStatus).not.toHaveBeenCalled();
+
+    // Becoming visible immediately triggers a fetch
+    hidden = false;
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(bitcoinApi.getStatus).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('850,000')).toBeInTheDocument();
+
+    hiddenSpy.mockRestore();
+  });
 });

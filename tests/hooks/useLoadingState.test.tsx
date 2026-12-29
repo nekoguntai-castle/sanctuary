@@ -7,7 +7,7 @@
 
 import { act,renderHook } from '@testing-library/react';
 import { beforeEach,describe,expect,it,vi } from 'vitest';
-import { useAsyncAction,useLoadingState } from '../../src/hooks/useLoadingState';
+import { useLoadingState } from '../../src/hooks/useLoadingState';
 
 describe('useLoadingState', () => {
   beforeEach(() => {
@@ -293,6 +293,130 @@ describe('useLoadingState', () => {
       expect(result.current.error).toBeNull();
       expect(result.current.data).toBe('recovered');
     });
+
+    it('ignores stale slow execute() results and callbacks when a newer fast execute() completes', async () => {
+      const onSuccess = vi.fn();
+      const onError = vi.fn();
+      const { result } = renderHook(() =>
+        useLoadingState<string>({ onSuccess, onError })
+      );
+
+      let resolveSlow!: (value: string) => void;
+      let resolveFast!: (value: string) => void;
+      let slowReturn: string | null = 'initial';
+      let fastReturn: string | null = 'initial';
+
+      const slowOp = () =>
+        new Promise<string>((resolve) => {
+          resolveSlow = resolve;
+        });
+      const fastOp = () =>
+        new Promise<string>((resolve) => {
+          resolveFast = resolve;
+        });
+
+      let slowPromise!: Promise<string | null>;
+      let fastPromise!: Promise<string | null>;
+
+      act(() => {
+        slowPromise = result.current.execute(slowOp);
+      });
+      act(() => {
+        fastPromise = result.current.execute(fastOp);
+      });
+
+      await act(async () => {
+        resolveFast('fast-value');
+        fastReturn = await fastPromise;
+      });
+
+      expect(fastReturn).toBe('fast-value');
+      expect(result.current.data).toBe('fast-value');
+      expect(result.current.loading).toBe(false);
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        resolveSlow('stale-slow-value');
+        slowReturn = await slowPromise;
+      });
+
+      expect(slowReturn).toBe('stale-slow-value');
+      expect(result.current.data).toBe('fast-value');
+      expect(result.current.loading).toBe(false);
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+      expect(onError).not.toHaveBeenCalled();
+    });
+
+    it('ignores stale rejection while a newer execute() is still in flight', async () => {
+      const onError = vi.fn();
+      const { result } = renderHook(() => useLoadingState<string>({ onError }));
+
+      let rejectSlow!: (err: Error) => void;
+      let resolveNewer!: (value: string) => void;
+
+      let slowPromise!: Promise<string | null>;
+      let newerPromise!: Promise<string | null>;
+
+      act(() => {
+        slowPromise = result.current.execute(
+          () => new Promise<string>((_resolve, reject) => { rejectSlow = reject; })
+        );
+      });
+      act(() => {
+        newerPromise = result.current.execute(
+          () => new Promise<string>((resolve) => { resolveNewer = resolve; })
+        );
+      });
+
+      await act(async () => {
+        rejectSlow(new Error('stale failure'));
+        await slowPromise;
+      });
+
+      // Stale error must not set error or clear loading while newer request is running
+      expect(result.current.error).toBeNull();
+      expect(result.current.loading).toBe(true);
+      expect(onError).not.toHaveBeenCalled();
+
+      await act(async () => {
+        resolveNewer('fresh');
+        await newerPromise;
+      });
+
+      expect(result.current.data).toBe('fresh');
+      expect(result.current.loading).toBe(false);
+    });
+
+    it('invalidates in-flight requests when reset() is called', async () => {
+      const onSuccess = vi.fn();
+      const { result } = renderHook(() => useLoadingState<string>({ onSuccess }));
+
+      let resolveOp!: (value: string) => void;
+      let opPromise!: Promise<string | null>;
+
+      act(() => {
+        opPromise = result.current.execute(
+          () => new Promise<string>((resolve) => { resolveOp = resolve; })
+        );
+      });
+
+      expect(result.current.loading).toBe(true);
+
+      act(() => {
+        result.current.reset();
+      });
+
+      expect(result.current.loading).toBe(false);
+      expect(result.current.data).toBeNull();
+
+      await act(async () => {
+        resolveOp('cancelled-result');
+        await opPromise;
+      });
+
+      expect(result.current.data).toBeNull();
+      expect(onSuccess).not.toHaveBeenCalled();
+    });
   });
 
   describe('Typed Data', () => {
@@ -330,73 +454,5 @@ describe('useLoadingState', () => {
       expect(result.current.data).toHaveLength(2);
       expect(result.current.data?.[0].name).toBe('Alice');
     });
-  });
-});
-
-describe('useAsyncAction', () => {
-  it('should provide run instead of execute', async () => {
-    const { result } = renderHook(() => useAsyncAction());
-
-    expect(result.current.run).toBeDefined();
-    expect(result.current.loading).toBe(false);
-    expect(result.current.error).toBeNull();
-  });
-
-  it('should handle async operations', async () => {
-    const { result } = renderHook(() => useAsyncAction());
-    let operationCalled = false;
-
-    await act(async () => {
-      await result.current.run(async () => {
-        operationCalled = true;
-      });
-    });
-
-    expect(operationCalled).toBe(true);
-    expect(result.current.loading).toBe(false);
-    expect(result.current.error).toBeNull();
-  });
-
-  it('should handle errors', async () => {
-    const { result } = renderHook(() => useAsyncAction());
-
-    await act(async () => {
-      await result.current.run(async () => {
-        throw new Error('action failed');
-      });
-    });
-
-    expect(result.current.error).toBe('action failed');
-  });
-
-  it('should call onSuccess callback', async () => {
-    const onSuccess = vi.fn();
-    const { result } = renderHook(() => useAsyncAction({ onSuccess }));
-
-    await act(async () => {
-      await result.current.run(async () => {});
-    });
-
-    expect(onSuccess).toHaveBeenCalledTimes(1);
-  });
-
-  it('should call onError callback', async () => {
-    const onError = vi.fn();
-    const { result } = renderHook(() => useAsyncAction({ onError }));
-
-    await act(async () => {
-      await result.current.run(async () => {
-        throw new Error('action error');
-      });
-    });
-
-    expect(onError).toHaveBeenCalledWith('action error');
-  });
-
-  it('should provide clearError and reset', () => {
-    const { result } = renderHook(() => useAsyncAction());
-
-    expect(result.current.clearError).toBeDefined();
-    expect(result.current.reset).toBeDefined();
   });
 });

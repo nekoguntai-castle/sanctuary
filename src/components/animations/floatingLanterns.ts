@@ -43,7 +43,7 @@ interface Spark {
 export function useFloatingLanterns(
   canvasRef: React.RefObject<HTMLCanvasElement>,
   darkMode: boolean,
-  opacity: number,
+  _opacity: number,
   enabled: boolean
 ) {
   const lanternsRef = useRef<Lantern[]>([]);
@@ -307,5 +307,5 @@ export function useFloatingLanterns(
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [canvasRef, darkMode, opacity, enabled]);
+  }, [canvasRef, darkMode, enabled]);
 }

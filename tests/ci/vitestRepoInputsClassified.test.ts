@@ -141,7 +141,10 @@ function git(args: string[]): string {
 }
 
 function loadRepo(): Repo {
-  const tracked = new Set(git(["ls-files"]).split("\n").filter(Boolean));
+  const deleted = new Set(git(["ls-files", "--deleted"]).split("\n").filter(Boolean));
+  const tracked = new Set(
+    git(["ls-files"]).split("\n").filter((file) => Boolean(file) && !deleted.has(file)),
+  );
   const dirs = new Set<string>();
   for (const file of tracked) {
     for (let dir = POSIX.dirname(file); dir !== "."; dir = POSIX.dirname(dir)) dirs.add(dir);

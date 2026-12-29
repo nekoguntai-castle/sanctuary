@@ -203,5 +203,33 @@ describe('useNotify', () => {
 
       expect(result.current).toBe(firstRef);
     });
+
+    it('keeps badge, removeBadge, and facade reference stable when app notifications change', () => {
+      const wrapper = createWrapper();
+
+      const { result } = renderHook(
+        () => ({
+          notify: useNotify(),
+          appNotifications: useAppNotifications(),
+        }),
+        { wrapper },
+      );
+
+      const initialNotify = result.current.notify;
+      const initialBadge = result.current.notify.badge;
+      const initialRemoveBadge = result.current.notify.removeBadge;
+
+      act(() => {
+        result.current.appNotifications.addNotification({
+          type: 'pending_drafts',
+          scope: 'global',
+          title: 'Changed',
+        });
+      });
+
+      expect(result.current.notify).toBe(initialNotify);
+      expect(result.current.notify.badge).toBe(initialBadge);
+      expect(result.current.notify.removeBadge).toBe(initialRemoveBadge);
+    });
   });
 });

@@ -139,15 +139,18 @@ function isStoredNotifications(value: unknown): value is StoredNotifications {
   return record.v === 1 && typeof record.userId === 'string' && Array.isArray(record.items);
 }
 
+const isNotificationExpired = (n: AppNotification, now: number): boolean =>
+  Boolean(n.expiresAt && now > n.expiresAt.getTime());
+
 const hydrateStoredNotifications = (items: StoredNotification[]): AppNotification[] => {
-  const now = new Date();
+  const now = Date.now();
   return items
     .map((n) => ({
       ...n,
       createdAt: new Date(n.createdAt),
       expiresAt: n.expiresAt ? new Date(n.expiresAt) : undefined,
     }))
-    .filter((n: AppNotification) => !(n.expiresAt && now > n.expiresAt));
+    .filter((n: AppNotification) => !isNotificationExpired(n, now));
 };
 
 // Load the signed-in user's notifications. Anything else found under the key
@@ -261,10 +264,13 @@ export const AppNotificationProvider: React.FC<{ children: ReactNode }> = ({ chi
   // Clean up expired notifications periodically
   useEffect(() => {
     const interval = setInterval(() => {
-      setNotifications(prev => prev.filter(n => {
-        if (n.expiresAt && new Date() > n.expiresAt) return false;
-        return true;
-      }));
+      const now = Date.now();
+      setNotifications(prev => {
+        if (!prev.some(n => isNotificationExpired(n, now))) {
+          return prev;
+        }
+        return prev.filter(n => !isNotificationExpired(n, now));
+      });
     }, 60000); // Check every minute
 
     return () => clearInterval(interval);
@@ -472,32 +478,6 @@ export const useAppNotifications = (): AppNotificationContextValue => {
     throw new Error('useAppNotifications must be used within an AppNotificationProvider');
   }
   return context;
-};
-
-// Convenience hook for wallet-specific notifications
-export const useWalletNotifications = (walletId: string) => {
-  const ctx = useAppNotifications();
-  return {
-    notifications: ctx.getWalletNotifications(walletId),
-    count: ctx.getWalletCount(walletId),
-    add: (input: Omit<CreateNotificationInput, 'scope' | 'scopeId'>) =>
-      ctx.addNotification({ ...input, scope: 'wallet', scopeId: walletId }),
-    remove: (type: NotificationType) => ctx.removeNotificationsByType(type, walletId),
-    clear: () => ctx.clearScopedNotifications('wallet', walletId),
-  };
-};
-
-// Convenience hook for device-specific notifications
-export const useDeviceNotifications = (deviceId: string) => {
-  const ctx = useAppNotifications();
-  return {
-    notifications: ctx.getDeviceNotifications(deviceId),
-    count: ctx.getDeviceCount(deviceId),
-    add: (input: Omit<CreateNotificationInput, 'scope' | 'scopeId'>) =>
-      ctx.addNotification({ ...input, scope: 'device', scopeId: deviceId }),
-    remove: (type: NotificationType) => ctx.removeNotificationsByType(type, deviceId),
-    clear: () => ctx.clearScopedNotifications('device', deviceId),
-  };
 };
 
 export default AppNotificationContext;

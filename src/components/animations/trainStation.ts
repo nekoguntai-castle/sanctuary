@@ -691,6 +691,8 @@ export function useTrainStation(
   opacity: number,
   active: boolean,
 ) {
+  const opacityRef = useRef(opacity);
+  opacityRef.current = opacity;
   const trainsRef = useRef<Train[]>([]);
   const passengersRef = useRef<Passenger[]>([]);
   const platformsRef = useRef<Platform[]>([]);
@@ -733,7 +735,7 @@ export function useTrainStation(
           trains: trainsRef.current,
         },
         timeRef.current,
-        opacity,
+        opacityRef.current,
         darkMode,
         trainColors,
         passengerColors,
@@ -750,7 +752,7 @@ export function useTrainStation(
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [canvasRef, darkMode, opacity, active]);
+  }, [canvasRef, darkMode, active]);
 }
 
 function createPassenger(

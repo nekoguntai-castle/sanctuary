@@ -52,7 +52,7 @@ interface Sparkle {
 export function useFireworks(
   canvasRef: React.RefObject<HTMLCanvasElement>,
   darkMode: boolean,
-  opacity: number,
+  _opacity: number,
   active: boolean
 ): void {
   const particlesRef = useRef<Particle[]>([]);
@@ -71,9 +71,36 @@ export function useFireworks(
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    const pendingTimers = new Set<ReturnType<typeof setTimeout>>();
+
+    const scheduleTimer = (fn: () => void, delay: number) => {
+      const timerId = setTimeout(() => {
+        pendingTimers.delete(timerId);
+        fn();
+      }, delay);
+      pendingTimers.add(timerId);
+    };
+
+    let backgroundGradient: CanvasGradient | null = null;
+
+    const buildBackgroundGradient = () => {
+      const gradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+      if (darkMode) {
+        gradient.addColorStop(0, '#0a0a15');
+        gradient.addColorStop(0.5, '#0f0f20');
+        gradient.addColorStop(1, '#151525');
+      } else {
+        gradient.addColorStop(0, '#1a1a2e');
+        gradient.addColorStop(0.5, '#16213e');
+        gradient.addColorStop(1, '#1a1a2e');
+      }
+      backgroundGradient = gradient;
+    };
+
     const resize = () => {
       canvas.width = window.innerWidth;
       canvas.height = window.innerHeight;
+      buildBackgroundGradient();
       initializeSparkles();
     };
 
@@ -361,7 +388,7 @@ export function useFireworks(
 
     const scheduleCrossetteMiniBursts = (rocket: Rocket, pattern: number) => {
       if (pattern === 9) {
-        setTimeout(() => addCrossetteMiniBursts(rocket), 200);
+        scheduleTimer(() => addCrossetteMiniBursts(rocket), 200);
       }
     };
 
@@ -375,18 +402,8 @@ export function useFireworks(
     };
 
     const drawBackground = () => {
-      // Night sky gradient
-      const gradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
-      if (darkMode) {
-        gradient.addColorStop(0, '#0a0a15');
-        gradient.addColorStop(0.5, '#0f0f20');
-        gradient.addColorStop(1, '#151525');
-      } else {
-        gradient.addColorStop(0, '#1a1a2e');
-        gradient.addColorStop(0.5, '#16213e');
-        gradient.addColorStop(1, '#1a1a2e');
-      }
-      ctx.fillStyle = gradient;
+      if (!backgroundGradient) buildBackgroundGradient();
+      ctx.fillStyle = backgroundGradient as CanvasGradient;
       ctx.fillRect(0, 0, canvas.width, canvas.height);
     };
 
@@ -500,7 +517,7 @@ export function useFireworks(
         launchRocket();
         // Sometimes launch multiple
         if (Math.random() > 0.6) {
-          setTimeout(() => launchRocket(), 100 + Math.random() * 200);
+          scheduleTimer(() => launchRocket(), 100 + Math.random() * 200);
         }
         lastLaunchRef.current = time;
       }
@@ -550,6 +567,8 @@ export function useFireworks(
     return () => {
       window.removeEventListener('resize', resize);
       cancelAnimationFrame(animationRef.current);
+      pendingTimers.forEach((timerId) => clearTimeout(timerId));
+      pendingTimers.clear();
     };
-  }, [canvasRef, darkMode, opacity, active]);
+  }, [canvasRef, darkMode, active]);
 }

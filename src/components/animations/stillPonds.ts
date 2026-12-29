@@ -14,7 +14,7 @@ import type { Dragonfly, KoiFish, LilyPad, Ripple } from './stillPonds/pondTypes
 export function useStillPonds(
   canvasRef: RefObject<HTMLCanvasElement>,
   darkMode: boolean,
-  opacity: number,
+  _opacity: number,
   active: boolean
 ) {
   useEffect(() => {
@@ -33,9 +33,26 @@ export function useStillPonds(
     let dragonflies: Dragonfly[] = [];
     let timeRef = 0;
 
+    let cachedWaterGradient: CanvasGradient | null = null;
+
+    const buildWaterGradient = (height: number) => {
+      const waterGradient = ctx.createLinearGradient(0, 0, 0, height);
+      if (darkMode) {
+        waterGradient.addColorStop(0, '#1a3a4a');
+        waterGradient.addColorStop(0.5, '#0d2a35');
+        waterGradient.addColorStop(1, '#051520');
+      } else {
+        waterGradient.addColorStop(0, '#87CEEB');
+        waterGradient.addColorStop(0.5, '#5BA3C0');
+        waterGradient.addColorStop(1, '#3A7D9A');
+      }
+      cachedWaterGradient = waterGradient;
+    };
+
     const resize = () => {
       canvas.width = window.innerWidth;
       canvas.height = window.innerHeight;
+      buildWaterGradient(canvas.height);
       initializeScene();
     };
 
@@ -121,17 +138,8 @@ export function useStillPonds(
     };
 
     const drawWaterBackground = (ctx: CanvasRenderingContext2D, width: number, height: number) => {
-      const waterGradient = ctx.createLinearGradient(0, 0, 0, height);
-      if (darkMode) {
-        waterGradient.addColorStop(0, '#1a3a4a');
-        waterGradient.addColorStop(0.5, '#0d2a35');
-        waterGradient.addColorStop(1, '#051520');
-      } else {
-        waterGradient.addColorStop(0, '#87CEEB');
-        waterGradient.addColorStop(0.5, '#5BA3C0');
-        waterGradient.addColorStop(1, '#3A7D9A');
-      }
-      ctx.fillStyle = waterGradient;
+      if (!cachedWaterGradient) buildWaterGradient(height);
+      ctx.fillStyle = cachedWaterGradient as CanvasGradient;
       ctx.fillRect(0, 0, width, height);
 
       // Subtle water caustics - slower movement
@@ -740,5 +748,5 @@ export function useStillPonds(
       window.removeEventListener('resize', resize);
       cancelAnimationFrame(animationId);
     };
-  }, [canvasRef, darkMode, opacity, active]);
+  }, [canvasRef, darkMode, active]);
 }

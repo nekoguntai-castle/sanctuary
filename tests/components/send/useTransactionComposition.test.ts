@@ -420,4 +420,51 @@ describe('useTransactionComposition', () => {
     expect(result.current.privacyAnalysis).toBeNull();
     expect(result.current.privacyLoading).toBe(false);
   });
+
+  it('clears utxoPrivacyMap on walletId change and ignores stale wallet privacy responses and errors', async () => {
+    let resolveWallet1!: (value: unknown) => void;
+    let rejectWallet2!: (reason: unknown) => void;
+    let resolveWallet3!: (value: unknown) => void;
+
+    vi.mocked(txApi.getWalletPrivacy)
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveWallet1 = resolve; }) as never)
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectWallet2 = reject; }) as never)
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveWallet3 = resolve; }) as never);
+
+    const { result, rerender } = renderHook(
+      (props: HookInput) => useTransactionComposition(props),
+      { initialProps: makeInput({ walletId: 'wallet-1' }) },
+    );
+
+    // Switch to wallet-2 before wallet-1 resolves
+    rerender(makeInput({ walletId: 'wallet-2' }));
+
+    // Stale wallet-1 resolves late -> must be ignored
+    await act(async () => {
+      resolveWallet1({ utxos: [{ txid: 'stale-tx', vout: 0, score: 50 }] });
+      await Promise.resolve();
+    });
+    expect(result.current.utxoPrivacyMap.size).toBe(0);
+
+    // Switch to wallet-3 before wallet-2 rejects
+    rerender(makeInput({ walletId: 'wallet-3' }));
+
+    // Stale wallet-2 rejects late -> must be ignored
+    await act(async () => {
+      rejectWallet2(new Error('stale wallet-2 failure'));
+      await Promise.resolve();
+    });
+
+    // Current wallet-3 resolves -> populates map
+    await act(async () => {
+      resolveWallet3({ utxos: [{ txid: 'fresh-tx', vout: 1, score: 90 }] });
+      await Promise.resolve();
+    });
+    expect(result.current.utxoPrivacyMap.get('fresh-tx:1')).toMatchObject({ txid: 'fresh-tx', vout: 1 });
+
+    // Switching wallet clears the previous wallet's privacy map immediately
+    vi.mocked(txApi.getWalletPrivacy).mockImplementationOnce(() => new Promise(() => {}) as never);
+    rerender(makeInput({ walletId: 'wallet-4' }));
+    expect(result.current.utxoPrivacyMap.size).toBe(0);
+  });
 });

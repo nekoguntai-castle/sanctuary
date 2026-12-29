@@ -1,7 +1,7 @@
 import React from 'react';
 import type { HardwareDeviceModel } from '../../../api/devices';
 import type { DeviceType } from '../../../services/hardwareWallet/types';
-import { getOperatorAttestationLabel } from '../../../services/hardwareWallet/operatorAttestation';
+import { useOperatorAttestationLabel } from '../../../services/hardwareWallet/operatorAttestation';
 import { Button } from '../../ui/Button';
 import { EvidenceNote } from '../../ui/EvidenceNote';
 import { getDeviceIcon } from '../../ui/CustomIcons';
@@ -19,13 +19,14 @@ export const UsbInitialState: React.FC<UsbInitialStateProps> = ({
   deviceType,
   onConnect,
 }) => {
-  if (!visible) {
-    return null;
-  }
-  const evidenceLabel = getOperatorAttestationLabel(
+  const evidenceLabel = useOperatorAttestationLabel(
     { type: deviceType, model: selectedModel.name },
     'import',
   );
+
+  if (!visible) {
+    return null;
+  }
 
   return (
     <>

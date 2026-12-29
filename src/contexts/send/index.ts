@@ -39,4 +39,4 @@ export {
 
 // Context
 export type { SendTransactionContextValue, SendTransactionProviderProps } from './SendTransactionContext';
-export { SendTransactionProvider, useSendTransaction, useSendTransactionDispatch } from './SendTransactionContext';
+export { SendTransactionProvider, useSendTransaction } from './SendTransactionContext';

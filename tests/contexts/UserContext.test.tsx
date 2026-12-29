@@ -4,11 +4,9 @@ import { act,render,screen,waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach,describe,expect,it,vi } from 'vitest';
 import {
-useAuth,
 useCurrentUser,
 useOptionalUserId,
 UserProvider,
-useTwoFactor,
 useUser,
 useUserPreferences,
 } from '../../src/contexts/UserContext';
@@ -786,38 +784,6 @@ describe('UserContext', () => {
 
   function registerSpecializedHookTests(): void {
     describe('Specialized hooks', () => {
-    it('useAuth returns auth-related values', async () => {
-      const user = userEvent.setup();
-
-      const TestAuth = () => {
-        const { isAuthenticated, isLoading, login } = useAuth();
-        return (
-          <div>
-            <span data-testid="auth">{isAuthenticated.toString()}</span>
-            <span data-testid="loading">{isLoading.toString()}</span>
-            <button data-testid="login" onClick={() => login('user', 'pass')}>Login</button>
-          </div>
-        );
-      };
-
-      vi.mocked(authApi.login).mockResolvedValue({ user: mockUser });
-      vi.mocked(authApi.requires2FA).mockReturnValue(false);
-
-      render(<UserProvider><TestAuth /></UserProvider>);
-
-      await waitFor(() => {
-        expect(screen.getByTestId('loading')).toHaveTextContent('false');
-      });
-
-      expect(screen.getByTestId('auth')).toHaveTextContent('false');
-
-      await user.click(screen.getByTestId('login'));
-
-      await waitFor(() => {
-        expect(screen.getByTestId('auth')).toHaveTextContent('true');
-      });
-    });
-
     it('useCurrentUser returns user object', async () => {
       const TestCurrentUser = () => {
         const user = useCurrentUser();
@@ -869,24 +835,6 @@ describe('UserContext', () => {
 
       await waitFor(() => {
         expect(screen.getByTestId('theme')).toHaveTextContent('sanctuary');
-      });
-    });
-
-    it('useTwoFactor returns 2FA state', async () => {
-      const Test2FA = () => {
-        const { twoFactorPending, cancel2FA } = useTwoFactor();
-        return (
-          <div>
-            <span data-testid="pending">{twoFactorPending ? 'yes' : 'no'}</span>
-            <button data-testid="cancel" onClick={cancel2FA}>Cancel</button>
-          </div>
-        );
-      };
-
-      render(<UserProvider><Test2FA /></UserProvider>);
-
-      await waitFor(() => {
-        expect(screen.getByTestId('pending')).toHaveTextContent('no');
       });
     });
     });

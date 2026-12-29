@@ -1,13 +1,12 @@
 /**
  * Error Handler Hook
  *
- * Centralized error handling using the notification system.
+ * Centralized error handling using the toast notification system.
  * Replaces scattered alert() calls with consistent toast notifications.
- * Built on top of useNotify for unified notification access.
  */
 
 import { useCallback } from "react";
-import { useNotify } from "./useNotify";
+import { useNotifications } from "../contexts/NotificationContext";
 import { ApiError } from "../api/client";
 
 interface ErrorHandlerOptions {
@@ -29,7 +28,7 @@ interface ErrorHandlerOptions {
  * }
  */
 export const useErrorHandler = (options: ErrorHandlerOptions = {}) => {
-  const notify = useNotify();
+  const { addNotification } = useNotifications();
   const { defaultTitle = "Error", defaultDuration = 5000 } = options;
 
   /**
@@ -48,9 +47,14 @@ export const useErrorHandler = (options: ErrorHandlerOptions = {}) => {
         message = error;
       }
 
-      notify.error(customTitle || defaultTitle, message, defaultDuration);
+      addNotification({
+        type: "error",
+        title: customTitle || defaultTitle,
+        message,
+        duration: defaultDuration,
+      });
     },
-    [notify, defaultTitle, defaultDuration],
+    [addNotification, defaultTitle, defaultDuration],
   );
 
   /**
@@ -58,9 +62,14 @@ export const useErrorHandler = (options: ErrorHandlerOptions = {}) => {
    */
   const showSuccess = useCallback(
     (message: string, title = "Success") => {
-      notify.success(title, message, 3000);
+      addNotification({
+        type: "success",
+        title,
+        message,
+        duration: 3000,
+      });
     },
-    [notify],
+    [addNotification],
   );
 
   /**
@@ -68,16 +77,26 @@ export const useErrorHandler = (options: ErrorHandlerOptions = {}) => {
    */
   const showInfo = useCallback(
     (message: string, title = "Info") => {
-      notify.info(title, message, 4000);
+      addNotification({
+        type: "info",
+        title,
+        message,
+        duration: 4000,
+      });
     },
-    [notify],
+    [addNotification],
   );
 
   const showWarning = useCallback(
     (message: string, title = "Warning") => {
-      notify.warning(title, message, 6000);
+      addNotification({
+        type: "warning",
+        title,
+        message,
+        duration: 6000,
+      });
     },
-    [notify],
+    [addNotification],
   );
 
   return { handleError, showSuccess, showInfo, showWarning };

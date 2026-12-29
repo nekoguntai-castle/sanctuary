@@ -48,7 +48,7 @@ interface Reflection {
 export function useBioluminescentBeach(
   canvasRef: React.RefObject<HTMLCanvasElement>,
   darkMode: boolean,
-  opacity: number,
+  _opacity: number,
   enabled: boolean
 ) {
   const wavesRef = useRef<Wave[]>([]);
@@ -304,5 +304,5 @@ export function useBioluminescentBeach(
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [canvasRef, darkMode, opacity, enabled]);
+  }, [canvasRef, darkMode, enabled]);
 }

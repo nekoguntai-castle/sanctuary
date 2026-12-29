@@ -23,6 +23,8 @@ export function useFireflies(
   opacity: number,
   active: boolean
 ) {
+  const opacityRef = useRef(opacity);
+  opacityRef.current = opacity;
   const firefliesRef = useRef<Firefly[]>([]);
   const animationRef = useRef<number | undefined>(undefined);
   const timeRef = useRef<number>(0);
@@ -68,7 +70,7 @@ export function useFireflies(
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       timeRef.current += 0.016;
 
-      const opacityMultiplier = opacity / 50;
+      const opacityMultiplier = opacityRef.current / 50;
 
       firefliesRef.current.forEach((firefly) => {
         firefly.x += firefly.vx + Math.sin(timeRef.current * 0.5 + firefly.driftPhase) * 0.2;
@@ -119,5 +121,5 @@ export function useFireflies(
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [canvasRef, darkMode, opacity, createFirefly, active]);
+  }, [canvasRef, darkMode, createFirefly, active]);
 }

@@ -58,7 +58,7 @@ interface WaterReflection {
 export function useMountainMist(
   canvasRef: RefObject<HTMLCanvasElement>,
   darkMode: boolean,
-  opacity: number,
+  _opacity: number,
   active: boolean
 ) {
   useEffect(() => {
@@ -79,9 +79,57 @@ export function useMountainMist(
     let waterReflection: WaterReflection | null = null;
     let timeRef = 0;
 
+    let cachedSkyGradient: CanvasGradient | null = null;
+    let cachedGlowGradient: CanvasGradient | null = null;
+    let cachedWaterGradient: CanvasGradient | null = null;
+
+    const buildBackdropGradients = (width: number, height: number) => {
+      const skyGradient = ctx.createLinearGradient(0, 0, 0, height * 0.6);
+      if (darkMode) {
+        skyGradient.addColorStop(0, '#1a2a3a');
+        skyGradient.addColorStop(0.3, '#2a3a4a');
+        skyGradient.addColorStop(0.6, '#3a4a5a');
+        skyGradient.addColorStop(1, '#4a5a6a');
+      } else {
+        skyGradient.addColorStop(0, '#87CEEB');
+        skyGradient.addColorStop(0.3, '#B0D4E8');
+        skyGradient.addColorStop(0.6, '#D4E5F0');
+        skyGradient.addColorStop(1, '#E8F0F5');
+      }
+      cachedSkyGradient = skyGradient;
+
+      const glowX = darkMode ? width * 0.15 : width * 0.8;
+      const glowY = height * 0.12;
+      const glowGradient = ctx.createRadialGradient(glowX, glowY, 0, glowX, glowY, 100);
+      if (darkMode) {
+        glowGradient.addColorStop(0, 'rgba(200, 210, 230, 0.5)');
+        glowGradient.addColorStop(0.5, 'rgba(200, 210, 230, 0.2)');
+        glowGradient.addColorStop(1, 'transparent');
+      } else {
+        glowGradient.addColorStop(0, 'rgba(255, 250, 220, 0.8)');
+        glowGradient.addColorStop(0.3, 'rgba(255, 250, 200, 0.4)');
+        glowGradient.addColorStop(1, 'transparent');
+      }
+      cachedGlowGradient = glowGradient;
+
+      const waterY = height * 0.85;
+      const waterGradient = ctx.createLinearGradient(0, waterY, 0, height);
+      if (darkMode) {
+        waterGradient.addColorStop(0, 'rgba(30, 50, 70, 0.6)');
+        waterGradient.addColorStop(0.5, 'rgba(20, 40, 60, 0.8)');
+        waterGradient.addColorStop(1, 'rgba(10, 30, 50, 0.9)');
+      } else {
+        waterGradient.addColorStop(0, 'rgba(135, 180, 220, 0.6)');
+        waterGradient.addColorStop(0.5, 'rgba(100, 150, 200, 0.7)');
+        waterGradient.addColorStop(1, 'rgba(80, 130, 180, 0.8)');
+      }
+      cachedWaterGradient = waterGradient;
+    };
+
     const resize = () => {
       canvas.width = window.innerWidth;
       canvas.height = window.innerHeight;
+      buildBackdropGradients(canvas.width, canvas.height);
       initializeScene();
     };
 
@@ -214,36 +262,16 @@ export function useMountainMist(
     };
 
     const drawSky = (ctx: CanvasRenderingContext2D, width: number, height: number) => {
-      const skyGradient = ctx.createLinearGradient(0, 0, 0, height * 0.6);
-      if (darkMode) {
-        skyGradient.addColorStop(0, '#1a2a3a');
-        skyGradient.addColorStop(0.3, '#2a3a4a');
-        skyGradient.addColorStop(0.6, '#3a4a5a');
-        skyGradient.addColorStop(1, '#4a5a6a');
-      } else {
-        skyGradient.addColorStop(0, '#87CEEB');
-        skyGradient.addColorStop(0.3, '#B0D4E8');
-        skyGradient.addColorStop(0.6, '#D4E5F0');
-        skyGradient.addColorStop(1, '#E8F0F5');
+      if (!cachedSkyGradient || !cachedGlowGradient) {
+        buildBackdropGradients(width, height);
       }
-      ctx.fillStyle = skyGradient;
+      ctx.fillStyle = cachedSkyGradient as CanvasGradient;
       ctx.fillRect(0, 0, width, height);
 
       // Sun/moon glow
       const glowX = darkMode ? width * 0.15 : width * 0.8;
       const glowY = height * 0.12;
-      const glowGradient = ctx.createRadialGradient(glowX, glowY, 0, glowX, glowY, 100);
-
-      if (darkMode) {
-        glowGradient.addColorStop(0, 'rgba(200, 210, 230, 0.5)');
-        glowGradient.addColorStop(0.5, 'rgba(200, 210, 230, 0.2)');
-        glowGradient.addColorStop(1, 'transparent');
-      } else {
-        glowGradient.addColorStop(0, 'rgba(255, 250, 220, 0.8)');
-        glowGradient.addColorStop(0.3, 'rgba(255, 250, 200, 0.4)');
-        glowGradient.addColorStop(1, 'transparent');
-      }
-      ctx.fillStyle = glowGradient;
+      ctx.fillStyle = cachedGlowGradient as CanvasGradient;
       ctx.beginPath();
       ctx.arc(glowX, glowY, 100, 0, Math.PI * 2);
       ctx.fill();
@@ -458,18 +486,8 @@ export function useMountainMist(
     };
 
     const drawWaterReflection = (ctx: CanvasRenderingContext2D, water: WaterReflection, width: number, height: number) => {
-      const waterGradient = ctx.createLinearGradient(0, water.y, 0, height);
-      if (darkMode) {
-        waterGradient.addColorStop(0, 'rgba(30, 50, 70, 0.6)');
-        waterGradient.addColorStop(0.5, 'rgba(20, 40, 60, 0.8)');
-        waterGradient.addColorStop(1, 'rgba(10, 30, 50, 0.9)');
-      } else {
-        waterGradient.addColorStop(0, 'rgba(135, 180, 220, 0.6)');
-        waterGradient.addColorStop(0.5, 'rgba(100, 150, 200, 0.7)');
-        waterGradient.addColorStop(1, 'rgba(80, 130, 180, 0.8)');
-      }
-
-      ctx.fillStyle = waterGradient;
+      if (!cachedWaterGradient) buildBackdropGradients(width, height);
+      ctx.fillStyle = cachedWaterGradient as CanvasGradient;
       ctx.fillRect(0, water.y, width, height - water.y);
 
       // Ripple effect
@@ -560,5 +578,5 @@ export function useMountainMist(
       window.removeEventListener('resize', resize);
       cancelAnimationFrame(animationId);
     };
-  }, [canvasRef, darkMode, opacity, active]);
+  }, [canvasRef, darkMode, active]);
 }

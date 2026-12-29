@@ -854,15 +854,3 @@ async function broadcastSignedTransaction(
 
   return response;
 }
-
-/**
- * Create and configure the default service instance
- */
-export function createHardwareWalletService(): HardwareWalletService {
-  const service = new HardwareWalletService();
-
-  // Adapters are registered lazily in index.ts to avoid circular imports
-  // and to allow tree-shaking of unused adapters
-
-  return service;
-}

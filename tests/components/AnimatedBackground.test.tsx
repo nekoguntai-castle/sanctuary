@@ -4,8 +4,8 @@
  * Tests for the animated background pattern detection and registration.
  */
 
-import { render,waitFor } from '@testing-library/react';
-import { vi } from 'vitest';
+import { act, render, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, vi } from 'vitest';
 
 const { useSakuraPetalsMock, useFirefliesMock } = vi.hoisted(() => ({
   useSakuraPetalsMock: vi.fn(),
@@ -209,6 +209,33 @@ describe('AnimatedBackground', () => {
   });
 
   describe('Component Rendering', () => {
+    const originalMatchMedia = window.matchMedia;
+    const originalVisibilityDescriptor = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+
+    beforeEach(() => {
+      vi.clearAllMocks();
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        value: 'visible',
+      });
+    });
+
+    afterEach(() => {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: originalMatchMedia,
+      });
+      if (originalVisibilityDescriptor) {
+        Object.defineProperty(document, 'visibilityState', originalVisibilityDescriptor);
+      } else {
+        Object.defineProperty(document, 'visibilityState', {
+          configurable: true,
+          value: 'visible',
+        });
+      }
+    });
+
     it('renders canvas for animated pattern', async () => {
       const { container } = render(<AnimatedBackground pattern="sakura-petals" darkMode={true} opacity={70} />);
       const canvas = container.querySelector('canvas');
@@ -216,7 +243,7 @@ describe('AnimatedBackground', () => {
       expect(canvas).toHaveStyle({ opacity: '0.7' });
 
       await waitFor(() => {
-        expect(useSakuraPetalsMock).toHaveBeenCalled();
+        expect(useSakuraPetalsMock).toHaveBeenCalledWith(expect.any(Object), true, 70, true);
       });
     });
 
@@ -244,6 +271,94 @@ describe('AnimatedBackground', () => {
       await waitFor(() => {
         expect(useFirefliesMock).toHaveBeenCalled();
       });
+    });
+
+    it('pauses animation when document becomes hidden and resumes when visible', async () => {
+      render(<AnimatedBackground pattern="sakura-petals" darkMode={true} opacity={50} />);
+
+      await waitFor(() => {
+        expect(useSakuraPetalsMock).toHaveBeenLastCalledWith(expect.any(Object), true, 50, true);
+      });
+
+      act(() => {
+        Object.defineProperty(document, 'visibilityState', {
+          configurable: true,
+          value: 'hidden',
+        });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+
+      expect(useSakuraPetalsMock).toHaveBeenLastCalledWith(expect.any(Object), true, 50, false);
+
+      act(() => {
+        Object.defineProperty(document, 'visibilityState', {
+          configurable: true,
+          value: 'visible',
+        });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+
+      expect(useSakuraPetalsMock).toHaveBeenLastCalledWith(expect.any(Object), true, 50, true);
+    });
+
+    it('pauses animation when prefers-reduced-motion is enabled or toggled via matchMedia', async () => {
+      let changeListener: ((event: MediaQueryListEvent) => void) | undefined;
+      const mockMediaQuery = {
+        matches: true,
+        addEventListener: vi.fn((_event: string, listener: (event: MediaQueryListEvent) => void) => {
+          changeListener = listener;
+        }),
+        removeEventListener: vi.fn(),
+      };
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: vi.fn(() => mockMediaQuery),
+      });
+
+      const { unmount } = render(<AnimatedBackground pattern="sakura-petals" darkMode={false} opacity={60} />);
+
+      await waitFor(() => {
+        expect(useSakuraPetalsMock).toHaveBeenLastCalledWith(expect.any(Object), false, 60, false);
+      });
+
+      act(() => {
+        changeListener?.({ matches: false } as MediaQueryListEvent);
+      });
+
+      expect(useSakuraPetalsMock).toHaveBeenLastCalledWith(expect.any(Object), false, 60, true);
+
+      unmount();
+      expect(mockMediaQuery.removeEventListener).toHaveBeenCalledWith('change', expect.any(Function));
+    });
+
+    it('falls back safely when window.matchMedia is undefined', async () => {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: undefined,
+      });
+
+      render(<AnimatedBackground pattern="sakura-petals" darkMode={true} opacity={40} />);
+
+      await waitFor(() => {
+        expect(useSakuraPetalsMock).toHaveBeenLastCalledWith(expect.any(Object), true, 40, true);
+      });
+    });
+
+    it('does not mount AnimationRunner when opacity is 0', async () => {
+      const { container } = render(
+        <AnimatedBackground pattern="sakura-petals" darkMode={true} opacity={0} />
+      );
+
+      expect(container.querySelector('canvas')).toHaveStyle({ opacity: '0' });
+
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(useSakuraPetalsMock).not.toHaveBeenCalled();
     });
   });
 });

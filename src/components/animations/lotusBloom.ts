@@ -25,6 +25,8 @@ export function useLotusBloom(
   opacity: number,
   active: boolean
 ) {
+  const opacityRef = useRef(opacity);
+  opacityRef.current = opacity;
   const flowersRef = useRef<LotusFlower[]>([]);
   const animationRef = useRef<number | undefined>(undefined);
   const timeRef = useRef<number>(0);
@@ -74,7 +76,7 @@ export function useLotusBloom(
     window.addEventListener('resize', resizeCanvas);
 
     const drawLotus = (flower: LotusFlower) => {
-      const opacityMultiplier = opacity / 50;
+      const opacityMultiplier = opacityRef.current / 50;
       const colors = colorSchemes[flower.colorScheme];
       const bloom = (Math.sin(timeRef.current * flower.bloomSpeed + flower.bloomPhase * Math.PI * 2) + 1) / 2;
       const bobY = Math.sin(timeRef.current * flower.bobSpeed + flower.bobPhase) * 3;
@@ -164,5 +166,5 @@ export function useLotusBloom(
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [canvasRef, darkMode, opacity, active]);
+  }, [canvasRef, darkMode, active]);
 }

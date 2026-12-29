@@ -277,12 +277,17 @@ const createStargazingScene = (
   };
 };
 
-const drawSky = (
+interface SkyBackdropCache {
+  skyGradient: CanvasGradient;
+  milkyWay: CanvasGradient;
+}
+
+const createSkyBackdropCache = (
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
   darkMode: boolean,
-) => {
+): SkyBackdropCache => {
   const skyGradient = ctx.createLinearGradient(0, 0, 0, height);
   if (darkMode) {
     skyGradient.addColorStop(0, '#000510');
@@ -295,15 +300,26 @@ const drawSky = (
     skyGradient.addColorStop(0.6, '#3a3a7a');
     skyGradient.addColorStop(1, '#4a4a6a');
   }
-  ctx.fillStyle = skyGradient;
-  ctx.fillRect(0, 0, width, height);
 
   const milkyWay = ctx.createLinearGradient(0, 0, width, height * 0.5);
   milkyWay.addColorStop(0, 'rgba(100, 100, 150, 0.1)');
   milkyWay.addColorStop(0.3, 'transparent');
   milkyWay.addColorStop(0.7, 'transparent');
   milkyWay.addColorStop(1, 'rgba(100, 100, 150, 0.1)');
-  ctx.fillStyle = milkyWay;
+
+  return { skyGradient, milkyWay };
+};
+
+const drawSky = (
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  backdrop: SkyBackdropCache,
+) => {
+  ctx.fillStyle = backdrop.skyGradient;
+  ctx.fillRect(0, 0, width, height);
+
+  ctx.fillStyle = backdrop.milkyWay;
   ctx.fillRect(0, 0, width, height * 0.6);
 };
 
@@ -682,12 +698,12 @@ const drawStargazingFrame = (
   canvas: HTMLCanvasElement,
   scene: StargazingScene,
   time: number,
-  darkMode: boolean,
+  backdrop: SkyBackdropCache,
 ) => {
   const { width, height } = canvas;
 
   ctx.clearRect(0, 0, width, height);
-  drawSky(ctx, width, height, darkMode);
+  drawSky(ctx, width, height, backdrop);
 
   scene.clouds.forEach((cloud) => {
     updateCloud(cloud, width);
@@ -713,7 +729,7 @@ const drawStargazingFrame = (
 export function useStargazing(
   canvasRef: RefObject<HTMLCanvasElement>,
   darkMode: boolean,
-  opacity: number,
+  _opacity: number,
   active: boolean,
 ) {
   useEffect(() => {
@@ -727,17 +743,19 @@ export function useStargazing(
 
     let animationId: number | undefined;
     let scene = createEmptyStargazingScene();
+    let backdrop = createSkyBackdropCache(ctx, canvas.width, canvas.height, darkMode);
     let timeRef = 0;
 
     const resize = () => {
       canvas.width = window.innerWidth;
       canvas.height = window.innerHeight;
+      backdrop = createSkyBackdropCache(ctx, canvas.width, canvas.height, darkMode);
       scene = createStargazingScene(canvas.width, canvas.height);
     };
 
     const animate = () => {
       timeRef++;
-      drawStargazingFrame(ctx, canvas, scene, timeRef, darkMode);
+      drawStargazingFrame(ctx, canvas, scene, timeRef, backdrop);
       animationId = requestAnimationFrame(animate);
     };
 
@@ -751,5 +769,5 @@ export function useStargazing(
         cancelAnimationFrame(animationId);
       }
     };
-  }, [canvasRef, darkMode, opacity, active]);
+  }, [canvasRef, darkMode, active]);
 }

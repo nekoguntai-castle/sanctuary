@@ -80,10 +80,14 @@ const mockBuffer = {
   getChannelData: vi.fn(() => new Float32Array(4410)),
 };
 
+const mockAudioContextClose = vi.fn().mockResolvedValue(undefined);
+
 const mockAudioContext = {
+  state: 'running' as AudioContextState,
   currentTime: 0,
   sampleRate: 44100,
   destination: {},
+  close: mockAudioContextClose,
   createOscillator: vi.fn(() => ({ ...mockOscillator })),
   createGain: vi.fn(() => ({ ...mockGainNode })),
   createBiquadFilter: vi.fn(() => ({ ...mockBiquadFilter })),
@@ -100,6 +104,8 @@ const originalAudioContext = globalThis.AudioContext;
 describe('useNotificationSound', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockAudioContext.state = 'running';
+    mockAudioContextClose.mockResolvedValue(undefined);
     audioContextCreated = false;
 
     // Mock AudioContext as a constructor function
@@ -552,6 +558,56 @@ describe('useNotificationSound', () => {
 
       // AudioContext should only be created once
       expect(createCount).toBe(1);
+    });
+
+    it('closes AudioContext on unmount when open', () => {
+      const { result, unmount } = renderHook(() => useNotificationSound());
+
+      act(() => {
+        result.current.playSound('chime');
+      });
+
+      expect(mockAudioContextClose).not.toHaveBeenCalled();
+
+      unmount();
+
+      expect(mockAudioContextClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not close AudioContext on unmount if already closed', () => {
+      mockAudioContext.state = 'closed';
+      const { result, unmount } = renderHook(() => useNotificationSound());
+
+      act(() => {
+        result.current.playSound('chime');
+      });
+
+      unmount();
+
+      expect(mockAudioContextClose).not.toHaveBeenCalled();
+    });
+
+    it('ignores AudioContext close rejections on unmount', async () => {
+      mockAudioContextClose.mockRejectedValueOnce(new Error('close failed'));
+      const { result, unmount } = renderHook(() => useNotificationSound());
+
+      act(() => {
+        result.current.playSound('chime');
+      });
+
+      unmount();
+      await Promise.resolve();
+
+      expect(mockAudioContextClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('returns a stable hoisted soundPresets reference across rerenders', () => {
+      const { result, rerender } = renderHook(() => useNotificationSound());
+      const firstPresets = result.current.soundPresets;
+
+      rerender();
+
+      expect(result.current.soundPresets).toBe(firstPresets);
     });
   });
 });

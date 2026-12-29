@@ -63,6 +63,8 @@ export function useSereneMeadows(
   opacity: number,
   active: boolean
 ) {
+  const opacityRef = useRef(opacity);
+  opacityRef.current = opacity;
   const hillsRef = useRef<Hill[]>([]);
   const mistRef = useRef<MistLayer[]>([]);
   const flowersRef = useRef<Flower[]>([]);
@@ -456,7 +458,7 @@ export function useSereneMeadows(
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       timeRef.current += 0.016;
 
-      const opacityMultiplier = opacity / 50;
+      const opacityMultiplier = opacityRef.current / 50;
 
       // Draw sky gradient
       drawSky(opacityMultiplier);
@@ -505,5 +507,5 @@ export function useSereneMeadows(
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [canvasRef, darkMode, opacity, active]);
+  }, [canvasRef, darkMode, active]);
 }

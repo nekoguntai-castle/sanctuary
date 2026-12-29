@@ -49,7 +49,6 @@ vi.mock('../../src/api/client', () => ({
 
 import {
   HardwareWalletService,
-  createHardwareWalletService,
 } from '../../src/services/hardwareWallet/service';
 import type {
   DeviceAdapter,
@@ -954,10 +953,5 @@ describe('HardwareWalletService', () => {
       feeRate: 1,
       })
     ).rejects.toThrow('No device connected');
-  });
-
-  it('creates an empty service with no registered adapters by default', () => {
-    const service = createHardwareWalletService();
-    expect(service.getRegisteredAdapters()).toHaveLength(0);
   });
 });

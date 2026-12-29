@@ -48,7 +48,7 @@ interface Caustic {
 export function usePaperBoats(
   canvasRef: React.RefObject<HTMLCanvasElement>,
   darkMode: boolean,
-  opacity: number,
+  _opacity: number,
   enabled: boolean
 ) {
   const boatsRef = useRef<PaperBoat[]>([]);
@@ -69,9 +69,14 @@ export function usePaperBoats(
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    let cachedSkyGradient: CanvasGradient | null = null;
+    let cachedWaterGradient: CanvasGradient | null = null;
+
     const resizeCanvas = () => {
       canvas.width = window.innerWidth;
       canvas.height = window.innerHeight;
+      cachedSkyGradient = null;
+      cachedWaterGradient = null;
       // Regenerate bank curves on resize
       generateBankCurves(canvas.width, canvas.height);
     };
@@ -291,9 +296,12 @@ export function usePaperBoats(
     };
 
     const drawSky = (currentWidth: number, currentHeight: number) => {
-      const skyGradient = ctx.createLinearGradient(0, 0, 0, currentHeight);
-      addSkyGradientStops(skyGradient);
-      ctx.fillStyle = skyGradient;
+      if (!cachedSkyGradient) {
+        const skyGradient = ctx.createLinearGradient(0, 0, 0, currentHeight);
+        addSkyGradientStops(skyGradient);
+        cachedSkyGradient = skyGradient;
+      }
+      ctx.fillStyle = cachedSkyGradient;
       ctx.fillRect(0, 0, currentWidth, currentHeight);
     };
 
@@ -354,9 +362,12 @@ export function usePaperBoats(
       }
       ctx.closePath();
 
-      const waterGrad = ctx.createLinearGradient(0, currentHeight * 0.2, 0, currentHeight * 0.8);
-      addWaterGradientStops(waterGrad);
-      ctx.fillStyle = waterGrad;
+      if (!cachedWaterGradient) {
+        const waterGrad = ctx.createLinearGradient(0, currentHeight * 0.2, 0, currentHeight * 0.8);
+        addWaterGradientStops(waterGrad);
+        cachedWaterGradient = waterGrad;
+      }
+      ctx.fillStyle = cachedWaterGradient;
       ctx.fill();
     };
 
@@ -652,5 +663,5 @@ export function usePaperBoats(
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [canvasRef, darkMode, opacity, enabled]);
+  }, [canvasRef, darkMode, enabled]);
 }

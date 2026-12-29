@@ -8,12 +8,15 @@ import {
   mockIsConnected,
   mockOff,
   mockOffConnectionChange,
+  mockOffStateChange,
   mockOn,
   mockOnConnectionChange,
+  mockOnStateChange,
   mockSubscribe,
   mockSubscribeBatch,
   mockUnsubscribe,
   mockUnsubscribeBatch,
+  stateChangeCallbacks,
 } from './useWebSocketTestHarness';
 import {
   useWebSocket,
@@ -24,6 +27,7 @@ export function registerUseWebSocketTests(): void {
     beforeEach(() => {
       vi.clearAllMocks();
       connectionChangeCallbacks.clear();
+      stateChangeCallbacks.clear();
       eventCallbacks.clear();
 
       // Default mock implementations
@@ -37,6 +41,14 @@ export function registerUseWebSocketTests(): void {
 
       mockOffConnectionChange.mockImplementation((callback: (connected: boolean) => void) => {
         connectionChangeCallbacks.delete(callback);
+      });
+
+      mockOnStateChange.mockImplementation((callback: (state: 'connecting' | 'connected' | 'disconnected') => void) => {
+        stateChangeCallbacks.add(callback);
+      });
+
+      mockOffStateChange.mockImplementation((callback: (state: 'connecting' | 'connected' | 'disconnected') => void) => {
+        stateChangeCallbacks.delete(callback);
       });
 
       mockOn.mockImplementation((eventType: string, callback: (event: any) => void) => {
@@ -180,7 +192,7 @@ export function registerUseWebSocketTests(): void {
         });
       });
 
-      it('should update state periodically via interval', async () => {
+      it('should push state transitions immediately without polling timers', () => {
         vi.useFakeTimers();
 
         mockIsConnected.mockReturnValue(false);
@@ -189,31 +201,32 @@ export function registerUseWebSocketTests(): void {
         const { result } = renderHook(() => useWebSocket());
 
         expect(result.current.state).toBe('disconnected');
+        expect(vi.getTimerCount()).toBe(0);
 
-        // Change state
-        mockGetState.mockReturnValue('connecting');
-
-        // Fast-forward 1 second (interval period)
         act(() => {
-          vi.advanceTimersByTime(1000);
+          stateChangeCallbacks.forEach(cb => cb('connecting'));
         });
-
         expect(result.current.state).toBe('connecting');
+
+        act(() => {
+          stateChangeCallbacks.forEach(cb => cb('connected'));
+        });
+        expect(result.current.state).toBe('connected');
+
+        act(() => {
+          stateChangeCallbacks.forEach(cb => cb('disconnected'));
+        });
+        expect(result.current.state).toBe('disconnected');
 
         vi.useRealTimers();
       });
 
-      it('should clear interval on unmount', () => {
-        vi.useFakeTimers();
-        const clearIntervalSpy = vi.spyOn(global, 'clearInterval');
-
+      it('should unregister state listener on unmount', () => {
         const { unmount } = renderHook(() => useWebSocket());
 
+        expect(mockOnStateChange).toHaveBeenCalledTimes(1);
         unmount();
-
-        expect(clearIntervalSpy).toHaveBeenCalled();
-
-        vi.useRealTimers();
+        expect(mockOffStateChange).toHaveBeenCalledTimes(1);
       });
     });
 

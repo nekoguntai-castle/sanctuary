@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Store connection change callbacks for testing
 const connectionChangeCallbacks: Set<(connected: boolean) => void> = new Set();
+const stateChangeCallbacks: Set<(state: 'connecting' | 'connected' | 'disconnected') => void> = new Set();
 const eventCallbacks: Map<string, Set<(event: any) => void>> = new Map();
 
 const {
@@ -22,6 +23,8 @@ const {
   mockGetState,
   mockOnConnectionChange,
   mockOffConnectionChange,
+  mockOnStateChange,
+  mockOffStateChange,
   mockGetWalletLogs,
   mockInvalidateQueries,
   mockSetQueryData,
@@ -47,6 +50,8 @@ const {
     mockGetState: vi.fn(),
     mockOnConnectionChange: vi.fn(),
     mockOffConnectionChange: vi.fn(),
+    mockOnStateChange: vi.fn(),
+    mockOffStateChange: vi.fn(),
     mockGetWalletLogs: vi.fn(),
     mockInvalidateQueries,
     mockSetQueryData,
@@ -68,6 +73,8 @@ vi.mock('../../../src/services/websocket', () => ({
     getState: (...args: any[]) => mockGetState(...args),
     onConnectionChange: (...args: any[]) => mockOnConnectionChange(...args),
     offConnectionChange: (...args: any[]) => mockOffConnectionChange(...args),
+    onStateChange: (...args: any[]) => mockOnStateChange(...args),
+    offStateChange: (...args: any[]) => mockOffStateChange(...args),
   },
   WebSocketEvent: {},
   WebSocketEventType: {},
@@ -115,8 +122,10 @@ export {
   mockIsConnected,
   mockOff,
   mockOffConnectionChange,
+  mockOffStateChange,
   mockOn,
   mockOnConnectionChange,
+  mockOnStateChange,
   mockQueryClient,
   mockSetQueryData,
   mockSubscribe,
@@ -124,6 +133,7 @@ export {
   mockUnsubscribe,
   mockUnsubscribeBatch,
   renderHook,
+  stateChangeCallbacks,
   useWalletEvents,
   useWalletLogs,
   useWebSocket,

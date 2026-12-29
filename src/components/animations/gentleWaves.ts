@@ -36,7 +36,7 @@ interface Sparkle {
 export function useGentleWaves(
   canvasRef: React.RefObject<HTMLCanvasElement>,
   darkMode: boolean,
-  opacity: number,
+  _opacity: number,
   active: boolean
 ): void {
   const wavesRef = useRef<WaveLayer[]>([]);
@@ -267,5 +267,5 @@ export function useGentleWaves(
       window.removeEventListener('resize', resize);
       cancelAnimationFrame(animationRef.current);
     };
-  }, [canvasRef, darkMode, opacity, active]);
+  }, [canvasRef, darkMode, active]);
 }

@@ -18,10 +18,12 @@ export function useAnimatedPriceValue(value: number | null): AnimatedPriceState 
   const [displayValue, setDisplayValue] = useState<number | null>(value);
   const [isAnimating, setIsAnimating] = useState(false);
   const previousValueRef = useRef<number | null>(value);
+  const displayValueRef = useRef<number | null>(value);
   const animationRef = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     if (value === null) {
+      displayValueRef.current = null;
       setDisplayValue(null);
       setIsAnimating(false);
       previousValueRef.current = null;
@@ -30,12 +32,16 @@ export function useAnimatedPriceValue(value: number | null): AnimatedPriceState 
     }
 
     if (previousValueRef.current === null) {
+      displayValueRef.current = value;
       setDisplayValue(value);
       previousValueRef.current = value;
       return;
     }
 
     if (previousValueRef.current === value) {
+      displayValueRef.current = value;
+      setDisplayValue(value);
+      setIsAnimating(false);
       return;
     }
 
@@ -49,6 +55,7 @@ export function useAnimatedPriceValue(value: number | null): AnimatedPriceState 
       const progress = Math.min(elapsed / ANIMATION_DURATION_MS, 1);
       const currentValue = startValue + (endValue - startValue) * easeOutCubic(progress);
 
+      displayValueRef.current = currentValue;
       setDisplayValue(currentValue);
 
       if (progress < 1) {
@@ -67,6 +74,7 @@ export function useAnimatedPriceValue(value: number | null): AnimatedPriceState 
       if (animationRef.current !== undefined) {
         cancelAnimationFrame(animationRef.current);
         animationRef.current = undefined;
+        previousValueRef.current = displayValueRef.current;
       }
     };
   }, [value]);

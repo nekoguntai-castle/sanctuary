@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { useUser } from '../contexts/UserContext';
 import type { SoundType, EventSoundConfig } from '../types';
 import { createLogger } from '../utils/logger';
@@ -47,6 +47,8 @@ export function getSoundPresets(): Array<{ id: SoundType; name: string; descript
   return presets;
 }
 
+const SOUND_PRESETS_LIST = getSoundPresets();
+
 /**
  * Hook for playing notification sounds
  * Uses Web Audio API to generate pleasant sounds
@@ -61,6 +63,19 @@ export function useNotificationSound() {
       audioContextRef.current = new (window.AudioContext || window.webkitAudioContext!)();
     }
     return audioContextRef.current;
+  }, []);
+
+  // Release browser AudioContext on unmount to avoid leaking audio hardware handles
+  useEffect(() => {
+    return () => {
+      const ctx = audioContextRef.current;
+      audioContextRef.current = null;
+      if (ctx && ctx.state !== 'closed') {
+        void Promise.resolve(ctx.close()).catch((error) => {
+          log.debug('Failed to close AudioContext on unmount', { error });
+        });
+      }
+    };
   }, []);
 
   /**
@@ -144,7 +159,7 @@ export function useNotificationSound() {
     playSound,
     isSoundEnabled,
     getEventConfig,
-    soundPresets: getSoundPresets(),
+    soundPresets: SOUND_PRESETS_LIST,
     soundEvents: SOUND_EVENTS,
   };
 }

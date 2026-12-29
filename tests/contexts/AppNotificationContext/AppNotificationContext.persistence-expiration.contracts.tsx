@@ -263,6 +263,54 @@ export const registerAppNotificationPersistenceExpirationContracts = () => {
       expect(result.current.notifications).toHaveLength(1);
       expect(result.current.notifications[0].title).toBe('Still Valid');
     });
+
+    it('does not re-render consumers or write localStorage on 60s ticks when nothing expired', () => {
+      let renders = 0;
+      const setItemSpy = vi.spyOn(localStorage, 'setItem');
+
+      const { result } = renderHook(
+        () => {
+          renders += 1;
+          return useAppNotifications();
+        },
+        { wrapper },
+      );
+
+      act(() => {
+        result.current.addNotification({
+          type: 'update_available',
+          scope: 'global',
+          title: 'No Expiry',
+          persistent: true,
+        });
+        result.current.addNotification({
+          type: 'sync_error',
+          scope: 'global',
+          title: 'Future Expiry',
+          expiresAt: new Date(Date.now() + 300000),
+          persistent: true,
+        });
+      });
+
+      const rendersBeforeTicks = renders;
+      setItemSpy.mockClear();
+
+      act(() => {
+        vi.advanceTimersByTime(180000);
+      });
+
+      expect(renders).toBe(rendersBeforeTicks);
+      expect(setItemSpy).not.toHaveBeenCalled();
+
+      // Advance past expiry so the expired item is actually removed while keeping non-expiring item
+      act(() => {
+        vi.advanceTimersByTime(180000);
+      });
+
+      expect(result.current.notifications).toHaveLength(1);
+      expect(result.current.notifications[0].title).toBe('No Expiry');
+      setItemSpy.mockRestore();
+    });
   });
 
   describe('cross-tab storage synchronization', () => {

@@ -32,6 +32,8 @@ export function useMoonlitClouds(
   opacity: number,
   active: boolean
 ) {
+  const opacityRef = useRef(opacity);
+  opacityRef.current = opacity;
   const cloudsRef = useRef<Cloud[]>([]);
   const shootingStarsRef = useRef<ShootingStar[]>([]);
   const animationRef = useRef<number | undefined>(undefined);
@@ -83,7 +85,7 @@ export function useMoonlitClouds(
     window.addEventListener('resize', resizeCanvas);
 
     const drawCloud = (cloud: Cloud) => {
-      const opacityMultiplier = opacity / 50;
+      const opacityMultiplier = opacityRef.current / 50;
 
       ctx.save();
       ctx.translate(cloud.x, cloud.y);
@@ -116,7 +118,7 @@ export function useMoonlitClouds(
 
     const drawShootingStar = (ss: ShootingStar) => {
       const lifeRatio = ss.life / ss.maxLife;
-      const opacityMultiplier = opacity / 50;
+      const opacityMultiplier = opacityRef.current / 50;
       const lineWidth = ss.isBig ? 4 : 2;
       const headRadius = ss.isBig ? 12 : 5;
 
@@ -242,5 +244,5 @@ export function useMoonlitClouds(
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [canvasRef, darkMode, opacity, active]);
+  }, [canvasRef, darkMode, active]);
 }

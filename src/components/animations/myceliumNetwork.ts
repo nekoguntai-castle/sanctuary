@@ -14,6 +14,8 @@ export function useMyceliumNetwork(
   opacity: number,
   active: boolean
 ): void {
+  const opacityRef = useRef(opacity);
+  opacityRef.current = opacity;
   const stateRef = useRef<MyceliumState>({ nodes: [], branches: [], tips: [] });
   const animationRef = useRef<number>(0);
   const timeRef = useRef<number>(0);
@@ -70,7 +72,7 @@ export function useMyceliumNetwork(
     };
 
     const drawNetwork = () => {
-      const opacityMult = opacity / 50;
+      const opacityMult = opacityRef.current / 50;
 
       // Draw branches
       stateRef.current.branches.forEach((branch) => {
@@ -241,5 +243,5 @@ export function useMyceliumNetwork(
       window.removeEventListener('resize', resize);
       cancelAnimationFrame(animationRef.current);
     };
-  }, [canvasRef, darkMode, opacity, active]);
+  }, [canvasRef, darkMode, active]);
 }

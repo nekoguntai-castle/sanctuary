@@ -184,6 +184,41 @@ describe('useLayoutNotifications connection ownership', () => {
       actionLabel: 'Configure Node',
     }));
   });
+
+  it('pauses connection polling while document is hidden and re-checks when visible', async () => {
+    let hidden = true;
+    const hiddenSpy = vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
+    const actions = createActions();
+    vi.mocked(bitcoinApi.getStatus).mockResolvedValue({ connected: true });
+
+    renderHook(() => useLayoutNotifications({
+      user,
+      wallets: [],
+      selectedNetwork: 'mainnet',
+      notificationActions: actions,
+    }));
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120000);
+    });
+    expect(bitcoinApi.getStatus).not.toHaveBeenCalled();
+
+    // visibilitychange while still hidden is ignored
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(bitcoinApi.getStatus).not.toHaveBeenCalled();
+
+    // Becoming visible triggers a connection check
+    hidden = false;
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      await Promise.resolve();
+    });
+    expect(bitcoinApi.getStatus).toHaveBeenCalledTimes(1);
+
+    hiddenSpy.mockRestore();
+  });
 });
 
 describe('useLayoutNotifications draft sync ownership', () => {
@@ -196,11 +231,11 @@ describe('useLayoutNotifications draft sync ownership', () => {
     vi.mocked(bitcoinApi.getStatus).mockResolvedValue({ connected: true });
   });
 
-  it('stops draft sync and ignores late responses when user logs out or unmounts mid-loop', async () => {
+  it('fetches wallet drafts in parallel and ignores late responses when user logs out', async () => {
     const actions = createActions();
-    let resolveFirstWallet!: (drafts: Array<{ id: string }>) => void;
-    vi.mocked(getDrafts).mockImplementation(() => new Promise(resolve => {
-      resolveFirstWallet = (drafts) => resolve(drafts as never);
+    const resolvers = new Map<string, (drafts: Array<{ id: string }>) => void>();
+    vi.mocked(getDrafts).mockImplementation((walletId: string) => new Promise(resolve => {
+      resolvers.set(walletId, (drafts) => resolve(drafts as never));
     }));
 
     const view = renderHook(
@@ -213,27 +248,58 @@ describe('useLayoutNotifications draft sync ownership', () => {
       { initialProps: { currentUser: user as { id: string; isAdmin?: boolean } | null, currentWallets: [walletA, walletB] } },
     );
 
-    expect(getDrafts).toHaveBeenCalledTimes(1);
+    // Both wallet draft requests start in parallel without waiting for wallet-a to settle
+    expect(getDrafts).toHaveBeenCalledTimes(2);
     expect(getDrafts).toHaveBeenCalledWith('wallet-a');
+    expect(getDrafts).toHaveBeenCalledWith('wallet-b');
 
-    // User logs out before wallet-a drafts resolve
+    // User logs out before drafts resolve
     view.rerender({ currentUser: null, currentWallets: [] });
 
     await act(async () => {
-      resolveFirstWallet([{ id: 'draft-1' }]);
+      resolvers.get('wallet-a')?.([{ id: 'draft-1' }]);
+      resolvers.get('wallet-b')?.([{ id: 'draft-2' }]);
     });
 
     expect(actions.addNotification).not.toHaveBeenCalled();
     expect(actions.removeNotificationsByType).not.toHaveBeenCalled();
-    // Never moved on to wallet-b
-    expect(getDrafts).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not re-fetch drafts when wallet balances change with unchanged wallet IDs', async () => {
+    const actions = createActions();
+    vi.mocked(getDrafts).mockResolvedValue([] as never);
+
+    const view = renderHook(
+      ({ currentWallets }) => useLayoutNotifications({
+        user,
+        wallets: currentWallets,
+        selectedNetwork: 'mainnet',
+        notificationActions: actions,
+      }),
+      { initialProps: { currentWallets: [{ ...walletA, balance: 1000 }, { ...walletB, balance: 2000 }] } },
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(getDrafts).toHaveBeenCalledTimes(2);
+
+    // Rerender with new array & updated balances, same wallet IDs (even reordered)
+    view.rerender({
+      currentWallets: [{ ...walletB, balance: 5000 }, { ...walletA, balance: 9000 }],
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(getDrafts).toHaveBeenCalledTimes(2);
   });
 
   it('ignores draft fetch errors after unmount or superseding wallets update', async () => {
     const actions = createActions();
-    let rejectFirst!: (error: Error) => void;
-    vi.mocked(getDrafts).mockImplementationOnce(() => new Promise((_, reject) => {
-      rejectFirst = reject;
+    const rejecters: Array<(error: Error) => void> = [];
+    vi.mocked(getDrafts).mockImplementation(() => new Promise((_, reject) => {
+      rejecters.push(reject);
     }));
 
     const view = renderHook(() => useLayoutNotifications({
@@ -246,10 +312,10 @@ describe('useLayoutNotifications draft sync ownership', () => {
     view.unmount();
 
     await act(async () => {
-      rejectFirst(new Error('network cancelled'));
+      rejecters.forEach(reject => reject(new Error('network cancelled')));
     });
 
-    expect(getDrafts).toHaveBeenCalledTimes(1);
+    expect(getDrafts).toHaveBeenCalledTimes(2);
     expect(actions.addNotification).not.toHaveBeenCalled();
   });
 
@@ -270,17 +336,12 @@ describe('useLayoutNotifications draft sync ownership', () => {
     expect(actions.removeNotificationsByType).toHaveBeenCalledWith('pending_drafts', 'wallet-b');
   });
 
-  it('skips remaining wallets in syncDraftNotifications when isCurrent turns false between iterations', async () => {
+  it('exits early in syncDraftNotifications when isCurrent is already false', async () => {
     const actions = createActions();
-    let current = true;
-    vi.mocked(getDrafts).mockImplementationOnce(async () => {
-      current = false;
-      return [{ id: 'd1' }] as never;
-    });
 
-    await syncDraftNotifications([walletA, walletB], actions, () => current);
+    await syncDraftNotifications([walletA, walletB], actions, () => false);
 
-    expect(getDrafts).toHaveBeenCalledTimes(1);
+    expect(getDrafts).not.toHaveBeenCalled();
     expect(actions.addNotification).not.toHaveBeenCalled();
   });
 });

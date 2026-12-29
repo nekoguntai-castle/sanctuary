@@ -98,6 +98,8 @@ export function useConsoleDrawerController({
     useState<consoleApi.ConsoleSetupReason | null>(null);
   const selectedSessionIdRef = useRef<string | null>(null);
   const loadGenerationRef = useRef(0);
+  const promptRefreshGenerationRef = useRef(0);
+  const turnsGenerationRef = useRef(0);
   const sessionEpochRef = useRef(0);
   const turnInFlightRef = useRef(false);
   const pendingMessageCounterRef = useRef(0);
@@ -144,27 +146,41 @@ export function useConsoleDrawerController({
   );
 
   const refreshPrompts = useCallback(async () => {
+    const generation = ++promptRefreshGenerationRef.current;
     try {
       const result = await consoleApi.listPromptHistory({
         limit: PROMPT_LIMIT,
         search: promptSearch.trim() || undefined,
       });
+      if (promptRefreshGenerationRef.current !== generation) return;
       setPrompts(result.prompts);
       setSetupReason(null);
     } catch (caught) {
+      if (promptRefreshGenerationRef.current !== generation) return;
       handleConsoleError(caught, "Failed to load prompt history");
     }
   }, [handleConsoleError, promptSearch]);
 
   const loadSessionTurns = useCallback(
     async (sessionId: string) => {
+      const generation = ++turnsGenerationRef.current;
       try {
         const result = await consoleApi.listConsoleTurns(sessionId);
-        if (selectedSessionIdRef.current !== sessionId) return;
+        if (
+          turnsGenerationRef.current !== generation ||
+          selectedSessionIdRef.current !== sessionId
+        ) {
+          return;
+        }
         setMessages(turnsToMessages(result.turns));
         setSetupReason(null);
       } catch (caught) {
-        if (selectedSessionIdRef.current !== sessionId) return;
+        if (
+          turnsGenerationRef.current !== generation ||
+          selectedSessionIdRef.current !== sessionId
+        ) {
+          return;
+        }
         handleConsoleError(caught, "Failed to load Console session");
       }
     },
@@ -219,6 +235,8 @@ export function useConsoleDrawerController({
     void loadConsoleState();
     return () => {
       loadGenerationRef.current += 1;
+      promptRefreshGenerationRef.current += 1;
+      turnsGenerationRef.current += 1;
     };
   }, [isOpen, loadConsoleState]);
 
@@ -283,15 +301,17 @@ export function useConsoleDrawerController({
     setError(null);
     try {
       await consoleApi.deleteConsoleSession(sessionId);
-      sessionEpochRef.current += 1;
       setSessions((current) =>
         current.filter((session) => session.id !== sessionId),
       );
+      if (selectedSessionIdRef.current !== sessionId) return;
+      sessionEpochRef.current += 1;
       setSelectedSessionId(null);
       setMessages([]);
       setSetupReason(null);
       inputRef.current?.focus();
     } catch (caught) {
+      if (selectedSessionIdRef.current !== sessionId) return;
       handleConsoleError(caught, "Console session clear failed");
     }
   }, [clearDisplay, handleConsoleError, setSelectedSessionId]);

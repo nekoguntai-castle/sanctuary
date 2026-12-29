@@ -5,7 +5,7 @@
  * Allows user to select between Standard, Consolidation, or Sweep transaction types.
  */
 
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Send, Layers, Zap } from 'lucide-react';
 import { useSendTransaction } from '../../../contexts/send';
 import type { TransactionType } from '../../../contexts/send/types';
@@ -40,11 +40,27 @@ const TRANSACTION_TYPES: TransactionTypeOption[] = [
 
 export function TypeSelection() {
   const { state, setTransactionType, nextStep } = useSendTransaction();
+  const advanceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (advanceTimerRef.current !== null) {
+        clearTimeout(advanceTimerRef.current);
+        advanceTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const handleSelect = (type: TransactionType) => {
     setTransactionType(type);
+    if (advanceTimerRef.current !== null) {
+      clearTimeout(advanceTimerRef.current);
+    }
     // Auto-advance to next step after selection
-    setTimeout(() => nextStep(), 150);
+    advanceTimerRef.current = setTimeout(() => {
+      advanceTimerRef.current = null;
+      nextStep();
+    }, 150);
   };
 
   return (

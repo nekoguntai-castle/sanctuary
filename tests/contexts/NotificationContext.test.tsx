@@ -51,6 +51,15 @@ describe('NotificationContext', () => {
       expect(typeof result.current.removeNotification).toBe('function');
       expect(typeof result.current.clearAll).toBe('function');
     });
+
+    it('memoizes provider context value across parent rerenders when notifications are unchanged', () => {
+      const { result, rerender } = renderHook(() => useNotifications(), { wrapper });
+      const initialContextValue = result.current;
+
+      rerender();
+
+      expect(result.current).toBe(initialContextValue);
+    });
   });
 
   describe('useNotifications', () => {

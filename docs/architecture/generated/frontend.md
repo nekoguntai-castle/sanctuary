@@ -280,7 +280,6 @@ n_src_components_WalletStats_tsx["WalletStats.tsx"]
 subgraph n_src_components_WalletStats["WalletStats"]
 n_src_components_WalletStats__collapsed[" "]
 end
-n_src_components_animatedPatterns_ts["animatedPatterns.ts"]
 subgraph n_src_components_animations["animations"]
 n_src_components_animations__collapsed[" "]
 end
@@ -353,7 +352,6 @@ n_src_hooks_useIntelligenceStatus_ts["useIntelligenceStatus.ts"]
 n_src_hooks_useLatestRequest_ts["useLatestRequest.ts"]
 n_src_hooks_useLoadingState_ts["useLoadingState.ts"]
 n_src_hooks_useMediaQuery_ts["useMediaQuery.ts"]
-n_src_hooks_useModalForm_ts["useModalForm.ts"]
 n_src_hooks_useNotificationSound_ts["useNotificationSound.ts"]
 n_src_hooks_useNotify_ts["useNotify.ts"]
 n_src_hooks_usePaginatedList_ts["usePaginatedList.ts"]
@@ -1057,7 +1055,6 @@ n_src_components_WalletStats_tsx-->n_src_components_WalletStats__collapsed
 n_src_components_WalletStats_tsx-->n_src_contexts_CurrencyContext_tsx
 n_src_components_WalletStats_tsx-->n_src_hooks_queries__collapsed
 n_src_components_WalletStats_tsx-->n_src_hooks_useDelayedRender_ts
-n_src_components_animatedPatterns_ts-->n_src_themes_patterns_ts
 n_src_components_cells__collapsed-->n_shared_constants_walletIdentity_ts
 n_src_components_cells__collapsed-->n_src_components_DeviceList__collapsed
 n_src_components_cells__collapsed-->n_src_components_ui__collapsed
@@ -1103,6 +1100,7 @@ n_src_components_send__collapsed-->n_src_utils_walletCapabilities_ts
 n_src_components_ui__collapsed-->n_src_hooks_useDismissable_ts
 n_src_components_ui__collapsed-->n_src_hooks_useUserPreference_ts
 n_src_components_ui__collapsed-->n_src_types_index_ts
+n_src_components_ui__collapsed-->n_src_utils_bodyScrollLock_ts
 n_src_components_ui__collapsed-->n_src_utils_logger_ts
 n_src_components_ui__collapsed-->n_src_utils_safeJson_ts
 n_src_contexts_ActiveNetworkContext_tsx-->n_src_app_networks_ts
@@ -1216,7 +1214,7 @@ n_src_hooks_useDeviceSave_ts-->n_src_hooks_queries__collapsed
 n_src_hooks_useDeviceSave_ts-->n_src_hooks_useLatestRequest_ts
 n_src_hooks_useDeviceSave_ts-->n_src_utils_logger_ts
 n_src_hooks_useErrorHandler_ts-->n_src_api_client_ts
-n_src_hooks_useErrorHandler_ts-->n_src_hooks_useNotify_ts
+n_src_hooks_useErrorHandler_ts-->n_src_contexts_NotificationContext_tsx
 n_src_hooks_useHardwareWallet_ts-->n_src_services_hardwareWallet__collapsed
 n_src_hooks_useHardwareWallet_ts-->n_src_utils_logger_ts
 n_src_hooks_useIntelligenceStatus_ts-->n_src_api_client_ts
@@ -1224,7 +1222,7 @@ n_src_hooks_useIntelligenceStatus_ts-->n_src_api_intelligence_ts
 n_src_hooks_useIntelligenceStatus_ts-->n_src_api_retryPolicy_ts
 n_src_hooks_useLatestRequest_ts-->n_src_hooks_requestOwnership_ts
 n_src_hooks_useLoadingState_ts-->n_shared_utils_errors_ts
-n_src_hooks_useModalForm_ts-->n_src_utils_errorHandler_ts
+n_src_hooks_useLoadingState_ts-->n_src_hooks_useLatestRequest_ts
 n_src_hooks_useNotificationSound_ts-->n_src_contexts_UserContext_tsx
 n_src_hooks_useNotificationSound_ts-->n_src_hooks_soundPresets_ts
 n_src_hooks_useNotificationSound_ts-->n_src_utils_logger_ts

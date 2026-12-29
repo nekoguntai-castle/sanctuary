@@ -97,7 +97,32 @@ describe('TypeSelection', () => {
       // Wait for the setTimeout (150ms)
       await vi.advanceTimersByTimeAsync(200);
 
-      expect(mockNextStep).toHaveBeenCalled();
+      expect(mockNextStep).toHaveBeenCalledTimes(1);
+    });
+
+    it('prevents double-click from advancing twice and skipping Step 2', async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      render(<TypeSelection />);
+
+      const button = screen.getByText('Standard Send').closest('button')!;
+      await user.click(button);
+      await user.click(button);
+
+      await vi.advanceTimersByTimeAsync(200);
+
+      expect(mockNextStep).toHaveBeenCalledTimes(1);
+    });
+
+    it('cancels pending auto-advance timer on unmount', async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const { unmount } = render(<TypeSelection />);
+
+      await user.click(screen.getByText('Standard Send').closest('button')!);
+      unmount();
+
+      await vi.advanceTimersByTimeAsync(200);
+
+      expect(mockNextStep).not.toHaveBeenCalled();
     });
   });
 

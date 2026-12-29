@@ -499,14 +499,14 @@ describe('OutputRow', () => {
       expect(screen.queryByText('Scan a Bitcoin address or BIP21 payment URI')).not.toBeInTheDocument();
     });
 
-    it('starts camera and processes successful scan payloads', () => {
+    it('starts camera and processes successful scan payloads', async () => {
       renderRow({
         showScanner: true,
         scanningOutputIndex: 0,
       });
 
       fireEvent.click(screen.getByRole('button', { name: 'Start Camera' }));
-      expect(screen.getByTestId('qr-scanner')).toBeInTheDocument();
+      expect(await screen.findByTestId('qr-scanner')).toBeInTheDocument();
 
       act(() => {
         scannerState.props.onScan([{ rawValue: 'bc1qscannedvalue' }]);
@@ -516,9 +516,10 @@ describe('OutputRow', () => {
       expect(mockOnScanQR).toHaveBeenCalledWith(0);
     });
 
-    it('stores a scanned all-uppercase (QR alphanumeric) bech32 address in canonical lowercase', () => {
+    it('stores a scanned all-uppercase (QR alphanumeric) bech32 address in canonical lowercase', async () => {
       renderRow({ showScanner: true, scanningOutputIndex: 0 });
       fireEvent.click(screen.getByRole('button', { name: 'Start Camera' }));
+      await screen.findByTestId('qr-scanner');
 
       act(() => {
         scannerState.props.onScan([{ rawValue: 'BC1QW508D6QEJXTDG4Y5R3ZARVARY0C5XW7KV8F3T4' }]);
@@ -527,13 +528,14 @@ describe('OutputRow', () => {
       expect(mockOnAddressChange).toHaveBeenCalledWith(0, 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4');
     });
 
-    it('ignores empty scanner results and blank QR payloads', () => {
+    it('ignores empty scanner results and blank QR payloads', async () => {
       renderRow({
         showScanner: true,
         scanningOutputIndex: 0,
       });
 
       fireEvent.click(screen.getByRole('button', { name: 'Start Camera' }));
+      await screen.findByTestId('qr-scanner');
 
       act(() => {
         scannerState.props.onScan([]);
@@ -545,13 +547,14 @@ describe('OutputRow', () => {
       expect(mockOnAddressChange).not.toHaveBeenCalled();
     });
 
-    it('shows camera error variants and supports retry', () => {
+    it('shows camera error variants and supports retry', async () => {
       renderRow({
         showScanner: true,
         scanningOutputIndex: 0,
       });
 
       fireEvent.click(screen.getByRole('button', { name: 'Start Camera' }));
+      expect(await screen.findByTestId('qr-scanner')).toBeInTheDocument();
 
       act(() => {
         scannerState.props.onError({ name: 'NotAllowedError', message: 'denied' });
@@ -559,18 +562,24 @@ describe('OutputRow', () => {
       expect(
         screen.getByText('Camera access denied. Please allow camera permissions and try again.')
       ).toBeInTheDocument();
+      // Camera error must close the active scanner instead of rendering both simultaneously
+      expect(screen.queryByTestId('qr-scanner')).not.toBeInTheDocument();
 
       fireEvent.click(screen.getByRole('button', { name: 'Try Again' }));
+      expect(await screen.findByTestId('qr-scanner')).toBeInTheDocument();
       act(() => {
         scannerState.props.onError({ name: 'NotFoundError', message: 'missing' });
       });
       expect(screen.getByText('No camera found on this device.')).toBeInTheDocument();
+      expect(screen.queryByTestId('qr-scanner')).not.toBeInTheDocument();
 
       fireEvent.click(screen.getByRole('button', { name: 'Try Again' }));
+      await screen.findByTestId('qr-scanner');
       act(() => {
         scannerState.props.onError({ name: 'UnknownError', message: 'boom' });
       });
       expect(screen.getByText('Camera error: boom')).toBeInTheDocument();
+      expect(screen.queryByTestId('qr-scanner')).not.toBeInTheDocument();
     });
 
     it('stops scanner from initial prompt cancel action', () => {

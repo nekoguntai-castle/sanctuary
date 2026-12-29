@@ -11,9 +11,9 @@
  * Extracted from SendTransaction.tsx for maintainability.
  */
 
-import { useState, useCallback, useEffect, useRef, memo } from "react";
+import { useState, useCallback, useEffect, useRef, memo, lazy, Suspense } from "react";
 import { canonicalSegwitAddressCase } from "@sanctuary/shared/utils/bitcoin";
-import { Scanner, IDetectedBarcode } from "@yudiel/react-qr-scanner";
+import type { IDetectedBarcode } from "@yudiel/react-qr-scanner";
 import {
   Check,
   X,
@@ -362,41 +362,7 @@ function ScannerStartPanel({
   );
 }
 
-function ActiveCameraPanel({
-  onQrScan,
-  onCameraError,
-  onStopCamera,
-}: {
-  onQrScan: (detectedCodes: IDetectedBarcode[]) => void;
-  onCameraError: (error: unknown) => void;
-  onStopCamera: () => void;
-}) {
-  return (
-    <div className="relative">
-      <div className="aspect-square max-w-xs mx-auto">
-        <Scanner
-          onScan={onQrScan}
-          onError={onCameraError}
-          constraints={{ facingMode: "environment" }}
-          scanDelay={100}
-          styles={{
-            container: { width: "100%", height: "100%" },
-            video: { width: "100%", height: "100%", objectFit: "cover" },
-          }}
-        />
-      </div>
-      <button
-        onClick={onStopCamera}
-        className="absolute top-2 right-2 p-2 bg-black/50 rounded-full text-white hover:bg-black/70 transition-colors z-10"
-      >
-        <X className="w-4 h-4" />
-      </button>
-      <p className="text-xs text-center text-sanctuary-500 py-2">
-        Position the QR code within the frame
-      </p>
-    </div>
-  );
-}
+const LazyActiveCameraPanel = lazy(() => import('./ActiveCameraPanel'));
 
 function CameraErrorPanel({
   cameraError,
@@ -425,10 +391,14 @@ function CameraErrorPanel({
   );
 }
 
+type CameraState =
+  | { status: 'idle' }
+  | { status: 'active' }
+  | { status: 'error'; message: string };
+
 function ScannerPanel({
   isScanningThis,
-  cameraActive,
-  cameraError,
+  cameraState,
   isSecure,
   onQrScan,
   onCameraError,
@@ -436,8 +406,7 @@ function ScannerPanel({
   onStopCamera,
 }: {
   isScanningThis: boolean;
-  cameraActive: boolean;
-  cameraError: string | null;
+  cameraState: CameraState;
   isSecure: boolean;
   onQrScan: (detectedCodes: IDetectedBarcode[]) => void;
   onCameraError: (error: unknown) => void;
@@ -450,23 +419,31 @@ function ScannerPanel({
 
   return (
     <div className="surface-muted rounded-lg border border-dashed border-sanctuary-300 dark:border-sanctuary-700 overflow-hidden">
-      {!cameraActive && !cameraError && (
+      {cameraState.status === 'idle' && (
         <ScannerStartPanel
           isSecure={isSecure}
           onStartCamera={onStartCamera}
           onStopCamera={onStopCamera}
         />
       )}
-      {cameraActive && (
-        <ActiveCameraPanel
-          onQrScan={onQrScan}
-          onCameraError={onCameraError}
-          onStopCamera={onStopCamera}
-        />
+      {cameraState.status === 'active' && (
+        <Suspense
+          fallback={
+            <div className="py-8 text-center text-xs text-sanctuary-500">
+              Starting camera...
+            </div>
+          }
+        >
+          <LazyActiveCameraPanel
+            onQrScan={onQrScan}
+            onCameraError={onCameraError}
+            onStopCamera={onStopCamera}
+          />
+        </Suspense>
       )}
-      {cameraError && (
+      {cameraState.status === 'error' && (
         <CameraErrorPanel
-          cameraError={cameraError}
+          cameraError={cameraState.message}
           onStartCamera={onStartCamera}
           onStopCamera={onStopCamera}
         />
@@ -596,15 +573,13 @@ function OutputRowImpl({
   const hasPayjoin = Boolean(payjoinUrl && index === 0);
 
   // QR Scanner state
-  const [cameraActive, setCameraActive] = useState(false);
-  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [cameraState, setCameraState] = useState<CameraState>({ status: 'idle' });
   const isSecure = isSecureBrowserContext();
 
   // Reset scanner state when toggled off externally (e.g., parent changes scanningOutputIndex)
   useEffect(() => {
     if (!isScanningThis) {
-      setCameraActive(false);
-      setCameraError(null);
+      setCameraState({ status: 'idle' });
     }
   }, [isScanningThis]);
 
@@ -617,7 +592,7 @@ function OutputRowImpl({
           // Update the address field with the scanned value (QR alphanumeric bech32 is uppercase)
           onAddressChange(index, canonicalSegwitAddressCase(scannedValue));
           // Close the scanner
-          setCameraActive(false);
+          setCameraState({ status: 'idle' });
           onScanQR(index); // Toggle off the scanner
         }
       }
@@ -625,21 +600,19 @@ function OutputRowImpl({
     [index, onAddressChange, onScanQR],
   );
 
-  // Handle camera error
+  // Handle camera error (closes active scanner and enters error state)
   const handleCameraError = useCallback((error: unknown) => {
-    setCameraError(getCameraErrorMessage(error));
+    setCameraState({ status: 'error', message: getCameraErrorMessage(error) });
   }, []);
 
   // Start camera
   const handleStartCamera = useCallback(() => {
-    setCameraError(null);
-    setCameraActive(true);
+    setCameraState({ status: 'active' });
   }, []);
 
   // Stop camera
   const handleStopCamera = useCallback(() => {
-    setCameraActive(false);
-    setCameraError(null);
+    setCameraState({ status: 'idle' });
     onScanQR(index); // Toggle off the scanner
   }, [index, onScanQR]);
 
@@ -673,8 +646,7 @@ function OutputRowImpl({
       <PayjoinIndicator hasPayjoin={hasPayjoin} payjoinStatus={payjoinStatus} />
       <ScannerPanel
         isScanningThis={isScanningThis}
-        cameraActive={cameraActive}
-        cameraError={cameraError}
+        cameraState={cameraState}
         isSecure={isSecure}
         onQrScan={handleQrScan}
         onCameraError={handleCameraError}

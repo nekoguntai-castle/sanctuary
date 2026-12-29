@@ -30,6 +30,8 @@ export function useSakuraPetals(
   opacity: number,
   active: boolean
 ) {
+  const opacityRef = useRef(opacity);
+  opacityRef.current = opacity;
   const petalsRef = useRef<Petal[]>([]);
   const animationRef = useRef<number | undefined>(undefined);
   const timeRef = useRef<number>(0);
@@ -198,7 +200,7 @@ export function useSakuraPetals(
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       timeRef.current += 0.016;
 
-      const opacityMultiplier = opacity / 50;
+      const opacityMultiplier = opacityRef.current / 50;
 
       petalsRef.current.forEach((petal, index) => {
         // Update flutter timer
@@ -268,5 +270,5 @@ export function useSakuraPetals(
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [canvasRef, darkMode, opacity, createPetal, drawPetal, active]);
+  }, [canvasRef, darkMode, createPetal, drawPetal, active]);
 }

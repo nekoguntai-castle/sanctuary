@@ -31,6 +31,7 @@ export interface WebSocketEvent {
 }
 
 export type EventCallback = (event: WebSocketEvent) => void;
+export type WebSocketState = 'connecting' | 'connected' | 'disconnected';
 
 export class WebSocketClient {
   private ws: WebSocket | null = null;
@@ -67,6 +68,7 @@ export class WebSocketClient {
   private subscriptionCounts: Map<string, number> = new Map();
   private eventListeners: Map<WebSocketListenerType, Set<EventCallback>> = new Map();
   private connectionListeners: Set<(connected: boolean) => void> = new Set();
+  private stateListeners: Set<(state: WebSocketState) => void> = new Set();
 
   constructor(url: string) {
     this.url = url;
@@ -86,6 +88,7 @@ export class WebSocketClient {
     // Reset the server-ready flag for this new connection. It will flip
     // back to true only when the 'connected' welcome arrives.
     this.isServerReady = false;
+    this.notifyStateListeners();
 
     // Connect without token in URL (security: avoid token exposure in logs/history)
     log.debug('Connecting', { url: this.url });
@@ -136,8 +139,9 @@ export class WebSocketClient {
           this.sendAuthMessage(this.token);
         }
 
-        // Notify connection listeners
+        // Notify connection and state listeners
         this.notifyConnectionListeners(true);
+        this.notifyStateListeners();
       };
 
       this.ws.onmessage = (event) => {
@@ -167,6 +171,7 @@ export class WebSocketClient {
       this.ws.onerror = (error) => {
         log.error('Connection error', { error });
         this.isConnecting = false;
+        this.notifyStateListeners();
       };
 
       this.ws.onclose = (event) => {
@@ -176,8 +181,9 @@ export class WebSocketClient {
         this.clearStabilityTimer();
         this.ws = null;
 
-        // Notify connection listeners
+        // Notify connection and state listeners
         this.notifyConnectionListeners(false);
+        this.notifyStateListeners();
 
         // Attempt reconnection. disconnect() detaches this handler, so an
         // intentional close never reaches here.
@@ -202,6 +208,7 @@ export class WebSocketClient {
     } catch (err) {
       log.error('Failed to create connection', { error: err });
       this.isConnecting = false;
+      this.notifyStateListeners();
     }
   }
 
@@ -225,6 +232,7 @@ export class WebSocketClient {
     this.isServerReady = false;
 
     const ws = this.ws;
+    this.isConnecting = false;
     if (ws) {
       // Detach first: the close event arrives asynchronously and, once a new
       // session has connected, would null out (and reconnect over) the new socket.
@@ -235,8 +243,8 @@ export class WebSocketClient {
       ws.close(1000, 'Client disconnect');
       this.ws = null;
       this.notifyConnectionListeners(false);
+      this.notifyStateListeners();
     }
-    this.isConnecting = false;
     this.resetReconnectState();
 
     this.subscriptionCounts.clear();
@@ -553,6 +561,20 @@ export class WebSocketClient {
   }
 
   /**
+   * Add state transition listener ('connecting' | 'connected' | 'disconnected')
+   */
+  onStateChange(callback: (state: WebSocketState) => void) {
+    this.stateListeners.add(callback);
+  }
+
+  /**
+   * Remove state transition listener
+   */
+  offStateChange(callback: (state: WebSocketState) => void) {
+    this.stateListeners.delete(callback);
+  }
+
+  /**
    * Notify connection listeners
    */
   private notifyConnectionListeners(connected: boolean) {
@@ -561,6 +583,20 @@ export class WebSocketClient {
         callback(connected);
       } catch (err) {
         log.error('Connection listener error', { error: err });
+      }
+    }
+  }
+
+  /**
+   * Notify state listeners with the current connection state
+   */
+  private notifyStateListeners() {
+    const state = this.getState();
+    for (const callback of this.stateListeners) {
+      try {
+        callback(state);
+      } catch (err) {
+        log.error('State listener error', { error: err });
       }
     }
   }
@@ -600,7 +636,7 @@ export class WebSocketClient {
   /**
    * Get connection state
    */
-  getState(): 'connecting' | 'connected' | 'disconnected' {
+  getState(): WebSocketState {
     if (this.isConnecting) return 'connecting';
     if (this.ws?.readyState === WebSocket.OPEN) return 'connected';
     return 'disconnected';

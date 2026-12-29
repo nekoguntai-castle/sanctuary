@@ -18,7 +18,6 @@ import { registerAppNotificationLifecycleCrudContracts } from './AppNotification
 import { registerAppNotificationPersistenceExpirationContracts } from './AppNotificationContext/AppNotificationContext.persistence-expiration.contracts';
 import { registerAppNotificationTerminalLogoutContracts } from './AppNotificationContext/AppNotificationContext.terminal-logout.contracts';
 import { registerAppNotificationSessionOwnerContracts } from './AppNotificationContext/AppNotificationContext.session-owner.contracts';
-import { registerAppNotificationScopedHookContracts } from './AppNotificationContext/AppNotificationContext.scoped-hooks.contracts';
 import { registerAppNotificationSelectorsPanelContracts } from './AppNotificationContext/AppNotificationContext.selectors-panel.contracts';
 import {
   cleanupAppNotificationContextTest,
@@ -35,5 +34,3 @@ describe('AppNotificationContext', () => {
   registerAppNotificationTerminalLogoutContracts();
   registerAppNotificationSessionOwnerContracts();
 });
-
-registerAppNotificationScopedHookContracts();

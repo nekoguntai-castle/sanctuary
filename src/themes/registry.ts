@@ -262,25 +262,9 @@ class ThemeRegistry {
   }
 
   /**
-   * Apply contrast adjustment to current theme
-   * This re-applies the current theme with the new contrast level
-   * @param contrastLevel - Contrast level (-2 to +2)
-   */
-  applyContrast(contrastLevel: number): void {
-    // Get current theme from body class
-    const themeClass = Array.from(document.body.classList).find(cls => cls.startsWith('theme-'));
-    const themeId = themeClass ? themeClass.replace('theme-', '') : 'sanctuary';
-    const isDark = document.documentElement.classList.contains('dark');
-
-    this.applyTheme(themeId, isDark ? 'dark' : 'light', contrastLevel);
-  }
-
-  /**
    * Apply a background pattern to the document
    */
-  applyPattern(patternId: string, themeId?: string): void {
-    const pattern = this.getPattern(patternId, themeId);
-
+  applyPattern(patternId: string, _themeId?: string): void {
     // Remove existing pattern classes
     document.body.className = document.body.className
       .split(' ')
@@ -289,11 +273,6 @@ class ThemeRegistry {
 
     // Add new pattern class
     document.body.classList.add(`bg-pattern-${patternId}`);
-
-    // If pattern has custom SVG, inject it into a style element
-    if (pattern && (pattern.svgLight || pattern.svgDark)) {
-      this.injectPatternStyles(patternId, pattern);
-    }
   }
 
   /**
@@ -330,32 +309,6 @@ class ThemeRegistry {
     const clampedOpacity = Math.max(0, Math.min(100, opacity));
     const multiplier = clampedOpacity / 50;
     root.style.setProperty('--noise-opacity', String(multiplier));
-  }
-
-  /**
-   * Inject pattern SVG styles into the document
-   */
-  private injectPatternStyles(patternId: string, pattern: BackgroundPattern): void {
-    const styleId = `pattern-${patternId}`;
-    let styleEl = document.getElementById(styleId);
-
-    if (!styleEl) {
-      styleEl = document.createElement('style');
-      styleEl.id = styleId;
-      document.head.appendChild(styleEl);
-    }
-
-    const lightSvg = pattern.svgLight || pattern.svgDark || '';
-    const darkSvg = pattern.svgDark || pattern.svgLight || '';
-
-    styleEl.textContent = `
-      .bg-pattern-${patternId} {
-        background-image: url("${lightSvg}");
-      }
-      .dark .bg-pattern-${patternId} {
-        background-image: url("${darkSvg}");
-      }
-    `;
   }
 
   /**

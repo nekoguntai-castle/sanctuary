@@ -44,6 +44,7 @@ describe('transactionReducer', () => {
       const state = createInitialState();
 
       expect(state.outputs[0]).toEqual({
+        id: expect.any(String),
         address: '',
         amount: '',
         sendMax: false,
@@ -571,7 +572,7 @@ describe('transactionReducer', () => {
       expect(newState.currentStep).toBe('type');
       expect(newState.feeRate).toBe(15); // Preserves fee rate
       expect(newState.outputs).toEqual([
-        { address: '', amount: '', sendMax: false },
+        { id: expect.any(String), address: '', amount: '', sendMax: false },
       ]);
     });
   });

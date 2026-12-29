@@ -39,7 +39,7 @@ interface Leaf {
 export function useZenSandGarden(
   canvasRef: React.RefObject<HTMLCanvasElement>,
   darkMode: boolean,
-  opacity: number,
+  _opacity: number,
   active: boolean
 ): void {
   const stonesRef = useRef<Stone[]>([]);
@@ -393,5 +393,5 @@ export function useZenSandGarden(
       window.removeEventListener('resize', resize);
       cancelAnimationFrame(animationRef.current);
     };
-  }, [canvasRef, darkMode, opacity, active]);
+  }, [canvasRef, darkMode, active]);
 }

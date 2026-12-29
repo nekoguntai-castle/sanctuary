@@ -130,7 +130,7 @@ describe('ThemeRegistry', () => {
     expect(registry.getPattern('missing')).toBeUndefined();
   });
 
-  it('applies themes with contrast, seasonal mode, and applyContrast re-application', () => {
+  it('applies themes with contrast and seasonal mode', () => {
     const registry = createRegistry();
     registry.register(createTheme('contrast'));
     registry.register(createTheme('invalid-bg', {
@@ -165,23 +165,15 @@ describe('ThemeRegistry', () => {
     expect(mockGetCurrentSeason).toHaveBeenCalled();
     expect(mockGetSeasonalColors).toHaveBeenCalled();
 
-    document.body.className = 'theme-contrast';
-    document.documentElement.classList.add('dark');
-    const applyThemeSpy = vi.spyOn(registry, 'applyTheme');
-    registry.applyContrast(1);
-    expect(applyThemeSpy).toHaveBeenCalledWith('contrast', 'dark', 1);
-
     registry.applyTheme('missing-theme', 'light');
     expect(mockLogError).toHaveBeenCalled();
   });
 
-  it('applies patterns, injects SVG styles, and clamps pattern opacity', () => {
+  it('applies patterns and clamps pattern opacity', () => {
     const registry = createRegistry();
     registry.registerPattern({
       id: 'constellation',
       name: 'Constellation',
-      svgLight: '<svg id=\"light\"></svg>',
-      svgDark: '<svg id=\"dark\"></svg>',
     });
     registry.registerPattern({ id: 'none', name: 'None' });
 
@@ -189,11 +181,6 @@ describe('ThemeRegistry', () => {
     registry.applyPattern('constellation');
     expect(document.body.classList.contains('bg-pattern-constellation')).toBe(true);
     expect(document.body.classList.contains('bg-pattern-old')).toBe(false);
-
-    const styleEl = document.getElementById('pattern-constellation');
-    expect(styleEl?.textContent).toContain('.bg-pattern-constellation');
-    expect(styleEl?.textContent).toContain('light');
-    expect(styleEl?.textContent).toContain('dark');
 
     registry.applyPattern('none');
     expect(document.body.classList.contains('bg-pattern-none')).toBe(true);
@@ -211,6 +198,13 @@ describe('ThemeRegistry', () => {
     expect(document.documentElement.style.getPropertyValue('--noise-opacity')).toBe('1');
     registry.applyNoiseOpacity(120);
     expect(document.documentElement.style.getPropertyValue('--noise-opacity')).toBe('2');
+
+    registry.applyFlyoutOpacity(10);
+    expect(document.documentElement.style.getPropertyValue('--flyout-surface-opacity')).toBe('50%');
+    registry.applyFlyoutOpacity(92);
+    expect(document.documentElement.style.getPropertyValue('--flyout-surface-opacity')).toBe('92%');
+    registry.applyFlyoutOpacity(150);
+    expect(document.documentElement.style.getPropertyValue('--flyout-surface-opacity')).toBe('100%');
   });
 
   it('exposes seasonal helper methods and clear()', () => {
@@ -284,32 +278,6 @@ describe('ThemeRegistry', () => {
     registry.register(createTheme('no-patterns'));
     registry.registerPattern({ id: 'g-only', name: 'Global Only' });
     expect(registry.getAllPatterns('no-patterns').map((p: any) => p.id)).toContain('g-only');
-
-    registry.registerPattern({ id: 'dark-only', name: 'Dark only', svgDark: '<svg id=\"dark-only\"></svg>' });
-    registry.registerPattern({ id: 'light-only', name: 'Light only', svgLight: '<svg id=\"light-only\"></svg>' });
-
-    registry.applyPattern('dark-only');
-    const darkOnlyStyleFirst = document.getElementById('pattern-dark-only');
-    expect(darkOnlyStyleFirst?.textContent).toContain('dark-only');
-
-    // Re-applying should reuse the existing style element
-    registry.applyPattern('dark-only');
-    const darkOnlyStyleSecond = document.getElementById('pattern-dark-only');
-    expect(darkOnlyStyleSecond).toBe(darkOnlyStyleFirst);
-
-    registry.applyPattern('light-only');
-    const lightOnlyStyle = document.getElementById('pattern-light-only');
-    expect(lightOnlyStyle?.textContent).toContain('light-only');
-
-    (registry as any).injectPatternStyles('no-svg', { id: 'no-svg', name: 'No SVG fallback' });
-    const noSvgStyle = document.getElementById('pattern-no-svg');
-    expect(noSvgStyle?.textContent).toContain('url(\"\")');
-
-    document.body.className = 'foo';
-    document.documentElement.classList.remove('dark');
-    const applyThemeSpy = vi.spyOn(registry, 'applyTheme');
-    registry.applyContrast(-1);
-    expect(applyThemeSpy).toHaveBeenCalledWith('sanctuary', 'light', -1);
 
     expect(registry.getSeasonalBackground({ summer: 'custom-summer' })).toBe('bg-spring');
   });

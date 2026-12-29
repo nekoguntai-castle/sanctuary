@@ -76,6 +76,7 @@ export class BitBoxAdapter implements DeviceAdapter {
 
   private connection: BitBoxConnection | null = null;
   private connectedDevice: HardwareWalletDevice | null = null;
+  private connectGeneration = 0;
 
   /**
    * Check if WebHID is supported
@@ -136,15 +137,17 @@ export class BitBoxAdapter implements DeviceAdapter {
       throw new Error('WebHID is not supported. Please use Chrome/Edge on HTTPS.');
     }
 
+    const generation = ++this.connectGeneration;
+
     // Close existing connection
     if (this.connection) {
+      const previousApi = this.connection.api;
+      this.connection = null;
       try {
-        this.connection.api.close();
+        previousApi.close();
       } catch (error) {
         log.debug('Ignoring BitBox close error before reconnect', { error });
-        // Ignore close errors
       }
-      this.connection = null;
     }
 
     try {
@@ -157,7 +160,7 @@ export class BitBoxAdapter implements DeviceAdapter {
       const api = new BitBox02API(devicePath);
 
       try {
-        return await this.finishConnect(api, devicePath, constants);
+        return await this.finishConnect(api, devicePath, constants, generation);
       } catch (error) {
         try {
           api.close();
@@ -175,6 +178,7 @@ export class BitBoxAdapter implements DeviceAdapter {
     api: InstanceType<BitBoxApiModule['BitBox02API']>,
     devicePath: string,
     constants: BitBoxApiModule['constants'],
+    generation: number,
   ): Promise<HardwareWalletDevice> {
     let verifiedAttestation: boolean | undefined;
 
@@ -200,11 +204,10 @@ export class BitBoxAdapter implements DeviceAdapter {
       },
       // On close callback
       () => {
+        if (this.connection?.api !== api) return;
         log.info('BitBox02 connection closed');
         this.connection = null;
-        if (this.connectedDevice) {
-          this.connectedDevice.connected = false;
-        }
+        this.connectedDevice!.connected = false;
       },
       // Status callback
       (status: string) => {
@@ -234,6 +237,10 @@ export class BitBoxAdapter implements DeviceAdapter {
     }
     const rootFingerprint = readRootFingerprint(api);
 
+    if (generation !== this.connectGeneration) {
+      throw new Error('BitBox02 connection superseded');
+    }
+
     log.info('Connected to BitBox02', { product: productName });
 
     this.connection = { api, devicePath, product, rootFingerprint };
@@ -254,13 +261,15 @@ export class BitBoxAdapter implements DeviceAdapter {
    * Disconnect from device
    */
   async disconnect(): Promise<void> {
+    this.connectGeneration += 1;
     if (this.connection) {
+      const previousApi = this.connection.api;
+      this.connection = null;
       try {
-        this.connection.api.close();
+        previousApi.close();
       } catch (error) {
         log.warn('Error closing connection', { error });
       }
-      this.connection = null;
     }
     this.connectedDevice = null;
   }

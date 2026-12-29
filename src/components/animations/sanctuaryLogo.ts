@@ -156,6 +156,8 @@ export function useSanctuaryLogo(
   opacity: number,
   active: boolean
 ) {
+  const opacityRef = useRef(opacity);
+  opacityRef.current = opacity;
   const logosRef = useRef<ScatteredLogo[]>([]);
   const animationRef = useRef<number | undefined>(undefined);
   const timeRef = useRef<number>(0);
@@ -205,7 +207,7 @@ export function useSanctuaryLogo(
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       timeRef.current += 0.016;
 
-      const opacityMultiplier = opacity / 50;
+      const opacityMultiplier = opacityRef.current / 50;
 
       // Draw tiled sanctuary logo pattern first (behind logos)
       drawTiledSanctuaryBackground(ctx, canvas.width, canvas.height, timeRef.current, darkMode, opacityMultiplier);
@@ -241,5 +243,5 @@ export function useSanctuaryLogo(
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [canvasRef, darkMode, opacity, createLogo, active]);
+  }, [canvasRef, darkMode, createLogo, active]);
 }
