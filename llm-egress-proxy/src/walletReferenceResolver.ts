@@ -63,22 +63,16 @@ function containsTokenSequence(tokens: string[], sequence: string[]): boolean {
   return false;
 }
 
-function quotedReferenceMatches(prompt: string, walletName: string): boolean {
-  const normalizedName = normalizedText(walletName);
-  if (!normalizedName) return false;
-
-  return quotedSegments(prompt).some(
-    (segment) => normalizedText(segment) === normalizedName,
-  );
-}
-
 function walletMatchesPrompt(
-  prompt: string,
+  normalizedQuotedSegments: ReadonlySet<string>,
   promptTokens: string[],
   wallet: WalletReference,
 ): boolean {
   const nameTokens = normalizedTokens(wallet.name);
-  if (quotedReferenceMatches(prompt, wallet.name)) return true;
+  const normalizedName = nameTokens.join(" ");
+  if (normalizedName && normalizedQuotedSegments.has(normalizedName)) {
+    return true;
+  }
   if (isShortName(nameTokens)) return false;
   return containsTokenSequence(promptTokens, nameTokens);
 }
@@ -93,13 +87,16 @@ export function resolveWalletReferenceFromPrompt(
 ): WalletReferenceResolution {
   const scopedWalletIds = new Set(input.scopedWalletIds);
   const promptTokens = normalizedTokens(input.prompt);
+  const normalizedQuotedSegments = new Set(
+    quotedSegments(input.prompt).map(normalizedText).filter(Boolean),
+  );
   const seenWalletIds = new Set<string>();
   const matches: WalletReference[] = [];
   for (const wallet of input.wallets) {
     if (
       seenWalletIds.has(wallet.id) ||
       !scopedWalletIds.has(wallet.id) ||
-      !walletMatchesPrompt(input.prompt, promptTokens, wallet)
+      !walletMatchesPrompt(normalizedQuotedSegments, promptTokens, wallet)
     ) {
       continue;
     }

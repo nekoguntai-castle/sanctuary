@@ -16,7 +16,11 @@ import { registerFatalProcessHandlers } from "./fatalProcessHandlers";
 import { registerConsoleRoutes } from "./consoleRoutes";
 import { requireLlmEgressProxySecret } from "./auth";
 import { stampBootId } from "./bootId";
-import { applyConfigUpdate, createDefaultAiConfig } from "./llmEgressProxyRuntime";
+import {
+  applyConfigUpdate,
+  createDefaultAiConfig,
+  createExpressErrorHandler,
+} from "./llmEgressProxyRuntime";
 import { registerConfigRoutes } from "./configRoutes";
 import { registerLabelQueryRoutes } from "./labelQueryRoutes";
 import { registerProviderRoutes } from "./providerRoutes";
@@ -69,14 +73,11 @@ app.use(requireLlmEgressProxySecret(CONFIG_SECRET));
 
 registerConfigRoutes(app, { getAiConfig, updateAiConfig, log });
 registerLabelQueryRoutes(app, { backendUrl: BACKEND_URL, getAiConfig, log });
-registerProviderRoutes(app, { backendUrl: BACKEND_URL, getAiConfig, log });
+registerProviderRoutes(app, { getAiConfig, log });
 registerInsightRoutes(app, { getAiConfig, log });
 registerConsoleRoutes(app, { getAiConfig });
 
-app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
-  log.error("Unhandled error", { error: err.message });
-  res.status(500).json({ error: "Internal error" });
-});
+app.use(createExpressErrorHandler(log));
 
 let isShuttingDown = false;
 let shutdownExitCode: 0 | 1 = 0;
@@ -101,11 +102,19 @@ function shutdown(signal: string, exitCode: 0 | 1 = 0): void {
   }, 10000);
   forceExit.unref();
 
-  server.close(() => {
+  server.close((err) => {
     clearTimeout(forceExit);
+    if (err) {
+      log.error("Error closing LLM egress proxy server", {
+        error: err.message,
+      });
+      exitNow(1);
+      return;
+    }
     log.info("LLM egress proxy shutdown complete");
     exitNow(shutdownExitCode);
   });
+  server.closeIdleConnections?.();
 }
 
 const server = app.listen(PORT, () => {

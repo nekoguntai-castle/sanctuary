@@ -41,5 +41,7 @@ export function normalizeProxyTransactionFilterType(
 
   const normalized = value.trim().toLowerCase();
   if (isProxyTransactionFilterType(normalized)) return normalized;
-  return PROXY_TRANSACTION_TYPE_ALIASES[normalized as ProxyTransactionTypeAlias] ?? null;
+  return Object.hasOwn(PROXY_TRANSACTION_TYPE_ALIASES, normalized)
+    ? PROXY_TRANSACTION_TYPE_ALIASES[normalized as ProxyTransactionTypeAlias]
+    : null;
 }

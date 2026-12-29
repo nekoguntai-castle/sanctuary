@@ -29,6 +29,7 @@
 
 import WebSocket from 'ws';
 import { createHmac } from 'crypto';
+import { getErrorMessage } from '@sanctuary/shared/utils/errors';
 import { config } from '../../config';
 import { createLogger } from '../../utils/logger';
 import { handleEvent } from './eventHandler';
@@ -58,6 +59,9 @@ function armHeartbeatWatchdog(socket: WebSocket): void {
     socket.terminate();
   }, BACKEND_HEARTBEAT_TIMEOUT_MS);
 }
+export const MAX_CONCURRENT_EVENTS = 8;
+export const MAX_QUEUED_EVENTS = 200;
+
 let reconnectTimer: NodeJS.Timeout | null = null;
 let isShuttingDown = false;
 // A stop owns the drain promise. A start during that drain records one deferred
@@ -65,7 +69,59 @@ let isShuttingDown = false;
 // until settled so shutdown can await the exact admitted set.
 let pendingStop: Promise<void> | null = null;
 let restartAfterStop = false;
+const pendingEventQueue: BackendEvent[] = [];
 const inFlightEvents = new Set<Promise<void>>();
+
+function flushEventQueue(): void {
+  while (
+    inFlightEvents.size < MAX_CONCURRENT_EVENTS &&
+    pendingEventQueue.length > 0
+  ) {
+    const nextEvent = pendingEventQueue.shift()!;
+    launchEvent(nextEvent);
+  }
+}
+
+function launchEvent(event: BackendEvent): void {
+  let trackedEvent!: Promise<void>;
+  trackedEvent = Promise.resolve()
+    .then(() => handleEvent(event))
+    .catch((error: unknown) => {
+      log.error('Error handling backend event', {
+        error: getErrorMessage(error),
+      });
+    })
+    .finally(() => {
+      inFlightEvents.delete(trackedEvent);
+      flushEventQueue();
+    });
+  inFlightEvents.add(trackedEvent);
+}
+
+function enqueueEvent(event: BackendEvent): void {
+  if (inFlightEvents.size < MAX_CONCURRENT_EVENTS) {
+    launchEvent(event);
+    return;
+  }
+
+  if (pendingEventQueue.length >= MAX_QUEUED_EVENTS) {
+    log.warn('Dropping backend event: event queue full', {
+      type: event.type,
+      walletId: event.walletId,
+      queueSize: pendingEventQueue.length,
+    });
+    return;
+  }
+
+  pendingEventQueue.push(event);
+}
+
+async function drainAcceptedEvents(): Promise<void> {
+  while (inFlightEvents.size > 0) {
+    await Promise.allSettled([...inFlightEvents]);
+  }
+  log.info('Backend events service stopped');
+}
 
 const RECONNECT_DELAY = 5000; // 5 seconds
 
@@ -130,10 +186,14 @@ function connect(): void {
   const wsUrl = `${config.backendWsUrl}/gateway`;
   log.info('Connecting to backend WebSocket', { url: wsUrl });
 
-  const socket = new WebSocket(wsUrl);
+  const socket = new WebSocket(wsUrl, { handshakeTimeout: 10_000 });
   ws = socket;
 
   socket.on('open', () => {
+    if (ws !== socket || isShuttingDown) {
+      socket.terminate();
+      return;
+    }
     log.info('Connected to backend WebSocket, waiting for auth challenge');
     armHeartbeatWatchdog(socket);
   });
@@ -180,19 +240,12 @@ function connect(): void {
       }
 
       if (message.type === 'event') {
+        if (linkState !== 'authenticated') {
+          log.warn('Ignoring backend event received before authentication');
+          return;
+        }
         lastEventAtMs = Date.now();
-        let trackedEvent!: Promise<void>;
-        trackedEvent = Promise.resolve()
-          .then(() => handleEvent(message.event as BackendEvent))
-          .catch((error: unknown) => {
-            log.error('Error handling backend event', {
-              error: error instanceof Error ? error.message : String(error),
-            });
-          })
-          .finally(() => {
-            inFlightEvents.delete(trackedEvent);
-          });
-        inFlightEvents.add(trackedEvent);
+        enqueueEvent(message.event as BackendEvent);
       }
     } catch (err) {
       log.error('Error parsing WebSocket message', { error: (err as Error).message });
@@ -206,7 +259,11 @@ function connect(): void {
       return;
     }
     ws = null;
-    linkState = BACKEND_AUTH_CLOSE_CODES.has(code) ? 'auth_failed' : 'connecting';
+    if (BACKEND_AUTH_CLOSE_CODES.has(code)) {
+      linkState = 'auth_failed';
+    } else if (linkState !== 'auth_failed') {
+      linkState = 'connecting';
+    }
     clearHeartbeatWatchdog();
     scheduleReconnect();
   });
@@ -278,10 +335,7 @@ export function stopBackendEvents(): Promise<void> {
     return pendingStop;
   }
 
-  const acceptedEvents = [...inFlightEvents];
-  const drain = Promise.allSettled(acceptedEvents).then(() => {
-    log.info('Backend events service stopped');
-  });
+  const drain = drainAcceptedEvents();
   let trackedStop!: Promise<void>;
   trackedStop = drain.finally(() => {
     if (pendingStop === trackedStop) {

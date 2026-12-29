@@ -80,36 +80,50 @@ export async function shutdownPushServices(): Promise<void> {
   log.info('Push services shutdown');
 }
 
-/**
- * Send push notification to a single device
- */
-export async function sendToDevice(
-  device: Device,
+interface PlatformBatchResult {
+  success: number;
+  failed: number;
+  invalidTokens: Array<{ id: string; token: string }>;
+}
+
+async function sendPlatformBatch(
+  devices: Device[],
+  isAvailable: () => boolean,
+  sender: (
+    tokens: string[],
+    notification: PushNotification
+  ) => Promise<{
+    success: number;
+    failed: number;
+    invalidTokens: string[];
+  }>,
   notification: PushNotification
-): Promise<{ success: boolean; error?: string; invalidToken?: boolean }> {
-  if (device.platform === 'android') {
-    if (!fcm.isFCMAvailable()) {
-      return { success: false, error: 'FCM not configured' };
-    }
-    const result = await fcm.sendToDevice(device.pushToken, notification);
-    return {
-      success: result.success,
-      error: result.error,
-      invalidToken: result.error === 'invalid_token',
-    };
-  } else if (device.platform === 'ios') {
-    if (!apns.isAPNsAvailable()) {
-      return { success: false, error: 'APNs not configured' };
-    }
-    const result = await apns.sendToDevice(device.pushToken, notification);
-    return {
-      success: result.success,
-      error: result.error,
-      invalidToken: result.error === 'invalid_token',
-    };
+): Promise<PlatformBatchResult> {
+  if (devices.length === 0) {
+    return { success: 0, failed: 0, invalidTokens: [] };
   }
 
-  return { success: false, error: 'Unknown platform' };
+  if (!isAvailable()) {
+    return { success: 0, failed: devices.length, invalidTokens: [] };
+  }
+
+  const tokens = devices.map((d) => d.pushToken);
+  const devicesByToken = new Map(devices.map((device) => [device.pushToken, device]));
+  const result = await sender(tokens, notification);
+  const invalidTokens: Array<{ id: string; token: string }> = [];
+
+  result.invalidTokens.forEach((token) => {
+    const device = devicesByToken.get(token);
+    if (device) {
+      invalidTokens.push({ id: device.id, token });
+    }
+  });
+
+  return {
+    success: result.success,
+    failed: result.failed,
+    invalidTokens,
+  };
 }
 
 /**
@@ -126,49 +140,16 @@ export async function sendToDevices(
   const androidDevices = devices.filter((d) => d.platform === 'android');
   const iosDevices = devices.filter((d) => d.platform === 'ios');
 
-  let totalSuccess = 0;
-  let totalFailed = 0;
-  const invalidTokens: Array<{ id: string; token: string }> = [];
+  const [androidResult, iosResult] = await Promise.all([
+    sendPlatformBatch(androidDevices, fcm.isFCMAvailable, fcm.sendToDevices, notification),
+    sendPlatformBatch(iosDevices, apns.isAPNsAvailable, apns.sendToDevices, notification),
+  ]);
 
-  // Send to Android devices
-  if (androidDevices.length > 0 && fcm.isFCMAvailable()) {
-    const tokens = androidDevices.map((d) => d.pushToken);
-    const devicesByToken = new Map(androidDevices.map((device) => [device.pushToken, device]));
-    const result = await fcm.sendToDevices(tokens, notification);
-    totalSuccess += result.success;
-    totalFailed += result.failed;
-
-    // Map invalid tokens back to device IDs
-    result.invalidTokens.forEach((token) => {
-      const device = devicesByToken.get(token);
-      if (device) {
-        invalidTokens.push({ id: device.id, token });
-      }
-    });
-  } else if (androidDevices.length > 0) {
-    totalFailed += androidDevices.length;
-  }
-
-  // Send to iOS devices
-  if (iosDevices.length > 0 && apns.isAPNsAvailable()) {
-    const tokens = iosDevices.map((d) => d.pushToken);
-    const devicesByToken = new Map(iosDevices.map((device) => [device.pushToken, device]));
-    const result = await apns.sendToDevices(tokens, notification);
-    totalSuccess += result.success;
-    totalFailed += result.failed;
-
-    // Map invalid tokens back to device IDs
-    result.invalidTokens.forEach((token) => {
-      const device = devicesByToken.get(token);
-      if (device) {
-        invalidTokens.push({ id: device.id, token });
-      }
-    });
-  } else if (iosDevices.length > 0) {
-    totalFailed += iosDevices.length;
-  }
-
-  return { success: totalSuccess, failed: totalFailed, invalidTokens };
+  return {
+    success: androidResult.success + iosResult.success,
+    failed: androidResult.failed + iosResult.failed,
+    invalidTokens: [...androidResult.invalidTokens, ...iosResult.invalidTokens],
+  };
 }
 
 /**

@@ -39,6 +39,8 @@ vi.mock('../../../src/utils/logger', () => ({
 type ProxyConfig = {
   target: string;
   changeOrigin: boolean;
+  proxyTimeout: number;
+  timeout: number;
   on: {
     proxyReq: (proxyReq: unknown, req: unknown) => void;
     proxyRes: (proxyRes: unknown, req: unknown) => void;
@@ -54,9 +56,11 @@ beforeAll(async () => {
 });
 
 describe('proxyConfig', () => {
-  it('creates proxy middleware with backend target configuration', () => {
+  it('creates proxy middleware with backend target configuration and explicit timeouts', () => {
     expect(config.target).toBe('http://backend:3001');
     expect(config.changeOrigin).toBe(true);
+    expect(config.proxyTimeout).toBe(30_000);
+    expect(config.timeout).toBe(30_000);
   });
 
   it('forwards gateway and authenticated user headers on proxy requests', () => {
@@ -77,19 +81,26 @@ describe('proxyConfig', () => {
     expect(setHeader).toHaveBeenCalledWith('X-Gateway-Request', 'true');
   });
 
-  it('always sets gateway marker even when request is unauthenticated', () => {
+  it('always sets gateway marker and strips client-supplied user headers when unauthenticated', () => {
     const setHeader = vi.fn();
-    const proxyReq = { setHeader, removeHeader: vi.fn() } as unknown;
+    const removeHeader = vi.fn();
+    const proxyReq = { setHeader, removeHeader } as unknown;
     const req = {
       method: 'GET',
       url: '/api/v1/price',
-      headers: {},
+      headers: {
+        'x-gateway-user-id': 'spoofed-id',
+        'x-gateway-username': 'spoofed-admin',
+      },
     } as unknown;
 
     config.on.proxyReq(proxyReq, req);
 
     expect(setHeader).toHaveBeenCalledWith('X-Gateway-Request', 'true');
     expect(setHeader).not.toHaveBeenCalledWith('X-Gateway-User-Id', expect.anything());
+    expect(setHeader).not.toHaveBeenCalledWith('X-Gateway-Username', expect.anything());
+    expect(removeHeader).toHaveBeenCalledWith('X-Gateway-User-Id');
+    expect(removeHeader).toHaveBeenCalledWith('X-Gateway-Username');
   });
 
   it('replaces a client-supplied X-Forwarded-For with the observed client IP', () => {
@@ -212,10 +223,11 @@ describe('proxyConfig', () => {
 
     const json = vi.fn();
     const status = vi.fn().mockReturnValue({ json });
+    const end = vi.fn();
     config.on.error(
       new Error('backend unreachable'),
       { url: '/api/v1/test' },
-      { status, json }
+      { headersSent: false, status, json, end }
     );
 
     expect(mockLogger.error).toHaveBeenCalledWith(
@@ -227,5 +239,32 @@ describe('proxyConfig', () => {
       error: 'Bad Gateway',
       message: 'Unable to reach backend service',
     });
+    expect(end).not.toHaveBeenCalled();
+  });
+
+  it('ends the response instead of writing 502 when headers are already sent', () => {
+    const status = vi.fn();
+    const end = vi.fn();
+
+    config.on.error(
+      new Error('stream interrupted'),
+      { url: '/api/v1/test' },
+      { headersSent: true, status, end }
+    );
+
+    expect(status).not.toHaveBeenCalled();
+    expect(end).toHaveBeenCalledTimes(1);
+  });
+
+  it('destroys raw socket targets on proxy errors without throwing', () => {
+    const destroy = vi.fn();
+
+    config.on.error(
+      new Error('upgrade error'),
+      { url: '/api/v1/ws' },
+      { destroy }
+    );
+
+    expect(destroy).toHaveBeenCalledTimes(1);
   });
 });

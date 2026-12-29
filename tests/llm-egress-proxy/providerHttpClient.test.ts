@@ -501,4 +501,194 @@ describe("provider HTTP client", () => {
       },
     );
   });
+
+  describe("dual-stack DNS address fallback", () => {
+    function connectError(code: string): NodeJS.ErrnoException {
+      const error = new Error(`connect ${code}`) as NodeJS.ErrnoException;
+      error.code = code;
+      return error;
+    }
+
+    it("falls back from an unreachable IPv6 address to a validated IPv4 address", async () => {
+      const lookup = vi.fn(async () => [
+        { address: "::1", family: 6 },
+        { address: "127.0.0.1", family: 4 },
+      ]);
+      const transport = vi
+        .fn<
+          (input: ProviderNativeRequest) => Promise<ProviderNativeResponse>
+        >()
+        .mockRejectedValueOnce(connectError("ECONNREFUSED"))
+        .mockResolvedValueOnce(response(200, {}, Buffer.from("ipv4-ok")));
+
+      await expect(
+        requestProviderEndpoint(
+          { url: "http://localhost:11434/api/tags", timeoutMs: 1000 },
+          { lookup, transport },
+        ),
+      ).resolves.toMatchObject({
+        status: 200,
+        ok: true,
+        body: Buffer.from("ipv4-ok"),
+      });
+
+      expect(transport).toHaveBeenCalledTimes(2);
+      expect(transport).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ resolvedAddress: "::1", family: 6 }),
+      );
+      expect(transport).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ resolvedAddress: "127.0.0.1", family: 4 }),
+      );
+    });
+
+    it.each([
+      "ECONNREFUSED",
+      "ENETUNREACH",
+      "EHOSTUNREACH",
+      "ETIMEDOUT",
+      "ECONNRESET",
+    ])("retries next validated address on pre-response %s", async (code) => {
+      const lookup = vi.fn(async () => [
+        { address: "::1", family: 6 },
+        { address: "127.0.0.1", family: 4 },
+      ]);
+      const transport = vi
+        .fn<
+          (input: ProviderNativeRequest) => Promise<ProviderNativeResponse>
+        >()
+        .mockRejectedValueOnce(connectError(code))
+        .mockResolvedValueOnce(response(200, {}, Buffer.from("recovered")));
+
+      await expect(
+        requestProviderEndpoint(
+          { url: "http://localhost:11434/api/tags", timeoutMs: 1000 },
+          { lookup, transport },
+        ),
+      ).resolves.toMatchObject({ status: 200, body: Buffer.from("recovered") });
+      expect(transport).toHaveBeenCalledTimes(2);
+    });
+
+    it("stops falling back when the request deadline aborts the signal", async () => {
+      vi.useFakeTimers();
+      const lookup = vi.fn(async () => [
+        { address: "::1", family: 6 },
+        { address: "127.0.0.1", family: 4 },
+      ]);
+      const transport = vi.fn<
+        (input: ProviderNativeRequest) => Promise<ProviderNativeResponse>
+      >(
+        (input) =>
+          new Promise((_resolve, reject) => {
+            input.signal.addEventListener("abort", () =>
+              reject(connectError("ECONNREFUSED")),
+            );
+          }),
+      );
+
+      const pending = requestProviderEndpoint(
+        { url: "http://localhost:11434/api/tags", timeoutMs: 25 },
+        { lookup, transport },
+      );
+      const expectation = expect(pending).rejects.toMatchObject({
+        name: "AbortError",
+      });
+
+      await vi.advanceTimersByTimeAsync(25);
+      await expectation;
+      expect(transport).toHaveBeenCalledTimes(1);
+    });
+
+    it("rethrows the last error when all validated addresses fail", async () => {
+      const lookup = vi.fn(async () => [
+        { address: "::1", family: 6 },
+        { address: "127.0.0.1", family: 4 },
+      ]);
+      const transport = vi
+        .fn<
+          (input: ProviderNativeRequest) => Promise<ProviderNativeResponse>
+        >()
+        .mockRejectedValueOnce(connectError("ECONNREFUSED"))
+        .mockRejectedValueOnce(connectError("EHOSTUNREACH"));
+
+      await expect(
+        requestProviderEndpoint(
+          { url: "http://localhost:11434/api/tags", timeoutMs: 1000 },
+          { lookup, transport },
+        ),
+      ).rejects.toMatchObject({ code: "EHOSTUNREACH" });
+      expect(transport).toHaveBeenCalledTimes(2);
+    });
+
+    it("does not retry on non-retryable errors", async () => {
+      const lookup = vi.fn(async () => [
+        { address: "::1", family: 6 },
+        { address: "127.0.0.1", family: 4 },
+      ]);
+      const tlsError = connectError("ERR_TLS_CERT_ALTNAME_INVALID");
+      const transport = vi
+        .fn<
+          (input: ProviderNativeRequest) => Promise<ProviderNativeResponse>
+        >()
+        .mockRejectedValueOnce(tlsError)
+        .mockResolvedValueOnce(response(200));
+
+      await expect(
+        requestProviderEndpoint(
+          { url: "http://localhost:11434/api/tags", timeoutMs: 1000 },
+          { lookup, transport },
+        ),
+      ).rejects.toBe(tlsError);
+      expect(transport).toHaveBeenCalledTimes(1);
+
+      const plainError = new Error("unexpected protocol failure");
+      const plainTransport = vi
+        .fn<
+          (input: ProviderNativeRequest) => Promise<ProviderNativeResponse>
+        >()
+        .mockRejectedValueOnce(plainError)
+        .mockResolvedValueOnce(response(200));
+
+      await expect(
+        requestProviderEndpoint(
+          { url: "http://localhost:11434/api/tags", timeoutMs: 1000 },
+          { lookup, transport: plainTransport },
+        ),
+      ).rejects.toBe(plainError);
+      expect(plainTransport).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not retry when a socket resets after response headers were received", async () => {
+      let requestsReceived = 0;
+      await withHttpServer(
+        (request, responseStream) => {
+          requestsReceived += 1;
+          responseStream.writeHead(200, { "Content-Length": "100" });
+          responseStream.write("partial");
+          request.socket.destroy();
+        },
+        async (baseUrl) => {
+          const { port } = new URL(baseUrl);
+          const lookup = vi.fn(async () => [
+            { address: "127.0.0.1", family: 4 },
+            { address: "127.0.0.2", family: 4 },
+          ]);
+
+          await expect(
+            requestProviderEndpoint(
+              {
+                url: `http://localhost:${port}/post-header-reset`,
+                method: "POST",
+                body: "{}",
+                timeoutMs: 1000,
+              },
+              { lookup },
+            ),
+          ).rejects.toThrow();
+        },
+      );
+      expect(requestsReceived).toBe(1);
+    });
+  });
 });

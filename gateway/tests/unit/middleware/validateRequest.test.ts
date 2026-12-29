@@ -11,7 +11,6 @@ import {
   registerLabelValidationContracts,
   registerRoutesWithoutSchemasContracts,
 } from './validateRequest/validateRequest.devices-labels-routes.contracts';
-import { registerValidateFactoryContracts } from './validateRequest/validateRequest.factory.contracts';
 import {
   registerMobilePermissionUpdateValidationContracts,
   registerPushRegistrationValidationContracts,
@@ -94,10 +93,6 @@ describe('Request Validation Middleware', () => {
     describe('routes without schemas', () => {
       registerRoutesWithoutSchemasContracts();
     });
-  });
-
-  describe('validate factory function', () => {
-    registerValidateFactoryContracts();
   });
 
   describe('schema validation details', () => {

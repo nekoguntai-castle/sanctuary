@@ -5,11 +5,20 @@ import { isIP } from "node:net";
 export interface ProviderNativeRequest {
   url: URL;
   resolvedAddress: string;
+  family?: 4 | 6;
   method: string;
   headers: Readonly<Record<string, string>>;
   body?: Buffer;
   signal: AbortSignal;
   maxResponseBytes: number;
+}
+
+const postResponseErrors = new WeakSet<object>();
+
+export function isPostResponseError(error: unknown): boolean {
+  return (
+    typeof error === "object" && error !== null && postResponseErrors.has(error)
+  );
 }
 
 export interface ProviderNativeResponse {
@@ -91,6 +100,7 @@ function buildRequestOptions(
     path: `${input.url.pathname}${input.url.search}`,
     headers: buildRequestHeaders(input),
     agent: false,
+    ...(input.family ? { family: input.family } : {}),
     ...(secure && isIP(hostname) === 0 ? { servername: hostname } : {}),
   };
 }
@@ -220,6 +230,7 @@ export function requestPinnedProviderAddress(
 
   return new Promise((resolve, reject) => {
     let settled = false;
+    let responseReceived = false;
     let request: http.ClientRequest;
     const requestReference: RequestReference = {};
     const settle = <T>(callback: (value: T) => void, value: T): void => {
@@ -230,7 +241,12 @@ export function requestPinnedProviderAddress(
     };
     const resolveOnce = (value: ProviderNativeResponse): void =>
       settle(resolve, value);
-    const rejectOnce = (error: Error): void => settle(reject, error);
+    const rejectOnce = (error: Error): void => {
+      if (responseReceived) {
+        postResponseErrors.add(error);
+      }
+      settle(reject, error);
+    };
     const onAbort = (): void => {
       const error = abortError(input.signal);
       request.destroy(error);
@@ -239,15 +255,16 @@ export function requestPinnedProviderAddress(
 
     try {
       const client = input.url.protocol === "https:" ? https : http;
-      request = client.request(buildRequestOptions(input), (response) =>
+      request = client.request(buildRequestOptions(input), (response) => {
+        responseReceived = true;
         collectResponse(
           input,
           requestReference,
           response,
           resolveOnce,
           rejectOnce,
-        ),
-      );
+        );
+      });
     } catch (error) {
       rejectOnce(error instanceof Error ? error : new Error(String(error)));
       return;

@@ -99,55 +99,6 @@ async function sendAPNsBatch(
 }
 
 /**
- * Send push notification to a single iOS device
- */
-export async function sendToDevice(
-  pushToken: string,
-  notification: APNsNotification
-): Promise<{ success: boolean; error?: string }> {
-  const provider = apnsProvider;
-  if (!provider) {
-    return { success: false, error: 'APNs not initialized' };
-  }
-
-  try {
-    const note = new apn.Notification();
-    note.alert = {
-      title: notification.title,
-      body: notification.body,
-    };
-    note.topic = config.apns.bundleId;
-    note.sound = notification.sound || 'default';
-    if (notification.badge !== undefined) {
-      note.badge = notification.badge;
-    }
-    note.payload = notification.data || {};
-    note.pushType = 'alert';
-
-    const result = await provider.send(note, pushToken);
-
-    if (result.failed.length > 0) {
-      const failure = result.failed[0];
-      const reason = failure.response?.reason || 'unknown';
-      log.error('APNs send failed', { reason, device: failure.device });
-
-      // Handle invalid/expired tokens
-      if (reason === 'BadDeviceToken' || reason === 'Unregistered') {
-        return { success: false, error: 'invalid_token' };
-      }
-
-      return { success: false, error: reason };
-    }
-
-    log.debug('APNs notification sent');
-    return { success: true };
-  } catch (err) {
-    log.error('APNs send error', { error: (err as Error).message });
-    return { success: false, error: (err as Error).message };
-  }
-}
-
-/**
  * Send push notification to multiple iOS devices
  */
 export async function sendToDevices(

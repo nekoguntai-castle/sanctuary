@@ -41,10 +41,6 @@ import { logSecurityEvent } from './requestLogger';
 
 const log = createLogger('AUTH');
 
-// Optional auth should follow the same verifier path for missing and invalid
-// tokens. This sentinel is not signed, so verification always fails closed.
-const OPTIONAL_AUTH_MISSING_TOKEN = 'sanctuary-optional-auth-missing-token';
-
 export interface JwtPayload {
   userId: string;
   username: string;
@@ -103,14 +99,6 @@ function verifyAccessToken(token: string): JwtPayload {
     throw new PendingTwoFactorTokenError();
   }
   return verified;
-}
-
-function verifyOptionalAccessToken(token: string | null): JwtPayload | undefined {
-  try {
-    return verifyAccessToken(token ?? OPTIONAL_AUTH_MISSING_TOKEN);
-  } catch {
-    return undefined;
-  }
 }
 
 /**
@@ -190,16 +178,4 @@ export function authenticate(
       res.status(500).json({ error: 'Internal Server Error' });
     }
   }
-}
-
-/**
- * Optional authentication - doesn't fail if no token, but sets user if present
- */
-export function optionalAuth(
-  req: AuthenticatedRequest,
-  res: Response,
-  next: NextFunction
-): void {
-  req.user = verifyOptionalAccessToken(extractToken(req)) ?? req.user;
-  next();
 }

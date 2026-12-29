@@ -26,6 +26,7 @@ import { drainPendingAuditRequests, requestLogger } from './middleware/requestLo
 import { authRateLimiter, coarseApiRateLimiter, shutdownRateLimiters } from './middleware/rateLimit';
 import { normalizeTrailingSlash } from './middleware/trailingSlash';
 import { createGatewayCorsOriginGuard } from './middleware/corsOrigin';
+import { createGatewayErrorHandler } from './middleware/errorHandler';
 import proxyRoutes from './routes/proxy';
 import { createStatusRouter } from './routes/status';
 import { initializePushServices, shutdownPushServices } from './services/push';
@@ -97,13 +98,7 @@ app.use((_req, res) => {
 });
 
 // Error handler
-app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  log.error('Unhandled error', { error: err.message, stack: err.stack });
-  res.status(500).json({
-    error: 'Internal Server Error',
-    message: config.nodeEnv === 'development' ? err.message : 'An unexpected error occurred',
-  });
-});
+app.use(createGatewayErrorHandler(log, config.nodeEnv));
 
 // =============================================================================
 // Create Server (HTTP or HTTPS based on configuration)
@@ -212,6 +207,7 @@ const shutdown = createGatewayShutdownHandler({
       }
       resolve();
     });
+    server.closeIdleConnections?.();
   }),
   stopBackendEvents,
   drainPendingAuditRequests,

@@ -20,7 +20,6 @@ import {
 } from "./llmEgressProxyRuntime";
 
 interface ProviderRouteDeps {
-  backendUrl: string;
   getAiConfig: GetAiConfig;
   log: Logger;
 }

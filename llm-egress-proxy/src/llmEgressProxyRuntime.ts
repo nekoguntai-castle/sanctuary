@@ -1,5 +1,6 @@
-import type { Response } from "express";
+import type { ErrorRequestHandler, NextFunction, Request, Response } from "express";
 import type { AiConfig } from "./aiClient";
+import type { Logger } from "./logger";
 import type { ConfigBody } from "./requestSchemas";
 import { evaluateProviderEndpoint } from "./endpointPolicy";
 
@@ -74,3 +75,54 @@ export function inferEndpointType(
 }
 
 export type GetAiConfig = () => AiConfig;
+
+type HttpError = Error & { status?: unknown; statusCode?: unknown };
+
+function getClientErrorStatus(err: HttpError): number | null {
+  const candidate =
+    typeof err.status === "number"
+      ? err.status
+      : typeof err.statusCode === "number"
+        ? err.statusCode
+        : null;
+  if (
+    candidate !== null &&
+    Number.isInteger(candidate) &&
+    candidate >= 400 &&
+    candidate < 500
+  ) {
+    return candidate;
+  }
+  return null;
+}
+
+export function createExpressErrorHandler(
+  log: Pick<Logger, "warn" | "error">,
+): ErrorRequestHandler {
+  return (
+    err: HttpError,
+    _req: Request,
+    res: Response,
+    next: NextFunction,
+  ) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+
+    const clientStatus = getClientErrorStatus(err);
+    if (clientStatus !== null) {
+      log.warn("Client request error", {
+        status: clientStatus,
+        error: err.message,
+      });
+      res.status(clientStatus).json({
+        error: clientStatus === 413 ? "Payload too large" : "Bad request",
+      });
+      return;
+    }
+
+    log.error("Unhandled error", { error: err.message });
+    res.status(500).json({ error: "Internal error" });
+  };
+}

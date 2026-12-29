@@ -33,6 +33,23 @@ async function getDistinctAudienceDevices(userIds: string[]) {
   return [...devicesById.values()];
 }
 
+async function removeInvalidDevices(
+  invalidTokens: Array<{ id: string; token: string }>,
+): Promise<void> {
+  const distinctInvalidTokens = [
+    ...new Map(
+      invalidTokens.map((invalidToken) => [invalidToken.id, invalidToken]),
+    ).values(),
+  ];
+
+  for (let offset = 0; offset < distinctInvalidTokens.length; offset += DEVICE_LOOKUP_CONCURRENCY) {
+    const batch = distinctInvalidTokens.slice(offset, offset + DEVICE_LOOKUP_CONCURRENCY);
+    await Promise.allSettled(
+      batch.map((invalidToken) => removeInvalidDevice(invalidToken.id, invalidToken.token)),
+    );
+  }
+}
+
 /**
  * Handle incoming event from backend
  */
@@ -41,6 +58,14 @@ export async function handleEvent(event: BackendEvent): Promise<void> {
 
   // Only handle events that should trigger push notifications
   if (!PUSH_EVENT_TYPES.includes(event.type)) {
+    return;
+  }
+
+  // Format notification before fetching devices so non-milestone events
+  // (e.g. confirmations > 1) never trigger backend HTTP device lookups.
+  const notification = formatNotificationForEvent(event);
+  if (!notification) {
+    log.debug('Event does not require push notification', { event });
     return;
   }
 
@@ -53,13 +78,6 @@ export async function handleEvent(event: BackendEvent): Promise<void> {
   const devices = await getDistinctAudienceDevices(userIds);
   if (devices.length === 0) {
     log.debug('No devices registered for audience', { userIds });
-    return;
-  }
-
-  // Format notification based on event type
-  const notification = formatNotificationForEvent(event);
-  if (!notification) {
-    log.debug('Event does not require push notification', { event });
     return;
   }
 
@@ -81,13 +99,6 @@ export async function handleEvent(event: BackendEvent): Promise<void> {
   // Remove invalid tokens from database
   if (result.invalidTokens.length > 0) {
     log.warn('Invalid push tokens found', { count: result.invalidTokens.length });
-
-    // Remove each invalid token from the backend database
-    const distinctInvalidTokens = new Map(
-      result.invalidTokens.map((invalidToken) => [invalidToken.id, invalidToken]),
-    );
-    for (const invalidToken of distinctInvalidTokens.values()) {
-      await removeInvalidDevice(invalidToken.id, invalidToken.token);
-    }
+    await removeInvalidDevices(result.invalidTokens);
   }
 }

@@ -8,7 +8,6 @@
 export {
   coarseApiRateLimiter,
   defaultRateLimiter,
-  strictRateLimiter,
   authRateLimiter,
   transactionCreateRateLimiter,
   broadcastRateLimiter,

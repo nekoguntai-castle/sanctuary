@@ -344,14 +344,17 @@ export async function callExternalAIWithMessages(
 
 /**
  * Copy `text`, passing double-quoted strings through untouched and letting
- * `handle` rewrite everything outside them. `handle` returns the text to emit
- * and the index to resume from, or null to stop and keep the rest verbatim.
+ * `skipAt` decide what to drop outside them:
+ * - `undefined`: keep `text[index]`
+ * - `number`: drop `text[index..next)` and resume at `next`
+ * - `null`: stop and keep the rest verbatim
  */
-function rewriteOutsideStrings(
+function stripOutsideStrings(
   text: string,
-  handle: (index: number) => { emit: string; next: number } | null,
+  skipAt: (index: number) => number | null | undefined,
 ): string {
-  let out = "";
+  const parts: string[] = [];
+  let chunkStart = 0;
   let i = 0;
   while (i < text.length) {
     if (text[i] === '"') {
@@ -359,40 +362,49 @@ function rewriteOutsideStrings(
       while (end < text.length && text[end] !== '"') {
         end += text[end] === "\\" ? 2 : 1;
       }
-      out += text.slice(i, end + 1);
       i = end + 1;
       continue;
     }
-    const step = handle(i);
-    if (!step) return out + text.slice(i);
-    out += step.emit;
-    i = step.next;
+    const next = skipAt(i);
+    if (next === null) {
+      parts.push(text.slice(chunkStart));
+      return parts.join("");
+    }
+    if (next !== undefined) {
+      if (i > chunkStart) parts.push(text.slice(chunkStart, i));
+      chunkStart = next;
+      i = next;
+      continue;
+    }
+    i += 1;
   }
-  return out;
+  if (chunkStart === 0) return text;
+  if (chunkStart < text.length) parts.push(text.slice(chunkStart));
+  return parts.join("");
 }
 
 function stripComments(text: string): string {
-  return rewriteOutsideStrings(text, (i) => {
+  return stripOutsideStrings(text, (i) => {
     if (text.startsWith("//", i)) {
       const newline = text.indexOf("\n", i);
-      return { emit: "", next: newline === -1 ? text.length : newline };
+      return newline === -1 ? text.length : newline;
     }
     if (text.startsWith("/*", i)) {
       // An unterminated block comment stays in place so parsing fails.
       const close = text.indexOf("*/", i + 2);
-      return close === -1 ? null : { emit: "", next: close + 2 };
+      return close === -1 ? null : close + 2;
     }
-    return { emit: text[i], next: i + 1 };
+    return undefined;
   });
 }
 
 const CLOSER_AFTER_COMMA = /\s*[}\]]/y;
 
 function stripTrailingCommas(text: string): string {
-  return rewriteOutsideStrings(text, (i) => {
-    if (text[i] !== ",") return { emit: text[i], next: i + 1 };
+  return stripOutsideStrings(text, (i) => {
+    if (text[i] !== ",") return undefined;
     CLOSER_AFTER_COMMA.lastIndex = i + 1;
-    return { emit: CLOSER_AFTER_COMMA.test(text) ? "" : ",", next: i + 1 };
+    return CLOSER_AFTER_COMMA.test(text) ? i + 1 : undefined;
   });
 }
 
@@ -419,14 +431,20 @@ export function parseStructuredResponse(
   const jsonMatch = jsonStr.match(/\{[\s\S]*\}/);
   if (!jsonMatch) return null;
 
-  for (const candidate of [jsonMatch[0], stripJsonExtras(jsonMatch[0])]) {
-    try {
-      return JSON.parse(candidate);
-    } catch (error) {
-      log.debug("Structured response candidate failed to parse", {
-        error: extractErrorMessage(error),
-      });
-    }
+  try {
+    return JSON.parse(jsonMatch[0]);
+  } catch (error) {
+    log.debug("Structured response candidate failed to parse", {
+      error: extractErrorMessage(error),
+    });
   }
-  return null;
+
+  try {
+    return JSON.parse(stripJsonExtras(jsonMatch[0]));
+  } catch (error) {
+    log.debug("Structured response candidate failed to parse", {
+      error: extractErrorMessage(error),
+    });
+    return null;
+  }
 }

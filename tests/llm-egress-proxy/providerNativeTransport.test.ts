@@ -81,6 +81,7 @@ describe("provider pinned native transport", () => {
     ) => {
       expect(options).toMatchObject({
         hostname: "127.0.0.1",
+        family: 4,
         port: "11434",
         path: "/api",
         agent: false,
@@ -95,6 +96,7 @@ describe("provider pinned native transport", () => {
       makeInput({
         url: new URL("http://ollama.local:11434/api"),
         resolvedAddress: "127.0.0.1",
+        family: 4,
         body,
       }),
     );

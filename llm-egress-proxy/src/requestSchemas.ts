@@ -33,6 +33,12 @@ function formatIssue(issue: ZodIssue): {
 }
 
 const NonEmptyStringSchema = z.string().trim().min(1).max(1024);
+const SafeIdentifierSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .regex(/^[A-Za-z0-9_-]{1,200}$/, "Invalid identifier format");
 export const CHAT_MESSAGE_MAX_LENGTH = 8000;
 const HttpUrlSchema = z.string().trim().max(2048).refine(isHttpUrl, {
   message: "Must be an HTTP(S) URL",
@@ -60,14 +66,14 @@ export type ConfigBody = z.infer<typeof ConfigBodySchema>;
 
 export const SuggestLabelBodySchema = z
   .object({
-    transactionId: NonEmptyStringSchema.max(200),
+    transactionId: SafeIdentifierSchema,
   })
   .strict();
 
 export const QueryBodySchema = z
   .object({
     query: NonEmptyStringSchema.max(1000),
-    walletId: NonEmptyStringSchema.max(200),
+    walletId: SafeIdentifierSchema,
   })
   .strict();
 

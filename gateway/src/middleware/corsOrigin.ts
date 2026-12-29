@@ -35,7 +35,7 @@ export function createGatewayCorsOriginGuard({
       return;
     }
 
-    callback(new Error('Not allowed by CORS'));
+    callback(Object.assign(new Error('Not allowed by CORS'), { status: 403 }));
   };
 }
 

@@ -41,7 +41,7 @@ describe('backend link status', () => {
     expect(getBackendLinkStatus().state).toBe('auth_failed');
   });
 
-  it('keeps auth_failed across the reconnect attempt until a later success', async () => {
+  it('keeps auth_failed across the reconnect attempt and non-auth transport closes until a later success', async () => {
     startBackendEvents();
     wsInstances[0].simulateClose(4003, 'Authentication failed');
     await vi.advanceTimersByTimeAsync(5000);
@@ -49,8 +49,32 @@ describe('backend link status', () => {
     wsInstances[1].simulateOpen();
     expect(getBackendLinkStatus().state).toBe('auth_failed');
 
-    wsInstances[1].simulateMessage({ type: 'auth_success' });
+    // A transient transport drop while already auth_failed must not mask auth_failed as connecting.
+    wsInstances[1].simulateClose(1006, 'transport dropped');
+    expect(getBackendLinkStatus().state).toBe('auth_failed');
+
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(wsInstances).toHaveLength(3);
+    wsInstances[2].simulateOpen();
+    expect(getBackendLinkStatus().state).toBe('auth_failed');
+
+    wsInstances[2].simulateMessage({ type: 'auth_success' });
     expect(getBackendLinkStatus().state).toBe('authenticated');
+  });
+
+  it('ignores event frames before auth_success without recording lastEventAt', async () => {
+    vi.setSystemTime(new Date('2026-12-08T10:00:00.000Z'));
+    mockDeviceFetchResponse([]);
+    startBackendEvents();
+    wsInstances[0].simulateOpen();
+
+    wsInstances[0].simulateMessage({
+      type: 'event',
+      event: { type: 'transaction', walletId: 'w', walletName: 'W', userId: 'u', data: {} },
+    });
+
+    expect(getBackendLinkStatus()).toEqual({ state: 'connecting', lastEventAt: null });
+    await stopBackendEvents();
   });
 
   it('returns to connecting when an authenticated link drops', () => {

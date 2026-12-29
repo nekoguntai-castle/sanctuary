@@ -5,6 +5,7 @@ type BackendEventsWebSocket = EventEmitter & {
   readyState: number;
   send: ReturnType<typeof vi.fn>;
   close: ReturnType<typeof vi.fn>;
+  terminate: ReturnType<typeof vi.fn>;
   simulateMessage(data: object): void;
   simulateOpen(): void;
   simulateClose(code?: number, reason?: string): void;
@@ -45,9 +46,9 @@ vi.mock('ws', () => {
       close = vi.fn();
       terminate = vi.fn();
 
-      constructor(url?: string) {
+      constructor(url?: string, options?: unknown) {
         super();
-        backendEventsMocks.wsConstructorSpy(url);
+        backendEventsMocks.wsConstructorSpy(url, options);
         backendEventsMocks.wsInstances.push(this);
       }
 
@@ -140,6 +141,17 @@ export function startBackendEvents(): void {
 
 export function stopBackendEvents(): Promise<void> {
   return Promise.resolve(getBackendEventsService().stopBackendEvents());
+}
+
+export function getBackendEventQueueLimits(): {
+  maxConcurrentEvents: number;
+  maxQueuedEvents: number;
+} {
+  const service = getBackendEventsService();
+  return {
+    maxConcurrentEvents: service.MAX_CONCURRENT_EVENTS,
+    maxQueuedEvents: service.MAX_QUEUED_EVENTS,
+  };
 }
 
 export function mockDeviceFetchResponse(devices: DeviceResponse[] = [

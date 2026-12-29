@@ -6,6 +6,7 @@
 
 import { config } from '../../config';
 import { createLogger } from '../../utils/logger';
+import { cancelResponseBody } from '../../utils/httpResponse';
 import { generateRequestSignature } from './auth';
 import type { DeviceInfo } from './types';
 
@@ -36,6 +37,7 @@ export async function getDevicesForUser(userId: string): Promise<DeviceInfo[]> {
     });
 
     if (!response.ok) {
+      await cancelResponseBody(response, log);
       log.warn('Failed to fetch devices for user', { userId, status: response.status });
       return [];
     }
@@ -83,6 +85,7 @@ export async function removeInvalidDevice(deviceId: string, token: string): Prom
         status: response.status,
       });
     }
+    await cancelResponseBody(response, log);
   } catch (err) {
     log.error('Error removing invalid token', {
       deviceId,

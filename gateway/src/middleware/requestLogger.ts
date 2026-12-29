@@ -33,6 +33,7 @@
 
 import { Request, Response, NextFunction } from 'express';
 import { createLogger } from '../utils/logger';
+import { cancelResponseBody } from '../utils/httpResponse';
 import { config } from '../config';
 import { AuthenticatedRequest } from './auth';
 
@@ -105,6 +106,7 @@ async function sendToBackendAudit(
         status: response.status,
       });
     }
+    await cancelResponseBody(response, log);
   } catch (error) {
     // Log but don't throw - audit failures shouldn't affect requests
     log.warn('Error sending audit event to backend', {
@@ -294,22 +296,4 @@ export function logSecurityEvent(
 
   // Send to backend with bounded concurrency and queue cap; transport errors are logged and swallowed.
   enqueueBackendAudit(event, eventDetails, 'failure');
-}
-
-/**
- * Log an audit event
- *
- * Use this for successful operations that need an audit trail:
- * - User login
- * - Device registration
- * - Configuration changes
- */
-export function logAuditEvent(
-  event: string,
-  details: Record<string, unknown>
-): void {
-  log.info(`AUDIT: ${event}`, {
-    ...details,
-    timestamp: new Date().toISOString(),
-  });
 }

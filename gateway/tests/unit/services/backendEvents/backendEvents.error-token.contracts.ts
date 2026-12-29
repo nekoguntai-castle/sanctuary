@@ -33,6 +33,7 @@ describe('Backend Events Service error and token handling', () => {
     startBackendEvents();
     const ws = wsInstances[0];
     ws.simulateOpen();
+    ws.simulateMessage({ type: 'auth_success' });
 
     ws.simulateMessage({
       type: 'event',
@@ -62,6 +63,7 @@ describe('Backend Events Service error and token handling', () => {
     startBackendEvents();
     const ws = wsInstances[0];
     ws.simulateOpen();
+    ws.simulateMessage({ type: 'auth_success' });
 
     ws.simulateMessage({
       type: 'event',
@@ -92,6 +94,7 @@ describe('Backend Events Service error and token handling', () => {
     startBackendEvents();
     const ws = wsInstances[0];
     ws.simulateOpen();
+    ws.simulateMessage({ type: 'auth_success' });
 
     ws.simulateMessage({
       type: 'event',
@@ -115,6 +118,7 @@ describe('Backend Events Service error and token handling', () => {
     startBackendEvents();
     const ws = wsInstances[0];
     ws.simulateOpen();
+    ws.simulateMessage({ type: 'auth_success' });
 
     ws.simulateMessage({
       type: 'event',
@@ -143,6 +147,7 @@ describe('Backend Events Service error and token handling', () => {
     startBackendEvents();
     const ws = wsInstances[0];
     ws.simulateOpen();
+    ws.simulateMessage({ type: 'auth_success' });
 
     ws.simulateMessage({
       type: 'event',
@@ -179,6 +184,7 @@ describe('Backend Events Service error and token handling', () => {
     startBackendEvents();
     const ws = wsInstances[0];
     ws.simulateOpen();
+    ws.simulateMessage({ type: 'auth_success' });
 
     ws.simulateMessage({
       type: 'event',

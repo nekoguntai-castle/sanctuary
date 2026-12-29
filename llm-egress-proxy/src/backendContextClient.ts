@@ -8,7 +8,7 @@ export async function fetchTransactionContext(
 ): Promise<BackendFetchResult<any>> {
   return fetchFromBackend(
     backendUrl,
-    `/internal/ai/tx/${txId}`,
+    `/internal/ai/tx/${encodeURIComponent(txId)}`,
     authToken,
     "tx context",
   );
@@ -21,7 +21,7 @@ export async function fetchWalletLabels(
 ): Promise<BackendFetchResult<{ labels?: string[] }>> {
   return fetchFromBackend(
     backendUrl,
-    `/internal/ai/wallet/${walletId}/labels`,
+    `/internal/ai/wallet/${encodeURIComponent(walletId)}/labels`,
     authToken,
     "wallet labels",
   );
@@ -34,7 +34,7 @@ export async function fetchWalletContext(
 ): Promise<BackendFetchResult<any>> {
   return fetchFromBackend(
     backendUrl,
-    `/internal/ai/wallet/${walletId}/context`,
+    `/internal/ai/wallet/${encodeURIComponent(walletId)}/context`,
     authToken,
     "wallet context",
   );

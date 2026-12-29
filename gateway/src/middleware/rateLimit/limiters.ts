@@ -6,8 +6,8 @@
  * ## Rate Limit Tiers
  *
  * 1. **Default** (60/min) - Normal API requests
- * 2. **Strict** (10/hour) - Sensitive operations like device registration
- * 3. **Auth** (15/15min) - Login attempts to prevent brute force
+ * 2. **Auth** (15/15min) - Login attempts to prevent brute force
+ * 3. **Mobile-specific** - Transaction create, broadcast, device registration, address generation
  *
  * ## Security Logging
  *
@@ -111,33 +111,6 @@ export const defaultRateLimiter = rateLimit({
 });
 
 /**
- * Strict rate limiter - for sensitive operations like device registration
- */
-export const strictRateLimiter = rateLimit({
-  windowMs: 60 * 60 * 1000, // 1 hour
-  max: 10, // 10 requests per hour
-  standardHeaders: true,
-  legacyHeaders: false,
-  store: createRateLimitStore(),
-  keyGenerator: (req) => getClientKey(req),
-  handler: (req, res) => {
-    const authReq = req as AuthenticatedRequest;
-    logSecurityEvent('RATE_LIMIT_EXCEEDED', {
-      tier: 'strict',
-      userId: authReq.user?.userId,
-      ip: req.ip,
-      path: req.path,
-      userAgent: req.headers['user-agent'],
-    });
-    res.status(429).json({
-      error: 'Too Many Requests',
-      message: 'Too many attempts. Please try again later.',
-      retryAfter: 3600,
-    });
-  },
-});
-
-/**
  * Auth rate limiter - for login attempts
  *
  * SECURITY: This is critical for preventing brute force attacks.
@@ -187,20 +160,22 @@ export const transactionCreateRateLimiter = rateLimit({
   legacyHeaders: false,
   store: createRateLimitStore(),
   keyGenerator: (req) => getClientKey(req),
-  handler: (req, res) => {
+  handler: (req, res, _next, options) => {
     const authReq = req as AuthenticatedRequest;
+    const retryAfter = retryAfterSeconds(res, options.windowMs);
     logSecurityEvent('RATE_LIMIT_EXCEEDED', {
       tier: 'transaction_create',
       userId: authReq.user?.userId,
       ip: req.ip,
       path: req.path,
       userAgent: req.headers['user-agent'],
+      retryAfter,
       severity: 'medium',
     });
     res.status(429).json({
       error: 'Too Many Requests',
       message: 'Transaction creation rate limit exceeded (10/min). Please try again later.',
-      retryAfter: 60,
+      retryAfter,
     });
   },
 });
@@ -218,20 +193,22 @@ export const broadcastRateLimiter = rateLimit({
   legacyHeaders: false,
   store: createRateLimitStore(),
   keyGenerator: (req) => getClientKey(req),
-  handler: (req, res) => {
+  handler: (req, res, _next, options) => {
     const authReq = req as AuthenticatedRequest;
+    const retryAfter = retryAfterSeconds(res, options.windowMs);
     logSecurityEvent('RATE_LIMIT_EXCEEDED', {
       tier: 'broadcast',
       userId: authReq.user?.userId,
       ip: req.ip,
       path: req.path,
       userAgent: req.headers['user-agent'],
+      retryAfter,
       severity: 'high',
     });
     res.status(429).json({
       error: 'Too Many Requests',
       message: 'Broadcast rate limit exceeded (5/min). Please try again later.',
-      retryAfter: 60,
+      retryAfter,
     });
   },
 });
@@ -249,20 +226,22 @@ export const deviceRegistrationRateLimiter = rateLimit({
   legacyHeaders: false,
   store: createRateLimitStore(),
   keyGenerator: (req) => getClientKey(req),
-  handler: (req, res) => {
+  handler: (req, res, _next, options) => {
     const authReq = req as AuthenticatedRequest;
+    const retryAfter = retryAfterSeconds(res, options.windowMs);
     logSecurityEvent('RATE_LIMIT_EXCEEDED', {
       tier: 'device_registration',
       userId: authReq.user?.userId,
       ip: req.ip,
       path: req.path,
       userAgent: req.headers['user-agent'],
+      retryAfter,
       severity: 'medium',
     });
     res.status(429).json({
       error: 'Too Many Requests',
       message: 'Device registration rate limit exceeded (3/hr). Please try again later.',
-      retryAfter: 3600,
+      retryAfter,
     });
   },
 });
@@ -280,20 +259,22 @@ export const addressGenerationRateLimiter = rateLimit({
   legacyHeaders: false,
   store: createRateLimitStore(),
   keyGenerator: (req) => getClientKey(req),
-  handler: (req, res) => {
+  handler: (req, res, _next, options) => {
     const authReq = req as AuthenticatedRequest;
+    const retryAfter = retryAfterSeconds(res, options.windowMs);
     logSecurityEvent('RATE_LIMIT_EXCEEDED', {
       tier: 'address_generation',
       userId: authReq.user?.userId,
       ip: req.ip,
       path: req.path,
       userAgent: req.headers['user-agent'],
+      retryAfter,
       severity: 'low',
     });
     res.status(429).json({
       error: 'Too Many Requests',
       message: 'Address generation rate limit exceeded (20/min). Please try again later.',
-      retryAfter: 60,
+      retryAfter,
     });
   },
 });

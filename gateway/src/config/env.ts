@@ -188,11 +188,22 @@ function readFcmServiceAccount(): FcmServiceAccount {
 }
 
 export function getFcmConfig() {
+  const envProjectId = process.env.FCM_PROJECT_ID || '';
+  const envPrivateKey = normalizePrivateKey(process.env.FCM_PRIVATE_KEY);
+  const envClientEmail = process.env.FCM_CLIENT_EMAIL || '';
+  if (envProjectId && envPrivateKey && envClientEmail) {
+    return {
+      projectId: envProjectId,
+      privateKey: envPrivateKey,
+      clientEmail: envClientEmail,
+    };
+  }
+
   const serviceAccount = readFcmServiceAccount();
   return {
-    projectId: process.env.FCM_PROJECT_ID || serviceAccount.projectId || '',
-    privateKey: normalizePrivateKey(process.env.FCM_PRIVATE_KEY) || normalizePrivateKey(serviceAccount.privateKey),
-    clientEmail: process.env.FCM_CLIENT_EMAIL || serviceAccount.clientEmail || '',
+    projectId: envProjectId || serviceAccount.projectId || '',
+    privateKey: envPrivateKey || normalizePrivateKey(serviceAccount.privateKey),
+    clientEmail: envClientEmail || serviceAccount.clientEmail || '',
   };
 }
 

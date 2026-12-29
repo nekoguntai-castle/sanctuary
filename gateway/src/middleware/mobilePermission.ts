@@ -32,6 +32,7 @@ import { Request, Response, NextFunction } from 'express';
 import { config } from '../config';
 import { AuthenticatedRequest } from './auth';
 import { createLogger } from '../utils/logger';
+import { cancelResponseBody } from '../utils/httpResponse';
 import { logSecurityEvent } from './requestLogger';
 import { generateGatewaySignature } from '@sanctuary/shared/utils/gatewayAuth';
 import { GATEWAY_ROUTE_CONTRACTS } from '../routes/proxy/whitelist';
@@ -92,6 +93,7 @@ async function checkPermissionWithBackend(
     );
 
     if (!response.ok) {
+      await cancelResponseBody(response, log);
       log.error('Backend permission check failed', {
         status: response.status,
         walletId,

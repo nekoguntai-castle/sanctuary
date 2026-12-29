@@ -60,11 +60,16 @@ export function normalizeChatCompletionsUrl(endpoint: string): string {
   return `${normalizeOpenAIBaseUrl(endpoint)}/chat/completions`;
 }
 
-/**
- * Backwards-compatible alias for existing Ollama call sites.
- */
-export function normalizeOllamaChatUrl(endpoint: string): string {
-  return normalizeChatCompletionsUrl(endpoint);
+async function cancelResponseBody(
+  response: Pick<Response, "body">,
+): Promise<void> {
+  try {
+    await response.body?.cancel();
+  } catch (error) {
+    log.debug("Failed to cancel backend response body", {
+      error: extractErrorMessage(error),
+    });
+  }
 }
 
 /**
@@ -88,16 +93,19 @@ export async function fetchFromBackend<T>(
     });
 
     if (response.status === 401 || response.status === 403) {
+      await cancelResponseBody(response);
       log.warn(`Auth failed for ${label}`, { status: response.status });
       return { success: false, error: "auth_failed", status: response.status };
     }
 
     if (response.status === 404) {
+      await cancelResponseBody(response);
       log.warn(`Not found for ${label}`);
       return { success: false, error: "not_found", status: response.status };
     }
 
     if (!response.ok) {
+      await cancelResponseBody(response);
       log.error(`Failed to fetch ${label}`, { status: response.status });
       return { success: false, error: "server_error", status: response.status };
     }

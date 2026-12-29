@@ -84,7 +84,7 @@ export function redact(value: unknown, showPresence = true): string {
  * marker so logging cannot throw on common metadata shapes.
  */
 export function redactDeep<T>(input: T, maxDepth = 6): T {
-  const seen = new WeakSet<object>();
+  const seen = new Set<object>();
 
   function recurse(value: unknown, depth: number): unknown {
     if (depth > maxDepth) {
@@ -114,7 +114,6 @@ export function redactDeep<T>(input: T, maxDepth = 6): T {
     if (seen.has(value)) {
       return CIRCULAR;
     }
-    seen.add(value);
 
     if (value instanceof Date) {
       return value.toISOString();
@@ -127,15 +126,20 @@ export function redactDeep<T>(input: T, maxDepth = 6): T {
       };
     }
 
-    if (Array.isArray(value)) {
-      return value.map((item) => recurse(item, depth + 1));
-    }
+    seen.add(value);
+    try {
+      if (Array.isArray(value)) {
+        return value.map((item) => recurse(item, depth + 1));
+      }
 
-    const result: Record<string, unknown> = {};
-    for (const [key, nestedValue] of Object.entries(value)) {
-      result[key] = isSensitiveField(key) ? redact(nestedValue) : recurse(nestedValue, depth + 1);
+      const result: Record<string, unknown> = {};
+      for (const [key, nestedValue] of Object.entries(value)) {
+        result[key] = isSensitiveField(key) ? redact(nestedValue) : recurse(nestedValue, depth + 1);
+      }
+      return result;
+    } finally {
+      seen.delete(value);
     }
-    return result;
   }
 
   return recurse(input, 0) as T;
@@ -146,32 +150,38 @@ export function redactDeep<T>(input: T, maxDepth = 6): T {
  * Header names are retained for diagnostics, but values are secret regardless
  * of whether their names look credential-like.
  */
-export function redactWebhookHeaderConfigValues<T>(input: T): T {
-  const seen = new WeakSet<object>();
+export function redactWebhookHeaderConfigValues<T>(input: T, maxDepth = 12): T {
+  const seen = new Set<object>();
 
-  function recurse(value: unknown): unknown {
+  function recurse(value: unknown, depth: number): unknown {
+    if (depth > maxDepth) return MAX_DEPTH;
     if (value === null || typeof value !== 'object') return value;
+    if (value instanceof Date) return value.toISOString();
     if (seen.has(value)) return CIRCULAR;
+
     seen.add(value);
+    try {
+      if (Array.isArray(value)) return value.map((item) => recurse(item, depth + 1));
 
-    if (Array.isArray(value)) return value.map(recurse);
+      return Object.fromEntries(Object.entries(value).map(([key, nestedValue]) => {
+        if (key !== 'headerConfig') {
+          return [key, recurse(nestedValue, depth + 1)];
+        }
+        if (!isRecord(nestedValue)) return [key, WEBHOOK_REDACTED_VALUE];
 
-    return Object.fromEntries(Object.entries(value).map(([key, nestedValue]) => {
-      if (key !== 'headerConfig') {
-        return [key, recurse(nestedValue)];
-      }
-      if (!isRecord(nestedValue)) return [key, WEBHOOK_REDACTED_VALUE];
-
-      const headerConfig = Object.fromEntries(Object.entries(nestedValue).map(
-        ([configKey, configValue]) => configKey === 'headers'
-          ? [configKey, redactConfiguredHeaderMap(configValue)]
-          : [configKey, recurse(configValue)],
-      ));
-      return [key, headerConfig];
-    }));
+        const headerConfig = Object.fromEntries(Object.entries(nestedValue).map(
+          ([configKey, configValue]) => configKey === 'headers'
+            ? [configKey, redactConfiguredHeaderMap(configValue)]
+            : [configKey, recurse(configValue, depth + 2)],
+        ));
+        return [key, headerConfig];
+      }));
+    } finally {
+      seen.delete(value);
+    }
   }
 
-  return recurse(input) as T;
+  return recurse(input, 0) as T;
 }
 
 function redactConfiguredHeaderMap(value: unknown): unknown {

@@ -136,19 +136,25 @@ export function buildFallbackToolPlan(
   if (walletWorthPlan) return withFallbackApplied(walletWorthPlan);
   if (maxToolCalls <= 0) return emptyFallbackPlan();
 
-  const candidates = [
-    buildPublicToolFallbackPlan(input, maxToolCalls),
-    buildTransactionFallbackPlan(input, maxToolCalls),
-    buildDashboardFallbackPlan(input),
-    buildOverviewFallbackPlan(input),
+  const candidateBuilders: Array<() => FallbackToolPlan> = [
+    () => buildPublicToolFallbackPlan(input, maxToolCalls),
+    () => buildTransactionFallbackPlan(input, maxToolCalls),
+    () => buildDashboardFallbackPlan(input),
+    () => buildOverviewFallbackPlan(input),
   ];
 
-  const selected = candidates.find((plan) => plan.toolCalls.length > 0);
-  if (selected) return withFallbackApplied(selected);
+  const warnings: string[] = [];
+  for (const buildCandidate of candidateBuilders) {
+    const plan = buildCandidate();
+    if (plan.toolCalls.length > 0) {
+      return withFallbackApplied(plan);
+    }
+    warnings.push(...plan.warnings);
+  }
 
   return {
     toolCalls: [],
-    warnings: uniqueWarnings(candidates.flatMap((plan) => plan.warnings)),
+    warnings: uniqueWarnings(warnings),
   };
 }
 

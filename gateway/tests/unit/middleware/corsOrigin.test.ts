@@ -50,6 +50,7 @@ describe('createGatewayCorsOriginGuard', () => {
 
     expect(result.value).toBeUndefined();
     expect(result.error?.message).toBe('Not allowed by CORS');
+    expect((result.error as Error & { status?: number })?.status).toBe(403);
   });
 
   it('allows loopback browser origins in development when no allowlist is configured', () => {
@@ -74,6 +75,7 @@ describe('createGatewayCorsOriginGuard', () => {
 
     expect(result.value).toBeUndefined();
     expect(result.error?.message).toBe('Not allowed by CORS');
+    expect((result.error as Error & { status?: number })?.status).toBe(403);
   });
 
   it('rejects malformed browser origins in development', () => {
@@ -86,6 +88,7 @@ describe('createGatewayCorsOriginGuard', () => {
 
     expect(result.value).toBeUndefined();
     expect(result.error?.message).toBe('Not allowed by CORS');
+    expect((result.error as Error & { status?: number })?.status).toBe(403);
   });
 
   it('honors the allowlist in development when one is configured', () => {
@@ -98,5 +101,6 @@ describe('createGatewayCorsOriginGuard', () => {
 
     expect(result.value).toBeUndefined();
     expect(result.error?.message).toBe('Not allowed by CORS');
+    expect((result.error as Error & { status?: number })?.status).toBe(403);
   });
 });

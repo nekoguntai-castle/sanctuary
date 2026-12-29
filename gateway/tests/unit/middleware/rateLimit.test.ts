@@ -11,7 +11,6 @@ import request from 'supertest';
 import {
   coarseApiRateLimiter,
   defaultRateLimiter,
-  strictRateLimiter,
   authRateLimiter,
   transactionCreateRateLimiter,
   broadcastRateLimiter,
@@ -119,16 +118,6 @@ describe('Rate Limiting Middleware', () => {
 
       // The middleware should call next or set headers
       expect(typeof defaultRateLimiter).toBe('function');
-    });
-  });
-
-  describe('strictRateLimiter', () => {
-    it('should be configured as a middleware function', () => {
-      expect(typeof strictRateLimiter).toBe('function');
-    });
-
-    it('should have stricter limits than default', () => {
-      expect(typeof strictRateLimiter).toBe('function');
     });
   });
 
@@ -282,7 +271,6 @@ describe('Rate Limiting Middleware', () => {
       const next = vi.fn();
 
       expect(() => defaultRateLimiter(req as Request, res, next)).not.toThrow();
-      expect(() => strictRateLimiter(req as Request, res, next)).not.toThrow();
       expect(() => transactionCreateRateLimiter(req as Request, res, next)).not.toThrow();
       expect(() => broadcastRateLimiter(req as Request, res, next)).not.toThrow();
       expect(() => deviceRegistrationRateLimiter(req as Request, res, next)).not.toThrow();
@@ -354,21 +342,6 @@ describe('Rate Limiting Middleware', () => {
       );
     });
 
-    it('strictRateLimiter emits strict 429 response', async () => {
-      const response = await invokeLimiterUntilBlocked(strictRateLimiter, 10, {
-        userId: 'strict-user',
-        path: '/api/v1/devices/register',
-      });
-
-      expect(response.status).toBe(429);
-      expect(response.body.retryAfter).toBe(3600);
-      expect(response.body.message).toContain('Please try again later');
-      expect(vi.mocked(logSecurityEvent)).toHaveBeenCalledWith(
-        'RATE_LIMIT_EXCEEDED',
-        expect.objectContaining({ tier: 'strict', userId: 'strict-user' })
-      );
-    });
-
     it('authRateLimiter emits auth 429 response with high severity log', async () => {
       const response = await invokeLimiterUntilBlocked(authRateLimiter, 15, {
         path: '/api/v1/auth/login',
@@ -397,7 +370,7 @@ describe('Rate Limiting Middleware', () => {
       );
     });
 
-    it('transactionCreateRateLimiter emits tier-specific 429 response', async () => {
+    it('transactionCreateRateLimiter emits tier-specific 429 response with header-aligned retryAfter', async () => {
       const response = await invokeLimiterUntilBlocked(transactionCreateRateLimiter, 10, {
         userId: 'tx-user',
         path: '/api/v1/wallets/123/transactions/create',
@@ -405,13 +378,18 @@ describe('Rate Limiting Middleware', () => {
 
       expect(response.status).toBe(429);
       expect(response.body.message).toContain('10/min');
+      expect(response.body.retryAfter).toBe(Number(response.headers['retry-after']));
       expect(vi.mocked(logSecurityEvent)).toHaveBeenCalledWith(
         'RATE_LIMIT_EXCEEDED',
-        expect.objectContaining({ tier: 'transaction_create', severity: 'medium' })
+        expect.objectContaining({
+          tier: 'transaction_create',
+          severity: 'medium',
+          retryAfter: response.body.retryAfter,
+        })
       );
     });
 
-    it('broadcastRateLimiter emits tier-specific 429 response', async () => {
+    it('broadcastRateLimiter emits tier-specific 429 response with header-aligned retryAfter', async () => {
       const response = await invokeLimiterUntilBlocked(broadcastRateLimiter, 5, {
         userId: 'broadcast-user',
         path: '/api/v1/wallets/123/transactions/broadcast',
@@ -419,13 +397,18 @@ describe('Rate Limiting Middleware', () => {
 
       expect(response.status).toBe(429);
       expect(response.body.message).toContain('5/min');
+      expect(response.body.retryAfter).toBe(Number(response.headers['retry-after']));
       expect(vi.mocked(logSecurityEvent)).toHaveBeenCalledWith(
         'RATE_LIMIT_EXCEEDED',
-        expect.objectContaining({ tier: 'broadcast', severity: 'high' })
+        expect.objectContaining({
+          tier: 'broadcast',
+          severity: 'high',
+          retryAfter: response.body.retryAfter,
+        })
       );
     });
 
-    it('deviceRegistrationRateLimiter emits tier-specific 429 response', async () => {
+    it('deviceRegistrationRateLimiter emits tier-specific 429 response with header-aligned retryAfter', async () => {
       const response = await invokeLimiterUntilBlocked(deviceRegistrationRateLimiter, 3, {
         userId: 'device-user',
         path: '/api/v1/push/register',
@@ -433,13 +416,18 @@ describe('Rate Limiting Middleware', () => {
 
       expect(response.status).toBe(429);
       expect(response.body.message).toContain('3/hr');
+      expect(response.body.retryAfter).toBe(Number(response.headers['retry-after']));
       expect(vi.mocked(logSecurityEvent)).toHaveBeenCalledWith(
         'RATE_LIMIT_EXCEEDED',
-        expect.objectContaining({ tier: 'device_registration', severity: 'medium' })
+        expect.objectContaining({
+          tier: 'device_registration',
+          severity: 'medium',
+          retryAfter: response.body.retryAfter,
+        })
       );
     });
 
-    it('addressGenerationRateLimiter emits tier-specific 429 response', async () => {
+    it('addressGenerationRateLimiter emits tier-specific 429 response with header-aligned retryAfter', async () => {
       const response = await invokeLimiterUntilBlocked(addressGenerationRateLimiter, 20, {
         userId: 'address-user',
         path: '/api/v1/wallets/123/addresses/generate',
@@ -447,9 +435,14 @@ describe('Rate Limiting Middleware', () => {
 
       expect(response.status).toBe(429);
       expect(response.body.message).toContain('20/min');
+      expect(response.body.retryAfter).toBe(Number(response.headers['retry-after']));
       expect(vi.mocked(logSecurityEvent)).toHaveBeenCalledWith(
         'RATE_LIMIT_EXCEEDED',
-        expect.objectContaining({ tier: 'address_generation', severity: 'low' })
+        expect.objectContaining({
+          tier: 'address_generation',
+          severity: 'low',
+          retryAfter: response.body.retryAfter,
+        })
       );
     });
   });

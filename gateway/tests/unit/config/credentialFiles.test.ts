@@ -166,6 +166,35 @@ describe('push credential file status', () => {
     expect(env.getPushCredentialFileStatus().fcm).toEqual({ state: 'absent' });
   });
 
+  it('does not consult the FCM service account file when all FCM credentials come from the environment', async () => {
+    process.env.FCM_PROJECT_ID = 'env-project';
+    process.env.FCM_PRIVATE_KEY = 'env-key\\nline2';
+    process.env.FCM_CLIENT_EMAIL = 'env@example.test';
+    process.env.FCM_SERVICE_ACCOUNT_PATH = dir;
+    const env = await loadEnv();
+    expect(env.getFcmConfig()).toEqual({
+      projectId: 'env-project',
+      privateKey: 'env-key\nline2',
+      clientEmail: 'env@example.test',
+    });
+    expect(env.getPushCredentialFileStatus().fcm).toEqual({ state: 'absent' });
+  });
+
+  it('falls back to the FCM service account file when only partial FCM env vars are provided', async () => {
+    process.env.FCM_PROJECT_ID = 'env-project';
+    process.env.FCM_SERVICE_ACCOUNT_PATH = file(
+      'fcm.json',
+      JSON.stringify({ project_id: 'file-p', private_key: 'file-k', client_email: 'file@example.test' }),
+    );
+    const env = await loadEnv();
+    expect(env.getFcmConfig()).toEqual({
+      projectId: 'env-project',
+      privateKey: 'file-k',
+      clientEmail: 'file@example.test',
+    });
+    expect(env.getPushCredentialFileStatus().fcm).toEqual({ state: 'valid' });
+  });
+
   it('does not consult the APNs key file when the key comes from the environment', async () => {
     process.env.APNS_PRIVATE_KEY = 'env-key';
     process.env.APNS_PRIVATE_KEY_PATH = dir;

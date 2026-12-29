@@ -146,20 +146,6 @@ function isValidIpv4Prefix(
   );
 }
 
-export function isPrivateIpv4(ip: string): boolean {
-  const normalized = normalizeIpAddress(ip);
-  if (!normalized || isIP(normalized) !== 4) return false;
-  return ["10.0.0.0/8", "127.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"].some(
-    (cidr) => cidrContainsIpv4(cidr, normalized),
-  );
-}
-
-export function isPrivateIpv6(ip: string): boolean {
-  const words = parseIpv6Words(ip);
-  if (!words) return false;
-  return isIpv6Loopback(words) || isIpv6UniqueLocal(words);
-}
-
 /** Normalize an IP literal and collapse IPv4-mapped IPv6 into canonical IPv4. */
 export function normalizeIpAddress(ip: string): string | null {
   const trimmed = ip.trim();

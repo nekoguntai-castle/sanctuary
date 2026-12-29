@@ -4,10 +4,9 @@
  * Sends push notifications to Android devices.
  */
 
-import { cert, deleteApp, initializeApp, type App, type FirebaseError } from 'firebase-admin/app';
+import { cert, deleteApp, initializeApp, type App } from 'firebase-admin/app';
 import {
   getMessaging,
-  type Message,
   type Messaging,
   type MulticastMessage,
 } from 'firebase-admin/messaging';
@@ -133,56 +132,6 @@ async function sendMulticastBatch(
   } catch (err) {
     log.error('FCM multicast error', { error: (err as Error).message });
     return { success: 0, failed: tokens.length, invalidTokens: [] };
-  }
-}
-
-/**
- * Send push notification to a single Android device
- */
-export async function sendToDevice(
-  pushToken: string,
-  notification: FCMNotification
-): Promise<{ success: boolean; error?: string }> {
-  const client = messaging;
-  if (!client) {
-    return { success: false, error: 'FCM not initialized' };
-  }
-
-  try {
-    const message: Message = {
-      token: pushToken,
-      notification: {
-        title: notification.title,
-        body: notification.body,
-      },
-      data: notification.data,
-      android: {
-        priority: 'high',
-        notification: {
-          channelId: 'sanctuary_transactions',
-          priority: 'high',
-          defaultSound: true,
-          defaultVibrateTimings: true,
-        },
-      },
-    };
-
-    const response = await client.send(message);
-    log.debug('FCM notification sent', { messageId: response });
-    return { success: true };
-  } catch (err) {
-    const error = err as FirebaseError;
-    log.error('FCM send error', { error: error.message, code: error.code });
-
-    // Handle invalid/expired tokens
-    if (
-      error.code === 'messaging/invalid-registration-token' ||
-      error.code === 'messaging/registration-token-not-registered'
-    ) {
-      return { success: false, error: 'invalid_token' };
-    }
-
-    return { success: false, error: error.message };
   }
 }
 

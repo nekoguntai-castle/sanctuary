@@ -20,6 +20,7 @@ describe('Backend Events Service transaction notifications', () => {
     startBackendEvents();
     const ws = wsInstances[0];
     ws.simulateOpen();
+    ws.simulateMessage({ type: 'auth_success' });
 
     ws.simulateMessage({
       type: 'event',
@@ -49,6 +50,7 @@ describe('Backend Events Service transaction notifications', () => {
     startBackendEvents();
     const ws = wsInstances[0];
     ws.simulateOpen();
+    ws.simulateMessage({ type: 'auth_success' });
 
     ws.simulateMessage({
       type: 'event',
@@ -74,6 +76,7 @@ describe('Backend Events Service transaction notifications', () => {
     startBackendEvents();
     const ws = wsInstances[0];
     ws.simulateOpen();
+    ws.simulateMessage({ type: 'auth_success' });
 
     ws.simulateMessage({
       type: 'event',
@@ -97,6 +100,7 @@ describe('Backend Events Service transaction notifications', () => {
     startBackendEvents();
     const ws = wsInstances[0];
     ws.simulateOpen();
+    ws.simulateMessage({ type: 'auth_success' });
 
     ws.simulateMessage({
       type: 'event',
@@ -121,6 +125,7 @@ describe('Backend Events Service transaction notifications', () => {
     startBackendEvents();
     const ws = wsInstances[0];
     ws.simulateOpen();
+    ws.simulateMessage({ type: 'auth_success' });
 
     ws.simulateMessage({
       type: 'event',
@@ -156,6 +161,7 @@ describe('Backend Events Service transaction notifications', () => {
     startBackendEvents();
     const ws = wsInstances[0];
     ws.simulateOpen();
+    ws.simulateMessage({ type: 'auth_success' });
 
     ws.simulateMessage({
       type: 'event',
@@ -180,6 +186,7 @@ describe('Backend Events Service transaction notifications', () => {
     startBackendEvents();
     const ws = wsInstances[0];
     ws.simulateOpen();
+    ws.simulateMessage({ type: 'auth_success' });
 
     ws.simulateMessage({
       type: 'event',
@@ -210,6 +217,7 @@ describe('Backend Events Service transaction notifications', () => {
     startBackendEvents();
     const ws = wsInstances[0];
     ws.simulateOpen();
+    ws.simulateMessage({ type: 'auth_success' });
 
     ws.simulateMessage({
       type: 'event',
@@ -239,6 +247,7 @@ describe('Backend Events Service transaction notifications', () => {
     startBackendEvents();
     const ws = wsInstances[0];
     ws.simulateOpen();
+    ws.simulateMessage({ type: 'auth_success' });
 
     ws.simulateMessage({
       type: 'event',

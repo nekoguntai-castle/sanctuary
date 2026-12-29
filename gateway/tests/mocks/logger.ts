@@ -13,6 +13,5 @@ export const mockLogger = {
 
 export const createLogger = vi.fn(() => mockLogger);
 
-// Mock the requestLogger security event functions
+// Mock the requestLogger security event function
 export const logSecurityEvent = vi.fn();
-export const logAuditEvent = vi.fn();

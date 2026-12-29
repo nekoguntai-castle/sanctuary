@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  getBackendEventQueueLimits,
   setupBackendEventsTestHarness,
   startBackendEvents,
   stopBackendEvents,
@@ -16,10 +17,31 @@ describe('Backend Events Service lifecycle', () => {
   setupBackendEventsTestHarness();
 
   describe('startBackendEvents', () => {
-    it('should create WebSocket connection to backend', () => {
+    it('should create WebSocket connection to backend with handshake timeout', () => {
       startBackendEvents();
 
-      expect(wsConstructorSpy).toHaveBeenCalledWith('ws://localhost:3000/gateway');
+      expect(wsConstructorSpy).toHaveBeenCalledWith('ws://localhost:3000/gateway', {
+        handshakeTimeout: 10_000,
+      });
+    });
+
+    it('terminates a retired or shutting-down socket if its open event arrives late', async () => {
+      startBackendEvents();
+      const first = wsInstances[0];
+      await stopBackendEvents();
+
+      first.simulateOpen();
+      expect(first.terminate).toHaveBeenCalledTimes(1);
+
+      startBackendEvents();
+      const second = wsInstances[1];
+      second.simulateClose(1006, 'dropped');
+      vi.advanceTimersByTime(5000);
+      expect(wsInstances).toHaveLength(3);
+
+      // Late open on the superseded second socket must terminate it without arming watchdog.
+      second.simulateOpen();
+      expect(second.terminate).toHaveBeenCalledTimes(1);
     });
 
     it('should set up event handlers on WebSocket', () => {
@@ -136,6 +158,7 @@ describe('Backend Events Service lifecycle', () => {
       mockFetch.mockReturnValue(new Promise(resolve => { resolveFetch = resolve; }));
       startBackendEvents();
       const ws = wsInstances[0];
+      ws.simulateMessage({ type: 'auth_success' });
       ws.simulateMessage({
         type: 'event',
         event: {
@@ -165,6 +188,7 @@ describe('Backend Events Service lifecycle', () => {
         .mockReturnValueOnce(new Promise(resolve => { resolveSecond = resolve; }));
       startBackendEvents();
       const ws = wsInstances[0];
+      ws.simulateMessage({ type: 'auth_success' });
       for (const txid of ['first', 'second']) {
         ws.simulateMessage({
           type: 'event',
@@ -193,6 +217,7 @@ describe('Backend Events Service lifecycle', () => {
       let resolveFetch!: (value: unknown) => void;
       mockFetch.mockReturnValue(new Promise(resolve => { resolveFetch = resolve; }));
       startBackendEvents();
+      wsInstances[0].simulateMessage({ type: 'auth_success' });
       wsInstances[0].simulateMessage({
         type: 'event',
         event: {
@@ -217,6 +242,7 @@ describe('Backend Events Service lifecycle', () => {
       let resolveFetch!: (value: unknown) => void;
       mockFetch.mockReturnValue(new Promise(resolve => { resolveFetch = resolve; }));
       startBackendEvents();
+      wsInstances[0].simulateMessage({ type: 'auth_success' });
       wsInstances[0].simulateMessage({
         type: 'event',
         event: {
@@ -274,6 +300,7 @@ describe('Backend Events Service lifecycle', () => {
       push.sendToDevices.mockReturnValue(new Promise(resolve => { resolveDelivery = resolve; }));
       startBackendEvents();
       const ws = wsInstances[0];
+      ws.simulateMessage({ type: 'auth_success' });
       const event = {
         type: 'event',
         event: {
@@ -303,6 +330,7 @@ describe('Backend Events Service lifecycle', () => {
       mockDeviceFetchResponse();
       push.sendToDevices.mockRejectedValue(new Error('provider unavailable'));
       startBackendEvents();
+      wsInstances[0].simulateMessage({ type: 'auth_success' });
       wsInstances[0].simulateMessage({
         type: 'event',
         event: {
@@ -320,6 +348,140 @@ describe('Backend Events Service lifecycle', () => {
         error: 'provider unavailable',
       });
       await expect(stopBackendEvents()).resolves.toBeUndefined();
+    });
+
+    it('caps concurrent event handling and drains queued events in FIFO order', async () => {
+      const flushMicrotasks = async (turns = 12): Promise<void> => {
+        for (let i = 0; i < turns; i++) {
+          await Promise.resolve();
+        }
+      };
+      const { maxConcurrentEvents } = getBackendEventQueueLimits();
+      const resolvers: Array<() => void> = [];
+      const startedUsers: string[] = [];
+      let activeCount = 0;
+      let maxObservedConcurrency = 0;
+
+      mockFetch.mockImplementation((url: string) => {
+        const userId = url.split('/').pop()!;
+        startedUsers.push(userId);
+        activeCount += 1;
+        maxObservedConcurrency = Math.max(maxObservedConcurrency, activeCount);
+        return new Promise((resolve) => {
+          resolvers.push(() => {
+            activeCount -= 1;
+            resolve({ ok: true, json: () => Promise.resolve([]) });
+          });
+        });
+      });
+
+      startBackendEvents();
+      const ws = wsInstances[0];
+      ws.simulateMessage({ type: 'auth_success' });
+
+      const totalEvents = maxConcurrentEvents + 3;
+      for (let i = 0; i < totalEvents; i++) {
+        ws.simulateMessage({
+          type: 'event',
+          event: {
+            type: 'transaction',
+            walletId: 'wallet-1',
+            userId: `user-${i}`,
+            data: { txid: `tx-${i}`, type: 'received', amount: 1000 },
+          },
+        });
+      }
+
+      await flushMicrotasks();
+      expect(mockFetch).toHaveBeenCalledTimes(maxConcurrentEvents);
+      expect(maxObservedConcurrency).toBe(maxConcurrentEvents);
+      expect(startedUsers).toEqual(
+        Array.from({ length: maxConcurrentEvents }, (_, i) => `user-${i}`)
+      );
+
+      while (resolvers.length > 0) {
+        resolvers.shift()!();
+        await flushMicrotasks();
+      }
+
+      await stopBackendEvents();
+      expect(maxObservedConcurrency).toBe(maxConcurrentEvents);
+      expect(startedUsers).toEqual(
+        Array.from({ length: totalEvents }, (_, i) => `user-${i}`)
+      );
+    });
+
+    it('drops overflow events with a warning and drains accepted queued events on shutdown', async () => {
+      const flushMicrotasks = async (turns = 12): Promise<void> => {
+        for (let i = 0; i < turns; i++) {
+          await Promise.resolve();
+        }
+      };
+      const { maxConcurrentEvents, maxQueuedEvents } = getBackendEventQueueLimits();
+      const resolvers: Array<() => void> = [];
+      let activeCount = 0;
+      let maxObservedConcurrency = 0;
+
+      mockFetch.mockImplementation(() => {
+        activeCount += 1;
+        maxObservedConcurrency = Math.max(maxObservedConcurrency, activeCount);
+        return new Promise((resolve) => {
+          resolvers.push(() => {
+            activeCount -= 1;
+            resolve({ ok: true, json: () => Promise.resolve([]) });
+          });
+        });
+      });
+
+      startBackendEvents();
+      const ws = wsInstances[0];
+      ws.simulateMessage({ type: 'auth_success' });
+
+      const overflowCount = 3;
+      const acceptedCount = maxConcurrentEvents + maxQueuedEvents;
+      for (let i = 0; i < acceptedCount + overflowCount; i++) {
+        ws.simulateMessage({
+          type: 'event',
+          event: {
+            type: 'transaction',
+            walletId: 'wallet-1',
+            userId: `user-${i}`,
+            data: { txid: `tx-${i}`, type: 'received', amount: 1000 },
+          },
+        });
+      }
+
+      await flushMicrotasks();
+      expect(mockFetch).toHaveBeenCalledTimes(maxConcurrentEvents);
+      expect(maxObservedConcurrency).toBe(maxConcurrentEvents);
+
+      const dropWarnings = logger.warn.mock.calls.filter(
+        ([message]) => message === 'Dropping backend event: event queue full'
+      );
+      expect(dropWarnings).toHaveLength(overflowCount);
+      expect(dropWarnings[0]?.[1]).toEqual({
+        type: 'transaction',
+        walletId: 'wallet-1',
+        queueSize: maxQueuedEvents,
+      });
+
+      let stopped = false;
+      const stopping = stopBackendEvents().then(() => { stopped = true; });
+      await flushMicrotasks();
+      expect(stopped).toBe(false);
+
+      while (resolvers.length > 0) {
+        const batch = resolvers.splice(0, resolvers.length);
+        for (const resolve of batch) {
+          resolve();
+        }
+        await flushMicrotasks();
+      }
+
+      await stopping;
+      expect(stopped).toBe(true);
+      expect(mockFetch).toHaveBeenCalledTimes(acceptedCount);
+      expect(maxObservedConcurrency).toBe(maxConcurrentEvents);
     });
   });
 
@@ -348,6 +510,31 @@ describe('Backend Events Service lifecycle', () => {
       ws.simulateOpen();
 
       ws.simulateMessage({ type: 'auth_success' });
+    });
+
+    it('ignores event frames received before auth_success', async () => {
+      mockDeviceFetchResponse();
+      startBackendEvents();
+      const ws = wsInstances[0];
+      ws.simulateOpen();
+
+      ws.simulateMessage({
+        type: 'event',
+        event: {
+          type: 'transaction',
+          walletId: 'wallet-1',
+          walletName: 'Main Wallet',
+          userId: 'user-123',
+          data: { txid: 'unauth-tx', type: 'received', amount: 50000 },
+        },
+      });
+
+      await Promise.resolve();
+      expect(mockFetch).not.toHaveBeenCalled();
+      expect(push.sendToDevices).not.toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalledWith(
+        'Ignoring backend event received before authentication',
+      );
     });
 
     it('should handle auth_challenge without challenge data', () => {

@@ -362,16 +362,19 @@ describe('Mobile Permission Middleware', () => {
         (mockReq as any).user = { userId: 'user-123', username: 'testuser' };
       });
 
-      it('should deny access when backend returns non-OK response', async () => {
+      it('should deny access and cancel unconsumed body when backend returns non-OK response', async () => {
+        const cancel = vi.fn().mockResolvedValue(undefined);
         mockFetch.mockResolvedValueOnce({
           ok: false,
           status: 500,
+          body: { cancel },
         });
 
         const middleware = requireMobilePermission('createTransaction');
 
         await middleware(mockReq as Request, mockRes as Response, mockNext as NextFunction);
 
+        expect(cancel).toHaveBeenCalledTimes(1);
         expect(statusMock).toHaveBeenCalledWith(403);
         expect(jsonMock).toHaveBeenCalledWith({
           error: 'Forbidden',

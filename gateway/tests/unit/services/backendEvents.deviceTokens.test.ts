@@ -104,13 +104,16 @@ describe('backendEvents deviceTokens', () => {
       );
     });
 
-    it('returns empty list for non-success responses', async () => {
+    it('returns empty list and cancels unconsumed body for non-success responses', async () => {
+      const cancel = vi.fn().mockResolvedValue(undefined);
       fetchMock.mockResolvedValueOnce({
         ok: false,
         status: 503,
+        body: { cancel },
       });
 
       await expect(getDevicesForUser('u1')).resolves.toEqual([]);
+      expect(cancel).toHaveBeenCalledTimes(1);
       expect(mockLogger.warn).toHaveBeenCalledWith(
         'Failed to fetch devices for user',
         expect.objectContaining({ userId: 'u1', status: 503 })
@@ -129,11 +132,13 @@ describe('backendEvents deviceTokens', () => {
   });
 
   describe('removeInvalidDevice', () => {
-    it('uses signed delete request and logs successful cleanup', async () => {
-      fetchMock.mockResolvedValueOnce({ ok: true });
+    it('uses signed delete request, cancels unconsumed body, and logs successful cleanup', async () => {
+      const cancel = vi.fn().mockResolvedValue(undefined);
+      fetchMock.mockResolvedValueOnce({ ok: true, body: { cancel } });
 
       await removeInvalidDevice('device-1', 'abcdefghijklmnopqrstuvwxyz');
 
+      expect(cancel).toHaveBeenCalledTimes(1);
       expect(mockGenerateRequestSignature).toHaveBeenCalledWith(
         'DELETE',
         '/api/v1/push/device/device-1',
@@ -156,11 +161,14 @@ describe('backendEvents deviceTokens', () => {
       );
     });
 
-    it('warns when backend does not accept token removal', async () => {
+    it('warns and cancels unconsumed body when backend does not accept token removal', async () => {
       mockConfig.gatewaySecret = '';
-      fetchMock.mockResolvedValueOnce({ ok: false, status: 404 });
+      const cancel = vi.fn().mockResolvedValue(undefined);
+      fetchMock.mockResolvedValueOnce({ ok: false, status: 404, body: { cancel } });
 
       await removeInvalidDevice('device-2', 'tok-2');
+
+      expect(cancel).toHaveBeenCalledTimes(1);
 
       expect(fetchMock).toHaveBeenCalledWith(
         'http://backend:3001/api/v1/push/device/device-2',

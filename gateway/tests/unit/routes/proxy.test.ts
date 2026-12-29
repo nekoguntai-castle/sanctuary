@@ -51,7 +51,6 @@ vi.mock('../../../src/utils/logger', () => ({
 
 vi.mock('../../../src/middleware/requestLogger', () => ({
   logSecurityEvent: vi.fn(),
-  logAuditEvent: vi.fn(),
 }));
 
 vi.mock('../../../src/middleware/auth', () => ({

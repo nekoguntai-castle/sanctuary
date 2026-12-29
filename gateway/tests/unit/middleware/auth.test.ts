@@ -7,7 +7,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
-import { authenticate, optionalAuth, AuthenticatedRequest, JwtPayload } from '../../../src/middleware/auth';
+import { authenticate, AuthenticatedRequest, JwtPayload } from '../../../src/middleware/auth';
 
 // Mock the logger and security event logging
 vi.mock('../../../src/utils/logger', () => ({
@@ -21,7 +21,6 @@ vi.mock('../../../src/utils/logger', () => ({
 
 vi.mock('../../../src/middleware/requestLogger', () => ({
   logSecurityEvent: vi.fn(),
-  logAuditEvent: vi.fn(),
 }));
 
 const JWT_SECRET = 'test-jwt-secret-minimum-32-chars-long';
@@ -307,62 +306,6 @@ describe('Auth Middleware', () => {
 
       expect(mockNext).toHaveBeenCalled();
       expect(mockReq.deviceId).toBeUndefined();
-    });
-  });
-
-  describe('optionalAuth', () => {
-    it('should continue without error when no token is provided', () => {
-      optionalAuth(mockReq as AuthenticatedRequest, mockRes as Response, mockNext);
-
-      expect(mockNext).toHaveBeenCalled();
-      expect(mockReq.user).toBeUndefined();
-    });
-
-    it('should attach user when valid token is provided', () => {
-      const validToken = createValidToken({
-        userId: 'optional-user',
-        username: 'optionaluser',
-      });
-      mockReq.headers = { authorization: `Bearer ${validToken}` };
-
-      optionalAuth(mockReq as AuthenticatedRequest, mockRes as Response, mockNext);
-
-      expect(mockNext).toHaveBeenCalled();
-      expect(mockReq.user).toBeDefined();
-      expect(mockReq.user?.userId).toBe('optional-user');
-    });
-
-    it('should continue without user when token is invalid', () => {
-      mockReq.headers = { authorization: 'Bearer invalid-token' };
-
-      optionalAuth(mockReq as AuthenticatedRequest, mockRes as Response, mockNext);
-
-      expect(mockNext).toHaveBeenCalled();
-      expect(mockReq.user).toBeUndefined();
-    });
-
-    it('should not attach user for 2FA pending tokens', () => {
-      const pending2FAToken = createValidToken({ pending2FA: true });
-      mockReq.headers = { authorization: `Bearer ${pending2FAToken}` };
-
-      optionalAuth(mockReq as AuthenticatedRequest, mockRes as Response, mockNext);
-
-      expect(mockNext).toHaveBeenCalled();
-      expect(mockReq.user).toBeUndefined();
-    });
-
-    it('should continue without user when token is expired', () => {
-      const expiredToken = jwt.sign(
-        { userId: 'test', username: 'test', isAdmin: false },
-        JWT_SECRET,
-        { expiresIn: '-1h', audience: 'sanctuary:access' }
-      );
-      mockReq.headers = { authorization: `Bearer ${expiredToken}` };
-
-      optionalAuth(mockReq as AuthenticatedRequest, mockRes as Response, mockNext);
-
-      expect(mockNext).toHaveBeenCalled();
-      expect(mockReq.user).toBeUndefined();
     });
   });
 });

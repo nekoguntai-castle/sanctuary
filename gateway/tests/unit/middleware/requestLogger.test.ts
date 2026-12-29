@@ -43,7 +43,6 @@ global.fetch = mockFetch;
 import {
   requestLogger,
   logSecurityEvent,
-  logAuditEvent,
   drainPendingAuditRequests,
   MAX_CONCURRENT_AUDIT_REQUESTS,
   MAX_PENDING_AUDIT_REQUESTS,
@@ -437,13 +436,14 @@ describe('logSecurityEvent', () => {
     );
   });
 
-  it('should handle non-ok response from backend', async () => {
-    mockFetch.mockResolvedValueOnce({ ok: false, status: 500 });
+  it('should handle non-ok response from backend and cancel unconsumed body', async () => {
+    const cancel = vi.fn().mockResolvedValue(undefined);
+    mockFetch.mockResolvedValueOnce({ ok: false, status: 500, body: { cancel } });
 
     logSecurityEvent('TEST_EVENT', { ip: '127.0.0.1' });
 
     await vi.waitFor(() => {
-      expect(mockFetch).toHaveBeenCalled();
+      expect(cancel).toHaveBeenCalledTimes(1);
     });
 
     // Should log warning about failed audit
@@ -451,6 +451,17 @@ describe('logSecurityEvent', () => {
       expect.stringContaining('Failed to send audit event'),
       expect.any(Object)
     );
+  });
+
+  it('cancels unconsumed response body on successful backend audit POST', async () => {
+    const cancel = vi.fn().mockResolvedValue(undefined);
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 204, body: { cancel } });
+
+    logSecurityEvent('OK_EVENT', { ip: '127.0.0.1' });
+
+    await vi.waitFor(() => {
+      expect(cancel).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('should include severity in audit event', async () => {
@@ -516,38 +527,5 @@ describe('logSecurityEvent', () => {
     expect(drained).toBe(true);
     expect(mockFetch).toHaveBeenCalledTimes(MAX_CONCURRENT_AUDIT_REQUESTS + MAX_PENDING_AUDIT_REQUESTS);
     expect(maxObservedConcurrency).toBe(MAX_CONCURRENT_AUDIT_REQUESTS);
-  });
-});
-
-describe('logAuditEvent', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it('should log audit event at info level', () => {
-    logAuditEvent('USER_LOGIN', {
-      userId: 'user-123',
-      username: 'testuser',
-    });
-
-    expect(mockLogger.info).toHaveBeenCalledWith(
-      'AUDIT: USER_LOGIN',
-      expect.objectContaining({
-        userId: 'user-123',
-        username: 'testuser',
-        timestamp: expect.any(String),
-      })
-    );
-  });
-
-  it('should include timestamp in audit event', () => {
-    logAuditEvent('DEVICE_REGISTERED', { deviceId: 'device-123' });
-
-    expect(mockLogger.info).toHaveBeenCalledWith(
-      expect.any(String),
-      expect.objectContaining({
-        timestamp: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
-      })
-    );
   });
 });

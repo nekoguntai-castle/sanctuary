@@ -7,14 +7,24 @@ import {
   validateProviderResolvedAddresses,
   type ProviderResolvedAddress,
 } from "./endpointPolicy";
+import { createLogger } from "./logger";
 import {
+  isPostResponseError,
   requestPinnedProviderAddress,
   type ProviderNativeRequest,
   type ProviderNativeResponse,
 } from "./providerNativeTransport";
 
+const log = createLogger("PROVIDER_HTTP");
 const MAX_REDIRECTS = 5;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
+const RETRYABLE_CONNECT_ERROR_CODES = new Set([
+  "ECONNREFUSED",
+  "ENETUNREACH",
+  "EHOSTUNREACH",
+  "ETIMEDOUT",
+  "ECONNRESET",
+]);
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const CREDENTIAL_HEADERS = new Set([
   "authorization",
@@ -195,6 +205,64 @@ function buildRedirectState(
   };
 }
 
+function getErrorCode(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null || !("code" in error)) {
+    return undefined;
+  }
+  const code = (error as { code?: unknown }).code;
+  return typeof code === "string" ? code : undefined;
+}
+
+function isRetryableConnectError(
+  error: unknown,
+  signal: AbortSignal,
+): boolean {
+  if (signal.aborted || isPostResponseError(error)) return false;
+  const code = getErrorCode(error);
+  return code !== undefined && RETRYABLE_CONNECT_ERROR_CODES.has(code);
+}
+
+async function requestWithAddressFallback(
+  state: RedirectRequestState,
+  validated: readonly ProviderResolvedAddress[],
+  signal: AbortSignal,
+  transport: Required<ProviderHttpClientDeps>["transport"],
+): Promise<ProviderNativeResponse> {
+  let index = 0;
+  while (true) {
+    throwIfAborted(signal);
+    const candidate = validated[index]!;
+    try {
+      return await transport({
+        url: state.url,
+        resolvedAddress: candidate.address,
+        family: candidate.family,
+        method: state.method,
+        headers: state.headers,
+        signal,
+        maxResponseBytes: MAX_RESPONSE_BYTES,
+        ...(state.body === undefined ? {} : { body: state.body }),
+      });
+    } catch (error) {
+      const nextIndex = index + 1;
+      if (
+        nextIndex >= validated.length ||
+        !isRetryableConnectError(error, signal)
+      ) {
+        throw error;
+      }
+      log.debug("Provider connection failed; trying next resolved address", {
+        host: state.url.host,
+        address: candidate.address,
+        family: candidate.family,
+        code: getErrorCode(error),
+        remainingAddresses: validated.length - nextIndex,
+      });
+      index = nextIndex;
+    }
+  }
+}
+
 async function requestHop(
   state: RedirectRequestState,
   signal: AbortSignal,
@@ -208,16 +276,7 @@ async function requestHop(
 
   const answers = await resolveAddresses(state.url, signal, deps.lookup);
   const validated = validateProviderResolvedAddresses(answers, decision);
-  throwIfAborted(signal);
-  return deps.transport({
-    url: state.url,
-    resolvedAddress: validated[0]!.address,
-    method: state.method,
-    headers: state.headers,
-    signal,
-    maxResponseBytes: MAX_RESPONSE_BYTES,
-    ...(state.body === undefined ? {} : { body: state.body }),
-  });
+  return requestWithAddressFallback(state, validated, signal, deps.transport);
 }
 
 async function followRedirects(

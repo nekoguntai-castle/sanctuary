@@ -135,6 +135,14 @@ describe('shared redaction utilities', () => {
       const deep = redactDeep({ a: { b: { c: { d: 'too deep' } } } }, 2);
       expect(deep.a.b.c).toBe(MAX_DEPTH);
     });
+
+    it('preserves shared non-circular DAG references without marking them circular', () => {
+      const shared = { label: 'same', password: 'secret' };
+      const result = redactDeep({ first: shared, second: shared });
+
+      expect(result.first).toEqual({ label: 'same', password: REDACTED });
+      expect(result.second).toEqual({ label: 'same', password: REDACTED });
+    });
   });
 
   describe('redactWebhookHeaderConfigValues', () => {
@@ -164,6 +172,25 @@ describe('shared redaction utilities', () => {
         },
         headers: { 'X-Unrelated': 'visible' },
       });
+    });
+
+    it('preserves shared DAG references, Date instances, and enforces maxDepth', () => {
+      const shared = { note: 'reused' };
+      const createdAt = new Date('2026-04-12T00:00:00.000Z');
+      const result = redactWebhookHeaderConfigValues(
+        {
+          first: shared,
+          second: shared,
+          createdAt,
+          deep: { a: { b: { c: 'too deep' } } },
+        },
+        2,
+      );
+
+      expect(result.first).toEqual({ note: 'reused' });
+      expect(result.second).toEqual({ note: 'reused' });
+      expect(result.createdAt).toBe('2026-04-12T00:00:00.000Z');
+      expect(result.deep.a.b).toBe(MAX_DEPTH);
     });
 
     it('redacts nested array payloads and fails closed on circular or malformed config', () => {

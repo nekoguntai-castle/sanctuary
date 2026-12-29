@@ -7,12 +7,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // Hoist mutable state
-const { mockApp, mockSend, mockSendEachForMulticast, mockMessaging, mockCert, mockInitializeApp, mockDeleteApp, mockLogger, mockConfigRef } = vi.hoisted(() => {
+const { mockApp, mockSendEachForMulticast, mockMessaging, mockCert, mockInitializeApp, mockDeleteApp, mockLogger, mockConfigRef } = vi.hoisted(() => {
   const mockApp = { name: 'mock-app' };
-  const mockSend = vi.fn();
   const mockSendEachForMulticast = vi.fn();
   const mockMessaging = vi.fn(() => ({
-    send: mockSend,
     sendEachForMulticast: mockSendEachForMulticast,
   }));
   const mockCert = vi.fn(() => 'mock-credential');
@@ -33,7 +31,7 @@ const { mockApp, mockSend, mockSendEachForMulticast, mockMessaging, mockCert, mo
       },
     },
   };
-  return { mockApp, mockSend, mockSendEachForMulticast, mockMessaging, mockCert, mockInitializeApp, mockDeleteApp, mockLogger, mockConfigRef };
+  return { mockApp, mockSendEachForMulticast, mockMessaging, mockCert, mockInitializeApp, mockDeleteApp, mockLogger, mockConfigRef };
 });
 
 vi.mock('firebase-admin/app', () => ({
@@ -197,110 +195,6 @@ describe('FCM Service', () => {
       expect(mockLogger.error).toHaveBeenCalledWith('Failed to shutdown FCM app', {
         error: 'delete failed',
       });
-    });
-  });
-
-  describe('sendToDevice', () => {
-    beforeEach(() => {
-      fcm.initializeFCM();
-    });
-
-    it('should send notification to single device', async () => {
-      mockSend.mockResolvedValue('message-id-123');
-
-      const result = await fcm.sendToDevice('device-token', {
-        title: 'Test Title',
-        body: 'Test Body',
-        data: { key: 'value' },
-      });
-
-      expect(result.success).toBe(true);
-      expect(mockSend).toHaveBeenCalledWith({
-        token: 'device-token',
-        notification: {
-          title: 'Test Title',
-          body: 'Test Body',
-        },
-        data: { key: 'value' },
-        android: {
-          priority: 'high',
-          notification: {
-            channelId: 'sanctuary_transactions',
-            priority: 'high',
-            defaultSound: true,
-            defaultVibrateTimings: true,
-          },
-        },
-      });
-      expect(mockLogger.debug).toHaveBeenCalledWith(
-        'FCM notification sent',
-        { messageId: 'message-id-123' }
-      );
-    });
-
-    it('should return error when FCM not initialized', async () => {
-      vi.resetModules();
-      mockConfigRef.current = {
-        fcm: { projectId: '', privateKey: '', clientEmail: '' },
-      };
-      const freshFcm = await import('../../../../src/services/push/fcm');
-
-      const result = await freshFcm.sendToDevice('token', {
-        title: 'Test',
-        body: 'Test',
-      });
-
-      expect(result.success).toBe(false);
-      expect(result.error).toBe('FCM not initialized');
-    });
-
-    it('should return invalid_token error for invalid registration token', async () => {
-      const firebaseError = new Error('Invalid token') as any;
-      firebaseError.code = 'messaging/invalid-registration-token';
-      mockSend.mockRejectedValue(firebaseError);
-
-      const result = await fcm.sendToDevice('invalid-token', {
-        title: 'Test',
-        body: 'Test',
-      });
-
-      expect(result.success).toBe(false);
-      expect(result.error).toBe('invalid_token');
-    });
-
-    it('should return invalid_token error for unregistered token', async () => {
-      const firebaseError = new Error('Token not registered') as any;
-      firebaseError.code = 'messaging/registration-token-not-registered';
-      mockSend.mockRejectedValue(firebaseError);
-
-      const result = await fcm.sendToDevice('old-token', {
-        title: 'Test',
-        body: 'Test',
-      });
-
-      expect(result.success).toBe(false);
-      expect(result.error).toBe('invalid_token');
-    });
-
-    it('should return error message for other errors', async () => {
-      const firebaseError = new Error('Network error') as any;
-      firebaseError.code = 'messaging/server-unavailable';
-      mockSend.mockRejectedValue(firebaseError);
-
-      const result = await fcm.sendToDevice('token', {
-        title: 'Test',
-        body: 'Test',
-      });
-
-      expect(result.success).toBe(false);
-      expect(result.error).toBe('Network error');
-      expect(mockLogger.error).toHaveBeenCalledWith(
-        'FCM send error',
-        expect.objectContaining({
-          error: 'Network error',
-          code: 'messaging/server-unavailable',
-        })
-      );
     });
   });
 

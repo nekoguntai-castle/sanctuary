@@ -51,6 +51,7 @@ describe('handleEvent', () => {
   });
 
   it('should skip events without userId', async () => {
+    mockFormatNotificationForEvent.mockReturnValue({ title: 'Test', body: 'Test', data: {} });
     await handleEvent({
       type: 'transaction',
       walletId: 'w1',
@@ -89,6 +90,7 @@ describe('handleEvent', () => {
 
   it('bounds concurrent audience device lookups', async () => {
     const releases: Array<() => void> = [];
+    mockFormatNotificationForEvent.mockReturnValue({ title: 'Test', body: 'Test', data: {} });
     mockGetDevicesForUser.mockImplementation(() => new Promise((resolve) => {
       releases.push(() => resolve([]));
     }));
@@ -108,6 +110,7 @@ describe('handleEvent', () => {
   });
 
   it('combines plural and legacy recipients without duplicate lookups', async () => {
+    mockFormatNotificationForEvent.mockReturnValue({ title: 'Test', body: 'Test', data: {} });
     mockGetDevicesForUser.mockResolvedValue([]);
     await handleEvent({
       type: 'transaction', walletId: 'w1', userId: 'legacy', userIds: ['new', 'legacy', ''],
@@ -118,16 +121,17 @@ describe('handleEvent', () => {
   });
 
   it('does no provider work for an explicitly empty audience', async () => {
+    mockFormatNotificationForEvent.mockReturnValue({ title: 'Test', body: 'Test', data: {} });
     await handleEvent({
       type: 'transaction', walletId: 'w1', userIds: [],
       data: { txid: 'tx1', type: 'received', amount: 1000 },
     });
     expect(mockGetDevicesForUser).not.toHaveBeenCalled();
-    expect(mockFormatNotificationForEvent).not.toHaveBeenCalled();
     expect(mockSendToDevices).not.toHaveBeenCalled();
   });
 
   it('should skip when user has no registered devices', async () => {
+    mockFormatNotificationForEvent.mockReturnValue({ title: 'Test', body: 'Test', data: {} });
     mockGetDevicesForUser.mockResolvedValue([]);
 
     await handleEvent({
@@ -141,20 +145,18 @@ describe('handleEvent', () => {
     expect(mockSendToDevices).not.toHaveBeenCalled();
   });
 
-  it('should skip when formatNotificationForEvent returns null', async () => {
-    mockGetDevicesForUser.mockResolvedValue([
-      { id: 'd1', platform: 'android', pushToken: 'tok1', userId: 'u1' },
-    ]);
+  it('skips backend device lookup when formatNotificationForEvent returns null', async () => {
     mockFormatNotificationForEvent.mockReturnValue(null);
 
     await handleEvent({
-      type: 'transaction',
+      type: 'confirmation',
       walletId: 'w1',
       userId: 'u1',
-      data: { txid: 'tx1', type: 'received', amount: 1000 },
+      data: { txid: 'tx1', confirmations: 2 },
     });
 
     expect(mockFormatNotificationForEvent).toHaveBeenCalled();
+    expect(mockGetDevicesForUser).not.toHaveBeenCalled();
     expect(mockSendToDevices).not.toHaveBeenCalled();
   });
 
@@ -228,33 +230,40 @@ describe('handleEvent', () => {
     expect(mockRemoveInvalidDevice).toHaveBeenCalledWith('d1', 'bad-tok');
   });
 
-  it('should remove multiple invalid tokens sequentially', async () => {
-    mockGetDevicesForUser.mockResolvedValue([
-      { id: 'd1', platform: 'android', pushToken: 'tok1', userId: 'u1' },
-      { id: 'd2', platform: 'ios', pushToken: 'tok2', userId: 'u1' },
-      { id: 'd3', platform: 'android', pushToken: 'tok3', userId: 'u1' },
-    ]);
+  it('removes multiple invalid tokens in bounded parallel batches', async () => {
+    const devices = ['d1', 'd2', 'd3', 'd4', 'd5', 'd6'].map((id) => ({
+      id,
+      platform: 'android' as const,
+      pushToken: `tok-${id}`,
+      userId: 'u1',
+    }));
+    const releases: Array<() => void> = [];
+    mockGetDevicesForUser.mockResolvedValue(devices);
     mockFormatNotificationForEvent.mockReturnValue({ title: 'Test', body: 'Test', data: {} });
     mockSendToDevices.mockResolvedValue({
-      success: 1,
-      failed: 2,
-      invalidTokens: [
-        { id: 'd1', token: 'tok1' },
-        { id: 'd3', token: 'tok3' },
-      ],
+      success: 0,
+      failed: 6,
+      invalidTokens: devices.map((d) => ({ id: d.id, token: d.pushToken })),
     });
-    mockRemoveInvalidDevice.mockResolvedValue(undefined);
+    mockRemoveInvalidDevice.mockImplementation(() => new Promise<void>((resolve) => {
+      releases.push(resolve);
+    }));
 
-    await handleEvent({
+    const handling = handleEvent({
       type: 'ai_insight',
       walletId: 'w1',
       userId: 'u1',
       data: { insightId: 'ins1', insightType: 'utxo_health', severity: 'warning' },
     });
 
-    expect(mockRemoveInvalidDevice).toHaveBeenCalledTimes(2);
-    expect(mockRemoveInvalidDevice).toHaveBeenCalledWith('d1', 'tok1');
-    expect(mockRemoveInvalidDevice).toHaveBeenCalledWith('d3', 'tok3');
+    await vi.waitFor(() => expect(mockRemoveInvalidDevice).toHaveBeenCalledTimes(5));
+    releases.splice(0).forEach((release) => release());
+    await vi.waitFor(() => expect(mockRemoveInvalidDevice).toHaveBeenCalledTimes(6));
+    releases.splice(0).forEach((release) => release());
+    await handling;
+
+    expect(mockRemoveInvalidDevice).toHaveBeenCalledWith('d1', 'tok-d1');
+    expect(mockRemoveInvalidDevice).toHaveBeenCalledWith('d6', 'tok-d6');
   });
 
   it('removes a duplicate invalid device only once', async () => {

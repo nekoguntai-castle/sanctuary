@@ -11,7 +11,6 @@ vi.mock('../../../src/services/push/fcm', () => ({
   initializeFCM: vi.fn(() => true),
   isFCMAvailable: vi.fn(() => true),
   shutdownFCM: vi.fn().mockResolvedValue(undefined),
-  sendToDevice: vi.fn(),
   sendToDevices: vi.fn(),
 }));
 
@@ -19,7 +18,6 @@ vi.mock('../../../src/services/push/apns', () => ({
   initializeAPNs: vi.fn(() => true),
   isAPNsAvailable: vi.fn(() => true),
   shutdownAPNs: vi.fn(),
-  sendToDevice: vi.fn(),
   sendToDevices: vi.fn(),
 }));
 
@@ -42,7 +40,6 @@ import { reportInvalidPushCredentialFiles } from '../../../src/services/push/rea
 import {
   initializePushServices,
   shutdownPushServices,
-  sendToDevice,
   sendToDevices,
   formatTransactionNotification,
   Device,
@@ -73,103 +70,6 @@ describe('Push Notification Service', () => {
 
       expect(apns.shutdownAPNs).toHaveBeenCalled();
       expect(fcm.shutdownFCM).toHaveBeenCalled();
-    });
-  });
-
-  describe('sendToDevice', () => {
-    const notification: PushNotification = {
-      title: 'Test Title',
-      body: 'Test Body',
-      data: { key: 'value' },
-    };
-
-    describe('Android devices', () => {
-      const androidDevice: Device = {
-        id: 'device-1',
-        platform: 'android',
-        pushToken: 'fcm-token-123',
-      };
-
-      it('should send to Android device via FCM', async () => {
-        vi.mocked(fcm.sendToDevice).mockResolvedValue({ success: true });
-
-        const result = await sendToDevice(androidDevice, notification);
-
-        expect(fcm.sendToDevice).toHaveBeenCalledWith('fcm-token-123', notification);
-        expect(result.success).toBe(true);
-      });
-
-      it('should return error when FCM is not available', async () => {
-        vi.mocked(fcm.isFCMAvailable).mockReturnValue(false);
-
-        const result = await sendToDevice(androidDevice, notification);
-
-        expect(result.success).toBe(false);
-        expect(result.error).toBe('FCM not configured');
-      });
-
-      it('should handle invalid token response', async () => {
-        vi.mocked(fcm.sendToDevice).mockResolvedValue({
-          success: false,
-          error: 'invalid_token',
-        });
-
-        const result = await sendToDevice(androidDevice, notification);
-
-        expect(result.success).toBe(false);
-        expect(result.invalidToken).toBe(true);
-      });
-    });
-
-    describe('iOS devices', () => {
-      const iosDevice: Device = {
-        id: 'device-2',
-        platform: 'ios',
-        pushToken: 'apns-token-456',
-      };
-
-      it('should send to iOS device via APNs', async () => {
-        vi.mocked(apns.sendToDevice).mockResolvedValue({ success: true });
-
-        const result = await sendToDevice(iosDevice, notification);
-
-        expect(apns.sendToDevice).toHaveBeenCalledWith('apns-token-456', notification);
-        expect(result.success).toBe(true);
-      });
-
-      it('should return error when APNs is not available', async () => {
-        vi.mocked(apns.isAPNsAvailable).mockReturnValue(false);
-
-        const result = await sendToDevice(iosDevice, notification);
-
-        expect(result.success).toBe(false);
-        expect(result.error).toBe('APNs not configured');
-      });
-
-      it('should handle invalid token response', async () => {
-        vi.mocked(apns.sendToDevice).mockResolvedValue({
-          success: false,
-          error: 'invalid_token',
-        });
-
-        const result = await sendToDevice(iosDevice, notification);
-
-        expect(result.success).toBe(false);
-        expect(result.invalidToken).toBe(true);
-      });
-    });
-
-    it('should return error for unknown platform', async () => {
-      const unknownDevice = {
-        id: 'device-3',
-        platform: 'windows' as 'ios' | 'android',
-        pushToken: 'token',
-      };
-
-      const result = await sendToDevice(unknownDevice, notification);
-
-      expect(result.success).toBe(false);
-      expect(result.error).toBe('Unknown platform');
     });
   });
 
@@ -244,6 +144,32 @@ describe('Push Notification Service', () => {
 
       expect(result.success).toBe(0);
       expect(result.failed).toBe(2);
+    });
+
+    it('should send FCM and APNs batches concurrently', async () => {
+      const devices: Device[] = [
+        { id: 'd1', platform: 'android', pushToken: 'fcm-1' },
+        { id: 'd2', platform: 'ios', pushToken: 'apns-1' },
+      ];
+
+      let resolveFcm!: (value: { success: number; failed: number; invalidTokens: string[] }) => void;
+      let apnsStartedBeforeFcmSettled = false;
+
+      vi.mocked(fcm.sendToDevices).mockImplementation(
+        () => new Promise((resolve) => { resolveFcm = resolve; })
+      );
+      vi.mocked(apns.sendToDevices).mockImplementation(async () => {
+        apnsStartedBeforeFcmSettled = true;
+        return { success: 1, failed: 0, invalidTokens: [] };
+      });
+
+      const pending = sendToDevices(devices, notification);
+      await vi.waitFor(() => expect(apns.sendToDevices).toHaveBeenCalledTimes(1));
+      expect(apnsStartedBeforeFcmSettled).toBe(true);
+
+      resolveFcm({ success: 1, failed: 0, invalidTokens: [] });
+      const result = await pending;
+      expect(result).toEqual({ success: 2, failed: 0, invalidTokens: [] });
     });
 
     it('should handle empty device list', async () => {

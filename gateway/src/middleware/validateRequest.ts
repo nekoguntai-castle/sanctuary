@@ -165,28 +165,3 @@ export function validateRequest(req: Request, res: Response, next: NextFunction)
     });
   }
 }
-
-/**
- * Create validation middleware for a specific schema
- */
-export function validate(schema: z.ZodSchema) {
-  return (req: Request, res: Response, next: NextFunction): void => {
-    try {
-      schema.parse(req.body);
-      next();
-    } catch (error) {
-      if (error instanceof z.ZodError) {
-        res.status(400).json({
-          error: 'Bad Request',
-          message: 'Validation failed',
-          details: error.issues.map((e) => ({
-            field: e.path.join('.'),
-            message: e.message,
-          })),
-        });
-        return;
-      }
-      next(error);
-    }
-  };
-}

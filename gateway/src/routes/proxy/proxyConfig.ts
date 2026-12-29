@@ -56,6 +56,8 @@ function stripBrowserAuthCookies(proxyReq: ClientRequest, req: Request): void {
 export const proxy = createProxyMiddleware({
   target: config.backendUrl,
   changeOrigin: true,
+  proxyTimeout: 30_000,
+  timeout: 30_000,
   // Express strips the mount prefix from default routes; restore it for the backend.
   pathRewrite: (path, req) => `${(req as Request).baseUrl || ''}${path}`,
   on: {
@@ -75,10 +77,13 @@ export const proxy = createProxyMiddleware({
       proxyReq.removeHeader('Forwarded');
       proxyReq.removeHeader('X-Real-IP');
 
-      // Forward user info to backend
+      // Forward user info to backend, or strip client-supplied gateway user headers on public routes
       if (authReq.user) {
         proxyReq.setHeader('X-Gateway-User-Id', authReq.user.userId);
         proxyReq.setHeader('X-Gateway-Username', authReq.user.username);
+      } else {
+        proxyReq.removeHeader('X-Gateway-User-Id');
+        proxyReq.removeHeader('X-Gateway-Username');
       }
 
       // Mark request as coming from gateway
@@ -105,10 +110,19 @@ export const proxy = createProxyMiddleware({
     },
     error: (err, req, res) => {
       log.error('Proxy error', { error: (err as Error).message, path: req.url });
-      (res as Response).status(502).json({
-        error: 'Bad Gateway',
-        message: 'Unable to reach backend service',
-      });
+      if ('headersSent' in res && typeof (res as Response).status === 'function') {
+        const httpRes = res as Response;
+        if (!httpRes.headersSent) {
+          httpRes.status(502).json({
+            error: 'Bad Gateway',
+            message: 'Unable to reach backend service',
+          });
+        } else {
+          httpRes.end();
+        }
+        return;
+      }
+      res.destroy();
     },
   },
 });
