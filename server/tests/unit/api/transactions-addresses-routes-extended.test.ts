@@ -212,8 +212,8 @@ describe("Transactions Addresses Routes (Extended)", () => {
         ],
       },
     ] as any);
-    mockPrismaClient.uTXO.findMany.mockResolvedValue([
-      { address: "tb1qchange0", amount: BigInt(1500) },
+    mockPrismaClient.uTXO.groupBy.mockResolvedValue([
+      { address: "tb1qchange0", _sum: { amount: BigInt(1500) } },
     ] as any);
 
     const response = await request(app)
@@ -280,19 +280,9 @@ describe("Transactions Addresses Routes (Extended)", () => {
     ]));
   });
 
-  it("filters listed addresses by parsed change chain metadata", async () => {
+  it("filters listed addresses by canonical change branch directly in the query", async () => {
     mockPrismaClient.address.findMany.mockResolvedValue([
-      canonicalAddressFixture(0, 0),
       canonicalAddressFixture(1, 0),
-      {
-        id: "addr-3",
-        walletId: "wallet-1",
-        address: "tb1qinvalid",
-        derivationPath: "not-a-path",
-        index: 1,
-        used: false,
-        addressLabels: [],
-      },
     ] as any);
 
     const response = await request(app)
@@ -307,22 +297,14 @@ describe("Transactions Addresses Routes (Extended)", () => {
     });
     expect(mockPrismaClient.address.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ walletId: "wallet-1" }),
-      }),
-    );
-    expect(mockPrismaClient.address.findMany).not.toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({
-          derivationPath: expect.anything(),
-        }),
+        where: expect.objectContaining({ walletId: "wallet-1", branch: 1 }),
       }),
     );
   });
 
-  it("filters listed addresses by parsed receive chain metadata", async () => {
+  it("filters listed addresses by canonical receive branch directly in the query", async () => {
     mockPrismaClient.address.findMany.mockResolvedValue([
       canonicalAddressFixture(0, 0),
-      canonicalAddressFixture(1, 0),
     ] as any);
 
     const response = await request(app)
@@ -335,6 +317,11 @@ describe("Transactions Addresses Routes (Extended)", () => {
       address: "tb1qreceive0",
       isChange: false,
     });
+    expect(mockPrismaClient.address.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ walletId: "wallet-1", branch: 0 }),
+      }),
+    );
   });
 
   it("sets unpaged truncated flag when default limit is reached", async () => {
@@ -375,10 +362,10 @@ describe("Transactions Addresses Routes (Extended)", () => {
   });
 
   it("returns address summary with split used/unused balances", async () => {
-    mockPrismaClient.address.count
-      .mockResolvedValueOnce(3)
-      .mockResolvedValueOnce(1)
-      .mockResolvedValueOnce(2);
+    mockPrismaClient.address.groupBy.mockResolvedValue([
+      { used: true, _count: { _all: 1 } },
+      { used: false, _count: { _all: 2 } },
+    ] as any);
     mockPrismaClient.uTXO.aggregate.mockResolvedValue({
       _sum: { amount: BigInt(9000) },
     });
@@ -403,10 +390,9 @@ describe("Transactions Addresses Routes (Extended)", () => {
   });
 
   it("returns summary defaults when one balance bucket is missing", async () => {
-    mockPrismaClient.address.count
-      .mockResolvedValueOnce(2)
-      .mockResolvedValueOnce(2)
-      .mockResolvedValueOnce(0);
+    mockPrismaClient.address.groupBy.mockResolvedValue([
+      { used: true, _count: { _all: 2 } },
+    ] as any);
     mockPrismaClient.uTXO.aggregate.mockResolvedValue({
       _sum: { amount: BigInt(4500) },
     });
@@ -424,7 +410,7 @@ describe("Transactions Addresses Routes (Extended)", () => {
   });
 
   it("returns 500 when address summary query fails", async () => {
-    mockPrismaClient.address.count.mockRejectedValue(new Error("count failed"));
+    mockPrismaClient.address.groupBy.mockRejectedValue(new Error("groupBy failed"));
 
     const response = await request(app).get(
       "/api/v1/wallets/wallet-1/addresses/summary",

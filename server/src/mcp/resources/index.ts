@@ -46,13 +46,25 @@ async function listAccessibleWallets(context: McpRequestContext) {
   return wallets.filter(wallet => isWalletAllowedByScope(wallet.id, context));
 }
 
+// Share a single wallet lookup across all wallet ResourceTemplate list
+// callbacks invoked within the same MCP `resources/list` request.
+const accessibleWalletsByExtra = new WeakMap<
+  object,
+  ReturnType<typeof listAccessibleWallets>
+>();
+
 async function listWalletTemplateResources(
   extra: McpHandlerExtra,
   pathSuffix: string,
   titleSuffix: string
 ) {
   const context = getMcpContext(extra);
-  const wallets = await listAccessibleWallets(context);
+  let pending = accessibleWalletsByExtra.get(extra);
+  if (!pending) {
+    pending = listAccessibleWallets(context);
+    accessibleWalletsByExtra.set(extra, pending);
+  }
+  const wallets = await pending;
 
   return {
     resources: wallets.map(wallet => ({

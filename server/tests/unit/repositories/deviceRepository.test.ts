@@ -11,6 +11,7 @@ import { vi, Mock } from 'vitest';
 vi.mock('../../../src/models/prisma', () => ({
   __esModule: true,
   default: {
+    $transaction: vi.fn(),
     device: {
       findUnique: vi.fn(),
       findFirst: vi.fn(),
@@ -23,6 +24,10 @@ vi.mock('../../../src/models/prisma', () => ({
       count: vi.fn(),
       create: vi.fn(),
       deleteMany: vi.fn(),
+    },
+    deviceAccount: {
+      createMany: vi.fn(),
+      createManyAndReturn: vi.fn(),
     },
   },
 }));
@@ -523,6 +528,99 @@ describe('Device Repository', () => {
           userId: 'user-456',
         },
         include: { accounts: true },
+      });
+    });
+  });
+
+  describe('createWithOwnerAndAccounts', () => {
+    it('bulk-inserts accounts in a single createMany call inside the transaction', async () => {
+      const tx = {
+        device: { create: vi.fn().mockResolvedValue(mockDevice) },
+        deviceUser: { create: vi.fn().mockResolvedValue({ id: 'du-1' }) },
+        deviceAccount: { createMany: vi.fn().mockResolvedValue({ count: 2 }) },
+      };
+      (prisma.$transaction as Mock).mockImplementation(fn => fn(tx));
+
+      const accounts = [
+        { purpose: 'single_sig', scriptType: 'native_segwit', derivationPath: "m/84'/0'/0'", xpub: 'xpub1' },
+        { purpose: 'multisig', scriptType: 'native_segwit', derivationPath: "m/48'/0'/0'/2'", xpub: 'xpub2' },
+      ];
+
+      const result = await deviceRepository.createWithOwnerAndAccounts(
+        {
+          userId: 'user-456',
+          type: 'ledger',
+          label: 'My Ledger',
+          fingerprint: 'abc123def',
+          derivationPath: "m/84'/0'/0'",
+          xpub: 'xpub1',
+          modelId: 'model-1',
+        },
+        accounts
+      );
+
+      expect(result).toEqual(mockDevice);
+      expect(tx.deviceUser.create).toHaveBeenCalledWith({
+        data: { deviceId: mockDevice.id, userId: 'user-456', role: 'owner' },
+      });
+      expect(tx.deviceAccount.createMany).toHaveBeenCalledTimes(1);
+      expect(tx.deviceAccount.createMany).toHaveBeenCalledWith({
+        data: accounts.map(account => ({ deviceId: mockDevice.id, ...account })),
+      });
+    });
+
+    it('skips deviceAccount.createMany when accounts list is empty', async () => {
+      const tx = {
+        device: { create: vi.fn().mockResolvedValue(mockDevice) },
+        deviceUser: { create: vi.fn().mockResolvedValue({ id: 'du-1' }) },
+        deviceAccount: { createMany: vi.fn() },
+      };
+      (prisma.$transaction as Mock).mockImplementation(fn => fn(tx));
+
+      await deviceRepository.createWithOwnerAndAccounts(
+        {
+          userId: 'user-456',
+          type: 'ledger',
+          label: 'My Ledger',
+          fingerprint: 'abc123def',
+          derivationPath: "m/84'/0'/0'",
+          xpub: 'xpub1',
+          modelId: null,
+        },
+        []
+      );
+
+      expect(tx.deviceAccount.createMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('mergeAccounts', () => {
+    it('returns empty array without opening a transaction when accounts list is empty', async () => {
+      const result = await deviceRepository.mergeAccounts('device-123', []);
+
+      expect(result).toEqual([]);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('bulk-inserts merged accounts in a single createManyAndReturn call', async () => {
+      const createdAccounts = [
+        { id: 'acc-1', deviceId: 'device-123', purpose: 'multisig', scriptType: 'native_segwit', derivationPath: "m/48'/0'/0'/2'", xpub: 'xpub2' },
+      ];
+      const tx = {
+        deviceAccount: { createManyAndReturn: vi.fn().mockResolvedValue(createdAccounts) },
+      };
+      (prisma.$transaction as Mock).mockImplementation(fn => fn(tx));
+
+      const accounts = [
+        { purpose: 'multisig', scriptType: 'native_segwit', derivationPath: "m/48'/0'/0'/2'", xpub: 'xpub2' },
+      ];
+
+      const result = await deviceRepository.mergeAccounts('device-123', accounts);
+
+      expect(result).toEqual(createdAccounts);
+      expect(tx.deviceAccount.createManyAndReturn).toHaveBeenCalledTimes(1);
+      expect(tx.deviceAccount.createManyAndReturn).toHaveBeenCalledWith({
+        data: [{ deviceId: 'device-123', ...accounts[0] }],
       });
     });
   });

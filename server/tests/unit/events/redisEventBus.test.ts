@@ -66,7 +66,6 @@ vi.mock('../../../src/utils/logger', () => ({
 
 import {
   RedisEventBus,
-  createRedisEventBus,
 } from '../../../src/events/redisEventBus';
 
 describe('RedisEventBus', () => {
@@ -565,7 +564,59 @@ describe('RedisEventBus', () => {
     expect(mockLogError).toHaveBeenCalledWith('Error in async event handler for transaction:confirmed', expect.any(Object));
   });
 
-  it('resets metrics and shuts down connections', async () => {
+  it('round-trips bigint fields over pmessage and ignores non-bigint objects', async () => {
+    const localHandler = vi.fn();
+    const remoteHandler = vi.fn();
+    bus.on('wallet:created' as any, localHandler);
+    bus.onRemote('wallet:created' as any, remoteHandler);
+
+    bus.emit('wallet:created' as any, {
+      walletId: 'w-bi',
+      positive: BigInt('9007199254740993'),
+      negative: BigInt('-42'),
+      nested: [{ amount: BigInt(100) }],
+      notBigIntInvalid: { __bigint: 'not-digits' },
+      notBigIntExtraKey: { __bigint: '123', extra: true },
+      nullable: null,
+    } as any);
+    await Promise.resolve();
+
+    const [, publishedPayload] = publisher.publish.mock.calls[0];
+    const peerPayload = (publishedPayload as string).replace(
+      `"instanceId":"${(bus as any).instanceId}"`,
+      '"instanceId":"peer-instance"'
+    );
+
+    localHandler.mockClear();
+    subscriber.emit('pmessage', '*', 'sanctuary:events:wallet:created', peerPayload);
+    await Promise.resolve();
+
+    const expected = {
+      walletId: 'w-bi',
+      positive: BigInt('9007199254740993'),
+      negative: BigInt('-42'),
+      nested: [{ amount: BigInt(100) }],
+      notBigIntInvalid: { __bigint: 'not-digits' },
+      notBigIntExtraKey: { __bigint: '123', extra: true },
+      nullable: null,
+    };
+    expect(localHandler).toHaveBeenCalledWith(expected);
+    expect(remoteHandler).toHaveBeenCalledWith(expected);
+  });
+
+  it('ignores primitive JSON payloads on pmessage', async () => {
+    const handler = vi.fn();
+    bus.on('wallet:synced' as any, handler);
+
+    subscriber.emit('pmessage', '*', 'sanctuary:events:wallet:synced', 'null');
+    await Promise.resolve();
+
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('resets metrics and shuts down connections including remoteEmitter listeners', async () => {
+    const remoteHandler = vi.fn();
+    bus.onRemote('wallet:synced' as any, remoteHandler);
     bus.emit('wallet:created' as any, { walletId: 'w1' } as any);
     expect(Object.keys(bus.getMetrics().emitted)).toContain('wallet:created');
 
@@ -576,6 +627,7 @@ describe('RedisEventBus', () => {
     expect(subscriber.punsubscribe).toHaveBeenCalled();
     expect(subscriber.quit).toHaveBeenCalled();
     expect(publisher.quit).toHaveBeenCalled();
+    expect((bus as any).remoteEmitter.listenerCount('wallet:synced')).toBe(0);
   });
 
   it('supports unsubscribe function from on()', async () => {
@@ -597,47 +649,5 @@ describe('RedisEventBus', () => {
     expect(mockLogError).toHaveBeenCalledWith('Failed to subscribe to event channels', {
       error: 'subscribe failed',
     });
-  });
-});
-
-describe('createRedisEventBus', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    redisInstances.length = 0;
-  });
-
-  it('creates and connects publisher + subscriber', async () => {
-    redisState.autoConnect = true;
-
-    const bus = await createRedisEventBus('redis://localhost:6379');
-
-    expect(bus).toBeInstanceOf(RedisEventBus);
-    expect(redisInstances).toHaveLength(2);
-    expect(redisInstances[0].url).toBe('redis://localhost:6379');
-    expect(redisInstances[1].url).toBe('redis://localhost:6379');
-  });
-
-  it('configures retry strategies for publisher and subscriber clients', async () => {
-    redisState.autoConnect = true;
-
-    const bus = await createRedisEventBus('redis://localhost:6379');
-
-    const publisherRetry = (redisInstances[0].options as any).retryStrategy as (times: number) => number;
-    const subscriberRetry = (redisInstances[1].options as any).retryStrategy as (times: number) => number;
-
-    expect(publisherRetry(2)).toBe(200);
-    expect(subscriberRetry(40)).toBe(3000);
-
-    await bus.shutdown();
-  });
-
-  it('rejects when redis connection emits error', async () => {
-    redisState.autoConnect = false;
-    const pending = createRedisEventBus('redis://localhost:6379');
-
-    expect(redisInstances).toHaveLength(2);
-    redisInstances[0].emit('error', new Error('connect failed'));
-
-    await expect(pending).rejects.toThrow('connect failed');
   });
 });

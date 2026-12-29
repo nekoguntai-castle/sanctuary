@@ -361,4 +361,102 @@ describe("LLM egress proxy config sync shared state", () => {
       expect(configPosts()).toHaveLength(1);
     });
   });
+
+  describe("S11 serialized config sync with generation guard", () => {
+    function withBootId(body: unknown, bootId: string) {
+      return {
+        ...okJson(body),
+        headers: new Headers({ "x-sanctuary-proxy-boot-id": bootId }),
+      };
+    }
+
+    it("prevents an in-flight ensureLlmProxyConfigured from overwriting a newer admin forceSyncConfig disable", async () => {
+      useRedis(true);
+      const { ensureLlmProxyConfigured, forceSyncConfig } = await import(
+        "../../../../src/services/ai/config"
+      );
+
+      let resolveStalePush!: (response: unknown) => void;
+      const stalePushResponse = new Promise((resolve) => {
+        resolveStalePush = resolve;
+      });
+
+      // First getAIConfig (for ensureLlmProxyConfigured) returns enabled config.
+      // Second getAIConfig (for forceSyncConfig) returns disabled config.
+      mocks.systemSettingFindMany
+        .mockResolvedValueOnce(configFor("model-enabled", true))
+        .mockResolvedValueOnce(configFor("model-enabled", false));
+
+      mocks.fetch
+        .mockImplementationOnce(() => stalePushResponse)
+        .mockResolvedValueOnce(withBootId({ success: true }, "boot-disable"));
+
+      const staleSyncPromise = ensureLlmProxyConfigured();
+      // Wait for ensureLlmProxyConfigured to start its POST /config fetch.
+      await vi.waitFor(() => expect(configPosts()).toHaveLength(1));
+
+      // Admin disables AI and calls forceSyncConfig while stale push is in flight.
+      const disablePromise = forceSyncConfig();
+
+      // Now let the stale enabled POST finish with an older boot ID.
+      resolveStalePush(withBootId({ success: true }, "boot-stale"));
+
+      const [readiness, disabledSynced] = await Promise.all([
+        staleSyncPromise,
+        disablePromise,
+      ]);
+
+      expect(readiness).toMatchObject({
+        ready: false,
+        reason: "provider_config_sync_failed",
+        syncResult: { success: false, reason: "config_superseded" },
+      });
+      expect(disabledSynced).toBe(true);
+
+      // Wire order: stale enabled push finished first, newer disabled push ran second.
+      const posts = configPosts();
+      expect(posts).toHaveLength(2);
+      expect(JSON.parse(String(posts[0][1].body))).toMatchObject({ enabled: true });
+      expect(JSON.parse(String(posts[1][1].body))).toMatchObject({ enabled: false, apiKey: "" });
+
+      // Redis marker reflects the newer disabled push's bootId, not the stale push.
+      const marker = JSON.parse(redis.store.get("ai:llm-egress-proxy:config-hash") ?? "{}");
+      expect(marker.bootId).toBe("boot-disable");
+    });
+
+    it("skips sending a stale push entirely when forceSyncConfig incremented the generation before enqueue", async () => {
+      useRedis(true);
+      const { ensureLlmProxyConfigured, forceSyncConfig } = await import(
+        "../../../../src/services/ai/config"
+      );
+
+      let resolveStaleConfigRead!: (settings: unknown) => void;
+      const staleConfigRead = new Promise((resolve) => {
+        resolveStaleConfigRead = resolve;
+      });
+
+      mocks.systemSettingFindMany
+        .mockImplementationOnce(() => staleConfigRead)
+        .mockResolvedValueOnce(configFor("model-enabled", false));
+      mocks.fetch.mockResolvedValue(withBootId({ success: true }, "boot-disable"));
+
+      const staleSyncPromise = ensureLlmProxyConfigured();
+      const disableSynced = await forceSyncConfig();
+      expect(disableSynced).toBe(true);
+      expect(configPosts()).toHaveLength(1);
+
+      // Stale ensureLlmProxyConfigured finishes reading old enabled settings.
+      resolveStaleConfigRead(configFor("model-enabled", true));
+      const readiness = await staleSyncPromise;
+
+      expect(readiness).toMatchObject({
+        ready: false,
+        reason: "provider_config_sync_failed",
+        syncResult: { success: false, reason: "config_superseded" },
+      });
+      // Stale enabled config was never POSTed after the disable!
+      expect(configPosts()).toHaveLength(1);
+      expect(JSON.parse(String(configPosts()[0][1].body))).toMatchObject({ enabled: false });
+    });
+  });
 });

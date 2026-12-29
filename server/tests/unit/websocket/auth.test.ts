@@ -333,6 +333,134 @@ describe('websocket auth', () => {
     expect(callbacks.sendToClient).not.toHaveBeenCalled();
   });
 
+  it('prevents concurrent auth messages for the same user from leaking expiry timers or double-tracking', async () => {
+    vi.useFakeTimers();
+    try {
+      const first = deferred<any>();
+      const second = deferred<any>();
+      mockResolveCurrentAccessTokenPayload
+        .mockImplementationOnce(() => first.promise)
+        .mockImplementationOnce(() => second.promise);
+
+      const client = createClient();
+      const callbacks = createCallbacks();
+      const p1 = handleAuthMessage(client, { token: 'token-1' }, callbacks);
+      const p2 = handleAuthMessage(client, { token: 'token-2' }, callbacks);
+
+      const nowSec = Math.floor(Date.now() / 1000);
+      first.resolve({
+        userId: 'user-1',
+        username: 'alice',
+        isAdmin: false,
+        sessionVersion: 0,
+        jti: 'jti-1',
+        exp: nowSec + 10,
+      });
+      await p1;
+      const firstTimer = client.authExpiryTimeout;
+
+      second.resolve({
+        userId: 'user-1',
+        username: 'alice',
+        isAdmin: false,
+        sessionVersion: 0,
+        jti: 'jti-2',
+        exp: nowSec + 20,
+      });
+      await p2;
+
+      expect(client.userId).toBe('user-1');
+      expect(client.authJti).toBe('jti-1');
+      expect(client.authExpiryTimeout).toBe(firstTimer);
+      expect(callbacks.trackUserConnection).toHaveBeenCalledTimes(1);
+      expect(callbacks.trackUserConnection).toHaveBeenCalledWith('user-1', client);
+      expect(callbacks.sendToClient).toHaveBeenNthCalledWith(1, client, {
+        type: 'authenticated',
+        data: { success: true, userId: 'user-1' },
+      });
+      expect(callbacks.sendToClient).toHaveBeenNthCalledWith(2, client, {
+        type: 'authenticated',
+        data: { success: true, userId: 'user-1', message: 'Already authenticated' },
+      });
+
+      clearTimeout(client.authExpiryTimeout);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('prevents concurrent auth messages for different users from stranding a connectionsPerUser slot', async () => {
+    const first = deferred<any>();
+    const second = deferred<any>();
+    mockResolveCurrentAccessTokenPayload
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementationOnce(() => second.promise);
+
+    const client = createClient();
+    const callbacks = createCallbacks();
+    const p1 = handleAuthMessage(client, { token: 'token-alice' }, callbacks);
+    const p2 = handleAuthMessage(client, { token: 'token-bob' }, callbacks);
+
+    const exp = Math.floor(Date.now() / 1000) + 60;
+    first.resolve({
+      userId: 'user-1',
+      username: 'alice',
+      isAdmin: false,
+      sessionVersion: 0,
+      jti: 'jti-alice',
+      exp,
+    });
+    await p1;
+
+    second.resolve({
+      userId: 'user-2',
+      username: 'bob',
+      isAdmin: false,
+      sessionVersion: 0,
+      jti: 'jti-bob',
+      exp,
+    });
+    await p2;
+
+    expect(client.userId).toBe('user-1');
+    expect(client.authJti).toBe('jti-alice');
+    expect(callbacks.trackUserConnection).toHaveBeenCalledTimes(1);
+    expect(callbacks.trackUserConnection).toHaveBeenCalledWith('user-1', client);
+    expect(callbacks.sendToClient).toHaveBeenLastCalledWith(client, {
+      type: 'authenticated',
+      data: { success: true, userId: 'user-1', message: 'Already authenticated' },
+    });
+
+    clearTimeout(client.authExpiryTimeout);
+  });
+
+  it('clears any pre-existing authExpiryTimeout before setting a new one', async () => {
+    vi.useFakeTimers();
+    try {
+      const staleFired = vi.fn();
+      const client = createClient();
+      client.authExpiryTimeout = setTimeout(staleFired, 500);
+      const callbacks = createCallbacks();
+
+      mockVerifyToken.mockResolvedValueOnce({
+        userId: 'user-1',
+        username: 'alice',
+        isAdmin: false,
+        sessionVersion: 0,
+        jti: 'fresh-jti',
+        exp: Math.floor(Date.now() / 1000) + 60,
+      });
+
+      await handleAuthMessage(client, { token: 'fresh-token' }, callbacks);
+      await vi.advanceTimersByTimeAsync(1000);
+
+      expect(staleFired).not.toHaveBeenCalled();
+      clearTimeout(client.authExpiryTimeout);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('closes an authenticated connection when its access token expires', async () => {
     vi.useFakeTimers();
     try {

@@ -4,6 +4,7 @@ import {
   type AgentAlert,
 } from '../generated/prisma/client';
 import { ACTIONABLE_DRAFT_STATUS_VALUES } from '@sanctuary/shared/constants/drafts';
+import { RESOLVED_APPROVAL_STATUSES } from './approvalStatuses';
 import type { WalletAgentWithDetails } from './agentRepository';
 import { liveTransactionSql } from './transactions/visibility';
 
@@ -214,6 +215,7 @@ export async function findDashboardRows(
       where: {
         agentId: { in: agentIds },
         status: { in: [...ACTIONABLE_DRAFT_STATUS_VALUES] },
+        approvalStatus: { notIn: [...RESOLVED_APPROVAL_STATUSES] },
         OR: [
           { expiresAt: null },
           { expiresAt: { gt: now } },

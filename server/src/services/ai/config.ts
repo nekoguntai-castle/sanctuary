@@ -107,6 +107,21 @@ let configSyncState: ConfigSyncState = {
   syncSuccess: false,
 };
 
+let configSyncGeneration = 0;
+let configSyncQueue: Promise<void> = Promise.resolve();
+
+function enqueueConfigSync<T>(operation: () => Promise<T>): Promise<T> {
+  const run = configSyncQueue.then(operation);
+  configSyncQueue = run.then(() => undefined);
+  return run;
+}
+
+const SUPERSEDED_CONFIG_SYNC_RESULT: ConfigSyncResult = {
+  success: false,
+  reason: "config_superseded",
+  error: "AI configuration changed during sync",
+};
+
 // Must match PROXY_BOOT_ID_HEADER in llm-egress-proxy/src/bootId.ts (the proxy
 // is network-isolated and shares no code with the server).
 const PROXY_BOOT_ID_HEADER = "x-sanctuary-proxy-boot-id";
@@ -388,6 +403,7 @@ export async function fetchLlmEgressProxy(
   const unconfigured = await isProxyUnconfiguredResponse(response);
 
   if (bootIdChanged || unconfigured) {
+    configSyncGeneration += 1;
     if (unconfigured) {
       configSyncState.syncSuccess = false;
     }
@@ -395,14 +411,16 @@ export async function fetchLlmEgressProxy(
   }
 
   if (unconfigured && !options?.skipConfigRetry && !isProxyConfigEndpoint(input)) {
+    const generation = configSyncGeneration;
     const aiConfig = await getAIConfig();
     if (aiConfig.enabled && aiConfig.endpoint && aiConfig.model) {
-      const syncResult = await syncConfigToLlmEgressProxyResult(aiConfig, true);
+      const syncResult = await syncConfigToLlmEgressProxyResult(aiConfig, true, generation);
       if (syncResult.success) {
         const retryResponse = await fetch(input, init);
         const retryBootChanged = observeProxyBootId(retryResponse);
         const retryUnconfigured = await isProxyUnconfiguredResponse(retryResponse);
         if (retryBootChanged || retryUnconfigured) {
+          configSyncGeneration += 1;
           if (retryUnconfigured) {
             configSyncState.syncSuccess = false;
           }
@@ -426,11 +444,30 @@ async function sharedMarkerAllowsCachedSync(currentHash: string): Promise<boolea
  * Sync configuration to LLM egress proxy
  * SECURITY: Only syncs when config actually changes (hash-based detection)
  * SECURITY: Requires LLM_EGRESS_PROXY_SECRET for authentication
+ *
+ * All pushes serialize through `configSyncQueue` and carry a monotonic
+ * generation token so an older in-flight push cannot overwrite a newer
+ * admin `forceSyncConfig()` disable in memory or Redis.
  */
 export async function syncConfigToLlmEgressProxyResult(
   config: AIConfig,
   force = false,
+  expectedGeneration = configSyncGeneration,
 ): Promise<ConfigSyncResult> {
+  return enqueueConfigSync(() =>
+    performConfigSync(config, force, expectedGeneration),
+  );
+}
+
+async function performConfigSync(
+  config: AIConfig,
+  force: boolean,
+  generation: number,
+): Promise<ConfigSyncResult> {
+  if (generation !== configSyncGeneration) {
+    return SUPERSEDED_CONFIG_SYNC_RESULT;
+  }
+
   const currentHash = hashConfig(config);
   const timeSinceLastSync = Date.now() - configSyncState.lastSyncTime;
 
@@ -468,6 +505,13 @@ export async function syncConfigToLlmEgressProxyResult(
       }),
       signal: AbortSignal.timeout(5000),
     });
+
+    // If a newer forceSyncConfig or invalidation arrived while this push was
+    // in flight, discard this stale response so it never overwrites newer
+    // sync state, proxy boot ID, or the shared Redis marker.
+    if (generation !== configSyncGeneration) {
+      return SUPERSEDED_CONFIG_SYNC_RESULT;
+    }
 
     // Before the state below is written, so a push to a new boot counts.
     const bootIdChanged = observeProxyBootId(response);
@@ -524,6 +568,7 @@ export async function ensureLlmProxyConfigured(
   signal?: AbortSignal,
 ): Promise<LlmProxyReadinessResult> {
   signal?.throwIfAborted();
+  const generation = configSyncGeneration;
   const config = await getAIConfig();
   signal?.throwIfAborted();
 
@@ -531,7 +576,7 @@ export async function ensureLlmProxyConfigured(
     return { ready: false, reason: "provider_not_configured" };
   }
 
-  const syncResult = await syncConfigToLlmEgressProxyResult(config);
+  const syncResult = await syncConfigToLlmEgressProxyResult(config, false, generation);
   signal?.throwIfAborted();
   if (!syncResult.success) {
     return {
@@ -550,8 +595,12 @@ export async function ensureLlmProxyConfigured(
  * reaches the shared proxy at once and clears the credential it held.
  */
 export async function forceSyncConfig(): Promise<boolean> {
-  const config = await getAIConfig();
-  return syncConfigToLlmEgressProxy(proxyConfigFor(config), true);
+  const generation = ++configSyncGeneration;
+  const result = await enqueueConfigSync(async () => {
+    const config = await getAIConfig();
+    return performConfigSync(proxyConfigFor(config), true, generation);
+  });
+  return result.success;
 }
 
 /**

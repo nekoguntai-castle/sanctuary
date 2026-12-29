@@ -6,7 +6,14 @@
  */
 
 import prisma from '../models/prisma';
-import type { MobilePermission, Prisma } from '../generated/prisma/client';
+import { Prisma, type MobilePermission } from '../generated/prisma/client';
+
+function toNullableJsonInput(
+  value: Record<string, boolean> | null | undefined
+): Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput | undefined {
+  if (value === null) return Prisma.DbNull;
+  return value;
+}
 
 /**
  * Mobile permission capability fields (boolean flags)
@@ -45,7 +52,7 @@ export interface CreateMobilePermissionInput {
   canDeleteWallet?: boolean;
   canApproveTransaction?: boolean;
   canManagePolicies?: boolean;
-  ownerMaxPermissions?: Record<string, boolean>;
+  ownerMaxPermissions?: Record<string, boolean> | null;
   lastModifiedBy?: string;
 }
 
@@ -207,7 +214,7 @@ export async function create(input: CreateMobilePermissionInput): Promise<Mobile
       canDeleteWallet: input.canDeleteWallet,
       canApproveTransaction: input.canApproveTransaction,
       canManagePolicies: input.canManagePolicies,
-      ownerMaxPermissions: input.ownerMaxPermissions as Prisma.InputJsonValue,
+      ownerMaxPermissions: toNullableJsonInput(input.ownerMaxPermissions),
       lastModifiedBy: input.lastModifiedBy,
     },
   });
@@ -258,7 +265,7 @@ export async function upsert(
     },
     update: {
       ...input,
-      ownerMaxPermissions: input.ownerMaxPermissions as Prisma.InputJsonValue,
+      ownerMaxPermissions: toNullableJsonInput(input.ownerMaxPermissions),
     },
     create: {
       walletId,
@@ -269,7 +276,7 @@ export async function upsert(
       canApproveTransaction: true,
       canManagePolicies: true,
       ...input,
-      ownerMaxPermissions: input.ownerMaxPermissions as Prisma.InputJsonValue,
+      ownerMaxPermissions: toNullableJsonInput(input.ownerMaxPermissions),
     },
   });
 }
@@ -285,7 +292,7 @@ export async function updateById(
     where: { id },
     data: {
       ...input,
-      ownerMaxPermissions: input.ownerMaxPermissions as Prisma.InputJsonValue,
+      ownerMaxPermissions: toNullableJsonInput(input.ownerMaxPermissions),
     },
   });
 }
@@ -304,7 +311,7 @@ export async function updateByWalletAndUser(
     },
     data: {
       ...input,
-      ownerMaxPermissions: input.ownerMaxPermissions as Prisma.InputJsonValue,
+      ownerMaxPermissions: toNullableJsonInput(input.ownerMaxPermissions),
     },
   });
 }

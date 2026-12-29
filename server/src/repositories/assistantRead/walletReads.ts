@@ -1,6 +1,7 @@
 import type { Prisma } from '../../generated/prisma/client';
 import prisma from '../../models/prisma';
 import { buildWalletAccessWhere } from '../accessControl';
+import { ACTIONABLE_DRAFT_WHERE } from '../draftRepository';
 import { PENDING_TRANSACTION_WHERE } from '../transactions/confirmationState';
 import { LIVE_TRANSACTION_WHERE } from '../transactions/visibility';
 
@@ -74,7 +75,7 @@ export async function getDashboardSummary(userId: string, options: DashboardSumm
         select: {
           addresses: true,
           devices: true,
-          draftTransactions: true,
+          draftTransactions: { where: ACTIONABLE_DRAFT_WHERE },
         },
       },
     },
@@ -140,7 +141,7 @@ export async function findWalletDetailSummary(walletId: string, userId: string) 
           addresses: true,
           transactions: { where: LIVE_TRANSACTION_WHERE },
           utxos: true,
-          draftTransactions: true,
+          draftTransactions: { where: ACTIONABLE_DRAFT_WHERE },
           vaultPolicies: true,
         },
       },

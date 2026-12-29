@@ -24,7 +24,7 @@
  * ## Usage
  *
  * ```typescript
- * const redisEventBus = await createRedisEventBus('redis://localhost:6379');
+ * const redisEventBus = new RedisEventBus(publisher, subscriber);
  *
  * // Subscribe (receives events from all instances)
  * redisEventBus.on('wallet:synced', (data) => {
@@ -36,11 +36,10 @@
  * ```
  */
 
-import Redis from 'ioredis';
+import type Redis from 'ioredis';
 import { EventEmitter } from 'events';
 import { createLogger } from '../utils/logger';
 import { getErrorMessage } from '../utils/errors';
-import { safeJsonParseUntyped } from '../utils/safeJson';
 import type { EventName, EventTypes, EventHandler } from './eventBus';
 import type { ResyncHandler } from './types';
 
@@ -50,6 +49,39 @@ const log = createLogger('INFRA:REDIS_EVENT_BUS');
 
 const CHANNEL_PREFIX = 'sanctuary:events:';
 const CHANNEL_PATTERN = `${CHANNEL_PREFIX}*`;
+const BIGINT_STRING_PATTERN = /^-?\d+$/;
+
+function bigintReplacer(_key: string, value: unknown): unknown {
+  return typeof value === 'bigint' ? { __bigint: value.toString() } : value;
+}
+
+function bigintReviver(_key: string, value: unknown): unknown {
+  if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+    const keys = Object.keys(value);
+    if (keys.length === 1 && keys[0] === '__bigint') {
+      const raw = (value as { __bigint: unknown }).__bigint;
+      if (typeof raw === 'string' && BIGINT_STRING_PATTERN.test(raw)) {
+        return BigInt(raw);
+      }
+    }
+  }
+  return value;
+}
+
+function parseEventEnvelope(message: string): EventEnvelope | null {
+  try {
+    const parsed: unknown = JSON.parse(message, bigintReviver);
+    if (!parsed || typeof parsed !== 'object') {
+      return null;
+    }
+    return parsed as EventEnvelope;
+  } catch (error) {
+    log.warn('Failed to parse distributed event JSON', {
+      error: getErrorMessage(error, 'Unknown error'),
+    });
+    return null;
+  }
+}
 
 /**
  * Redis pub/sub is at-most-once: a message published while a subscriber is
@@ -122,7 +154,7 @@ export class RedisEventBus {
 
     this.subscriber.on('pmessage', (_pattern, channel, message) => {
       try {
-        const envelope = safeJsonParseUntyped<EventEnvelope | null>(message, null, 'distributed event');
+        const envelope = parseEventEnvelope(message);
         if (!envelope) {
           return;
         }
@@ -334,13 +366,13 @@ export class RedisEventBus {
     // Broadcast to other instances via Redis
     const envelope: EventEnvelope = {
       event,
-      data: this.serializeData(data),
+      data,
       instanceId: this.instanceId,
       timestamp: Date.now(),
     };
 
     const channel = `${CHANNEL_PREFIX}${event}`;
-    this.publisher.publish(channel, JSON.stringify(envelope)).catch((error) => {
+    this.publisher.publish(channel, JSON.stringify(envelope, bigintReplacer)).catch((error) => {
       log.error('Failed to publish event to Redis', { event, error: getErrorMessage(error) });
       this.announceResyncAfterPublishFailure();
     });
@@ -367,31 +399,20 @@ export class RedisEventBus {
     // Broadcast to other instances
     const envelope: EventEnvelope = {
       event,
-      data: this.serializeData(data),
+      data,
       instanceId: this.instanceId,
       timestamp: Date.now(),
     };
 
     const channel = `${CHANNEL_PREFIX}${event}`;
     try {
-      await this.publisher.publish(channel, JSON.stringify(envelope));
+      await this.publisher.publish(channel, JSON.stringify(envelope, bigintReplacer));
     } catch (error) {
       this.announceResyncAfterPublishFailure();
       throw error;
     }
 
     log.debug(`Async event emitted: ${event}`, { data });
-  }
-
-  /**
-   * Serialize data for Redis transport (handle BigInt)
-   */
-  private serializeData(data: unknown): unknown {
-    return JSON.parse(
-      JSON.stringify(data, (_key, value) =>
-        typeof value === 'bigint' ? { __bigint: value.toString() } : value
-      )
-    );
   }
 
   /**
@@ -466,40 +487,6 @@ export class RedisEventBus {
     await this.publisher.quit();
 
     this.localEmitter.removeAllListeners();
+    this.remoteEmitter.removeAllListeners();
   }
-}
-
-/**
- * Create a Redis-backed event bus
- */
-export async function createRedisEventBus(url: string): Promise<RedisEventBus> {
-  const publisher = new Redis(url, {
-    maxRetriesPerRequest: 3,
-    retryStrategy(times) {
-      return Math.min(times * 100, 3000);
-    },
-  });
-
-  const subscriber = new Redis(url, {
-    maxRetriesPerRequest: 3,
-    retryStrategy(times) {
-      return Math.min(times * 100, 3000);
-    },
-  });
-
-  // Wait for both connections
-  await Promise.all([
-    new Promise<void>((resolve, reject) => {
-      publisher.once('connect', resolve);
-      publisher.once('error', reject);
-    }),
-    new Promise<void>((resolve, reject) => {
-      subscriber.once('connect', resolve);
-      subscriber.once('error', reject);
-    }),
-  ]);
-
-  log.info('Redis event bus connected', { url: url.replace(/\/\/.*@/, '//<credentials>@') });
-
-  return new RedisEventBus(publisher, subscriber);
 }

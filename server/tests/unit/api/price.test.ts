@@ -55,6 +55,15 @@ describe("Price API public routes", () => {
       expect(mockPriceService.getPrice).toHaveBeenCalledWith("USD", true);
     });
 
+    it("should return 400 for repeated currency parameters", async () => {
+      const response = await request(app).get(
+        "/api/v1/price?currency=USD&currency=EUR",
+      );
+
+      expect(response.status).toBe(400);
+      expect(mockPriceService.getPrice).not.toHaveBeenCalled();
+    });
+
     it("should return 500 on error", async () => {
       mockPriceService.getPrice.mockRejectedValue(
         new Error("Provider unavailable"),
@@ -199,6 +208,24 @@ describe("Price API public routes", () => {
         "kraken",
         "EUR",
       );
+    });
+
+    it("should return 400 for repeated currency parameters", async () => {
+      const response = await request(app).get(
+        "/api/v1/price/from/kraken?currency=USD&currency=EUR",
+      );
+
+      expect(response.status).toBe(400);
+      expect(mockPriceService.getPriceFrom).not.toHaveBeenCalled();
+    });
+
+    it("should return 400 for repeated date parameters on /historical", async () => {
+      const response = await request(app).get(
+        "/api/v1/price/historical?date=2024-01-01&date=2024-01-02",
+      );
+
+      expect(response.status).toBe(400);
+      expect(mockPriceService.getHistoricalPrice).not.toHaveBeenCalled();
     });
 
     it("should return 500 on invalid provider", async () => {

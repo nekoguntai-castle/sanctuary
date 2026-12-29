@@ -1,11 +1,6 @@
 import prisma, { type PrismaTxClient } from '../../models/prisma';
 import { Prisma, type Transaction } from '../../generated/prisma/client';
 import type { NetworkType } from '@sanctuary/shared/constants/bitcoin';
-import type {
-  TransactionPaginationOptions,
-  TransactionPaginatedResult,
-  TransactionCursor,
-} from '../types';
 import {
   LIVE_TRANSACTION_WHERE,
   liveTransactionSql,
@@ -186,81 +181,6 @@ export async function countByWalletId(walletId: string): Promise<number> {
   return prisma.transaction.count({
     where: { walletId, ...LIVE_TRANSACTION_WHERE },
   });
-}
-
-export async function findByWalletIdPaginated(
-  walletId: string,
-  options: TransactionPaginationOptions = {}
-): Promise<TransactionPaginatedResult> {
-  const { limit = 50, cursor, direction = 'forward', includeCount = false } = options;
-  const take = Math.min(limit, 200) + 1;
-
-  let cursorCondition: Prisma.TransactionWhereInput = {};
-  if (cursor) {
-    if (direction === 'forward') {
-      cursorCondition = {
-        OR: [
-          { blockTime: { lt: cursor.blockTime } },
-          {
-            blockTime: cursor.blockTime,
-            id: { lt: cursor.id },
-          },
-        ],
-      };
-    } else {
-      cursorCondition = {
-        OR: [
-          { blockTime: { gt: cursor.blockTime } },
-          {
-            blockTime: cursor.blockTime,
-            id: { gt: cursor.id },
-          },
-        ],
-      };
-    }
-  }
-
-  const [transactions, totalCount] = await Promise.all([
-    prisma.transaction.findMany({
-      where: {
-        walletId,
-        ...LIVE_TRANSACTION_WHERE,
-        ...cursorCondition,
-      },
-      take,
-      orderBy: direction === 'forward'
-        ? [{ blockTime: 'desc' }, { id: 'desc' }]
-        : [{ blockTime: 'asc' }, { id: 'asc' }],
-    }),
-    includeCount
-      ? prisma.transaction.count({ where: { walletId, ...LIVE_TRANSACTION_WHERE } })
-      : Promise.resolve(undefined),
-  ]);
-
-  const hasMore = transactions.length > limit;
-  const items = transactions.slice(0, limit);
-
-  if (direction === 'backward') {
-    items.reverse();
-  }
-
-  let nextCursor: TransactionCursor | null = null;
-  if (hasMore && items.length > 0) {
-    const lastItem = items[items.length - 1];
-    if (lastItem.blockTime) {
-      nextCursor = {
-        blockTime: lastItem.blockTime,
-        id: lastItem.id,
-      };
-    }
-  }
-
-  return {
-    items,
-    nextCursor,
-    hasMore,
-    ...(totalCount !== undefined ? { totalCount } : {}),
-  };
 }
 
 type FindByTxidOptions = Pick<Prisma.TransactionFindUniqueArgs, 'select' | 'include'>;
@@ -529,13 +449,15 @@ export async function findByWalletIdWithDetails(
   walletId: string,
   options?: FindByWalletIdWithDetailsOptions
 ) {
-  return prisma.transaction.findMany({
+  const query: Prisma.TransactionFindManyArgs = {
     where: withLiveTransactionWhere(options?.where ?? {}, { walletId }),
-    include: options?.include,
     orderBy: options?.orderBy ?? { blockTime: 'desc' },
     take: options?.take,
     skip: options?.skip,
-  });
+  };
+  if (options?.select) query.select = options.select;
+  else if (options?.include) query.include = options.include;
+  return prisma.transaction.findMany(query);
 }
 
 export async function findByWalletIdsWithDetails(

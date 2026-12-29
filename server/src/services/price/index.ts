@@ -388,14 +388,14 @@ class PriceService {
       change24h,
     };
 
-    // Cache the result (prefer source with change24h data)
-    if (results.length > 0) {
-      const sourceToCache = change24hSource || results[0];
-      if (change24h !== undefined && !sourceToCache.change24h) {
-        sourceToCache.change24h = change24h;
-      }
-      await this.setCacheEntry(cacheKey, sourceToCache, this.cacheDurationSec);
-    }
+    // Cache the aggregated median (preserving change24h metadata from a provider that supplied it)
+    const sourceToCache = change24hSource || results[0];
+    const entryToCache: PriceData = {
+      ...sourceToCache,
+      price: median,
+      change24h,
+    };
+    await this.setCacheEntry(cacheKey, entryToCache, this.cacheDurationSec);
 
     return aggregated;
   }
@@ -819,14 +819,11 @@ class PriceService {
     currency: string = "USD",
   ): Promise<PriceProviderTestResult[]> {
     await this.ensureInitialized();
-    const results: PriceProviderTestResult[] = [];
     const diagnostics = await this.getProviderDiagnostics();
 
-    for (const provider of diagnostics) {
-      results.push(await this.testProvider(provider.name, currency));
-    }
-
-    return results;
+    return Promise.all(
+      diagnostics.map((provider) => this.testProvider(provider.name, currency)),
+    );
   }
 
   /**

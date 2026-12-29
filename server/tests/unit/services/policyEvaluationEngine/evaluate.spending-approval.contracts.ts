@@ -134,7 +134,7 @@ export function registerPolicyEvaluateSpendingApprovalTests(context: PolicyEvalu
           }),
         ]);
 
-        mockPolicyRepo.findOrCreateUsageWindow.mockResolvedValue({
+        mockPolicyRepo.findUsageWindow.mockResolvedValue({
           id: 'w1',
           totalSpent: BigInt(4_500_000),
           txCount: 3,
@@ -161,7 +161,7 @@ export function registerPolicyEvaluateSpendingApprovalTests(context: PolicyEvalu
           }),
         ]);
 
-        mockPolicyRepo.findOrCreateUsageWindow.mockResolvedValue({
+        mockPolicyRepo.findUsageWindow.mockResolvedValue({
           id: 'w1',
           totalSpent: BigInt(1_000_000),
           txCount: 1,
@@ -191,7 +191,7 @@ export function registerPolicyEvaluateSpendingApprovalTests(context: PolicyEvalu
           }),
         ]);
 
-        mockPolicyRepo.findOrCreateUsageWindow.mockResolvedValue({
+        mockPolicyRepo.findUsageWindow.mockResolvedValue({
           id: 'w1',
           totalSpent: BigInt(9_500_000),
           txCount: 5,
@@ -219,7 +219,7 @@ export function registerPolicyEvaluateSpendingApprovalTests(context: PolicyEvalu
           }),
         ]);
 
-        mockPolicyRepo.findOrCreateUsageWindow.mockResolvedValue({
+        mockPolicyRepo.findUsageWindow.mockResolvedValue({
           id: 'w1',
           totalSpent: BigInt(2_000_000),
           txCount: 2,
@@ -249,7 +249,7 @@ export function registerPolicyEvaluateSpendingApprovalTests(context: PolicyEvalu
           }),
         ]);
 
-        mockPolicyRepo.findOrCreateUsageWindow.mockResolvedValue({
+        mockPolicyRepo.findUsageWindow.mockResolvedValue({
           id: 'w1',
           totalSpent: BigInt(49_500_000),
           txCount: 10,
@@ -276,7 +276,7 @@ export function registerPolicyEvaluateSpendingApprovalTests(context: PolicyEvalu
           }),
         ]);
 
-        mockPolicyRepo.findOrCreateUsageWindow.mockResolvedValue({
+        mockPolicyRepo.findUsageWindow.mockResolvedValue({
           id: 'w1',
           totalSpent: BigInt(5_000_000),
           txCount: 2,
@@ -312,7 +312,7 @@ export function registerPolicyEvaluateSpendingApprovalTests(context: PolicyEvalu
           }),
         ]);
 
-        mockPolicyRepo.findOrCreateUsageWindow.mockResolvedValue({
+        mockPolicyRepo.findUsageWindow.mockResolvedValue({
           id: 'w1',
           totalSpent: BigInt(0),
           txCount: 0,
@@ -329,7 +329,7 @@ export function registerPolicyEvaluateSpendingApprovalTests(context: PolicyEvalu
         expect(result.limits?.weekly).toBeDefined();
         expect(result.limits?.monthly).toBeDefined();
         // findOrCreateUsageWindow called 3 times (daily, weekly, monthly)
-        expect(mockPolicyRepo.findOrCreateUsageWindow).toHaveBeenCalledTimes(3);
+        expect(mockPolicyRepo.findUsageWindow).toHaveBeenCalledTimes(3);
       });
 
       it('uses per_user scope when configured for spending_limit evaluation', async () => {
@@ -343,7 +343,7 @@ export function registerPolicyEvaluateSpendingApprovalTests(context: PolicyEvalu
           }),
         ]);
 
-        mockPolicyRepo.findOrCreateUsageWindow.mockResolvedValue({
+        mockPolicyRepo.findUsageWindow.mockResolvedValue({
           id: 'w1',
           totalSpent: BigInt(0),
           txCount: 0,
@@ -354,7 +354,7 @@ export function registerPolicyEvaluateSpendingApprovalTests(context: PolicyEvalu
           amount: BigInt(100),
         });
 
-        expect(mockPolicyRepo.findOrCreateUsageWindow).toHaveBeenCalledWith(
+        expect(mockPolicyRepo.findUsageWindow).toHaveBeenCalledWith(
           expect.objectContaining({ userId }),
         );
       });
@@ -370,7 +370,7 @@ export function registerPolicyEvaluateSpendingApprovalTests(context: PolicyEvalu
           }),
         ]);
 
-        mockPolicyRepo.findOrCreateUsageWindow.mockResolvedValue({
+        mockPolicyRepo.findUsageWindow.mockResolvedValue({
           id: 'w1',
           totalSpent: BigInt(0),
           txCount: 0,
@@ -381,7 +381,7 @@ export function registerPolicyEvaluateSpendingApprovalTests(context: PolicyEvalu
           amount: BigInt(100),
         });
 
-        expect(mockPolicyRepo.findOrCreateUsageWindow).toHaveBeenCalledWith(
+        expect(mockPolicyRepo.findUsageWindow).toHaveBeenCalledWith(
           expect.objectContaining({ userId: undefined }),
         );
       });
@@ -398,7 +398,7 @@ export function registerPolicyEvaluateSpendingApprovalTests(context: PolicyEvalu
         ]);
 
         // totalSpent already exceeds limit
-        mockPolicyRepo.findOrCreateUsageWindow.mockResolvedValue({
+        mockPolicyRepo.findUsageWindow.mockResolvedValue({
           id: 'w1',
           totalSpent: BigInt(1_500_000),
           txCount: 3,
@@ -680,7 +680,7 @@ export function registerPolicyEvaluateSpendingApprovalTests(context: PolicyEvalu
         // a 1,000,000 daily cap). An equal-amount bump adds nothing
         // incremental and must not be blocked, even though used + the full
         // amount would exceed the cap.
-        mockPolicyRepo.findOrCreateUsageWindow.mockResolvedValue({
+        mockPolicyRepo.findUsageWindow.mockResolvedValue({
           id: 'w1',
           totalSpent: BigInt(600_000),
           txCount: 1,
@@ -707,7 +707,7 @@ export function registerPolicyEvaluateSpendingApprovalTests(context: PolicyEvalu
           }),
         ]);
 
-        mockPolicyRepo.findOrCreateUsageWindow.mockResolvedValue({
+        mockPolicyRepo.findUsageWindow.mockResolvedValue({
           id: 'w1',
           totalSpent: BigInt(500_000),
           txCount: 1,
@@ -737,7 +737,7 @@ export function registerPolicyEvaluateSpendingApprovalTests(context: PolicyEvalu
         // The window is already at its limit; a fresh transaction would be
         // blocked, but a verified bump is the same logical transaction and
         // must not be — and must not even read the window.
-        mockPolicyRepo.findOrCreateUsageWindow.mockResolvedValue({
+        mockPolicyRepo.findUsageWindow.mockResolvedValue({
           id: 'w1',
           totalSpent: BigInt(0),
           txCount: 1,
@@ -752,7 +752,7 @@ export function registerPolicyEvaluateSpendingApprovalTests(context: PolicyEvalu
 
         expect(result.allowed).toBe(true);
         expect(result.triggered).toHaveLength(0);
-        expect(mockPolicyRepo.findOrCreateUsageWindow).not.toHaveBeenCalled();
+        expect(mockPolicyRepo.findUsageWindow).not.toHaveBeenCalled();
       });
     });
 }

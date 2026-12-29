@@ -27,6 +27,7 @@ vi.mock('../../../src/models/prisma', () => ({
 }));
 
 import prisma from '../../../src/models/prisma';
+import { Prisma } from '../../../src/generated/prisma/client';
 import { mobilePermissionRepository } from '../../../src/repositories/mobilePermissionRepository';
 
 describe('Mobile Permission Repository', () => {
@@ -311,6 +312,47 @@ describe('Mobile Permission Repository', () => {
       });
 
       expect(result.ownerMaxPermissions).toEqual({ canBroadcast: false });
+    });
+
+    it('maps explicit ownerMaxPermissions: null to Prisma.DbNull on create, upsert, updateById, and updateByWalletAndUser', async () => {
+      (prisma.mobilePermission.create as Mock).mockResolvedValue(mockPermission);
+      (prisma.mobilePermission.upsert as Mock).mockResolvedValue(mockPermission);
+      (prisma.mobilePermission.update as Mock).mockResolvedValue(mockPermission);
+
+      await mobilePermissionRepository.create({
+        walletId: 'wallet-456',
+        userId: 'user-789',
+        ownerMaxPermissions: null,
+      });
+      expect(prisma.mobilePermission.create).toHaveBeenLastCalledWith({
+        data: expect.objectContaining({ ownerMaxPermissions: Prisma.DbNull }),
+      });
+
+      await mobilePermissionRepository.upsert('wallet-456', 'user-789', {
+        ownerMaxPermissions: null,
+      });
+      expect(prisma.mobilePermission.upsert).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          update: expect.objectContaining({ ownerMaxPermissions: Prisma.DbNull }),
+          create: expect.objectContaining({ ownerMaxPermissions: Prisma.DbNull }),
+        })
+      );
+
+      await mobilePermissionRepository.updateById('perm-123', {
+        ownerMaxPermissions: null,
+      });
+      expect(prisma.mobilePermission.update).toHaveBeenLastCalledWith({
+        where: { id: 'perm-123' },
+        data: expect.objectContaining({ ownerMaxPermissions: Prisma.DbNull }),
+      });
+
+      await mobilePermissionRepository.updateByWalletAndUser('wallet-456', 'user-789', {
+        ownerMaxPermissions: null,
+      });
+      expect(prisma.mobilePermission.update).toHaveBeenLastCalledWith({
+        where: { walletId_userId: { walletId: 'wallet-456', userId: 'user-789' } },
+        data: expect.objectContaining({ ownerMaxPermissions: Prisma.DbNull }),
+      });
     });
 
     it('forwards policy capability fields supported by the permission schema', async () => {

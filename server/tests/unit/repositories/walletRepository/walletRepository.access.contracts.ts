@@ -292,4 +292,31 @@ export const registerWalletRepositoryAccessContracts = () => {
       });
     });
   });
+
+  describe('findAccessibleWalletIds', () => {
+    it('returns an empty array without querying when walletIds is empty', async () => {
+      const result = await walletRepository.findAccessibleWalletIds(mockUserId, []);
+
+      expect(result).toEqual([]);
+      expect(prisma.wallet.findMany).not.toHaveBeenCalled();
+    });
+
+    it('returns accessible wallet IDs in a single query', async () => {
+      (prisma.wallet.findMany as Mock).mockResolvedValue([{ id: 'wallet-1' }]);
+
+      const result = await walletRepository.findAccessibleWalletIds(mockUserId, ['wallet-1', 'wallet-2']);
+
+      expect(result).toEqual(['wallet-1']);
+      expect(prisma.wallet.findMany).toHaveBeenCalledWith({
+        where: {
+          id: { in: ['wallet-1', 'wallet-2'] },
+          OR: [
+            { users: { some: { userId: mockUserId } } },
+            { group: { members: { some: { userId: mockUserId } } } },
+          ],
+        },
+        select: { id: true },
+      });
+    });
+  });
 };

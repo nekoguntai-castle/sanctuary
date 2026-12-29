@@ -72,10 +72,21 @@ describe('webhook endpoint policy', () => {
       .resolves.toMatchObject({ resolvedAddresses: ['10.1.2.3'] });
   });
 
-  it('ignores malformed CIDR allowlist entries', async () => {
-    process.env.WEBHOOK_ALLOWED_CIDRS = 'not-an-ip/24,999.168.0.0/24,192.168.0/24,192.168.0.0/not-a-prefix,192.168.0.0/33';
+  it('ignores malformed CIDR allowlist entries including empty prefix, empty octets, and extra slashes', async () => {
+    process.env.WEBHOOK_ALLOWED_CIDRS = [
+      'not-an-ip/24',
+      '999.168.0.0/24',
+      '192.168.0/24',
+      '192.168.0.0/not-a-prefix',
+      '192.168.0.0/33',
+      '10.0.0.0/',
+      '10..0.1/32',
+      '10.0.0.0/8/1',
+    ].join(',');
 
     await expect(validateWebhookEndpointUrl('https://192.168.5.10/hook'))
+      .rejects.toThrow('blocked network');
+    await expect(validateWebhookEndpointUrl('https://10.0.0.1/hook'))
       .rejects.toThrow('blocked network');
   });
 

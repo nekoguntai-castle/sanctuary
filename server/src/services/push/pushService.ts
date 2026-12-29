@@ -147,18 +147,17 @@ class PushService {
   }
 
   /**
-   * Send a push notification to all devices registered to a user
-   *
-   * @param userId - The user ID to send notifications to
-   * @param message - The notification content
+   * Send a push notification to a pre-fetched list of devices for a user.
+   * Returns IDs of devices removed due to invalid tokens.
    */
-  async sendToUser(userId: string, message: PushMessage): Promise<void> {
-    await this.ensureInitialized();
-
-    const devices = await pushDeviceRepository.findByUserId(userId);
-
+  private async sendToDevices(
+    userId: string,
+    devices: Awaited<ReturnType<typeof pushDeviceRepository.findByUserId>>,
+    message: PushMessage,
+  ): Promise<Set<string>> {
+    const removedDeviceIds = new Set<string>();
     if (devices.length === 0) {
-      return;
+      return removedDeviceIds;
     }
 
     for (const device of devices) {
@@ -186,6 +185,7 @@ class PushService {
           (result.error && isInvalidTokenError(new Error(result.error)))
         ) {
           await this.removeInvalidDevice(device, userId);
+          removedDeviceIds.add(device.id);
         } else {
           // Provider resolved without throwing but did not succeed, and it
           // is not an invalid-token result: record it the same way a thrown
@@ -208,6 +208,7 @@ class PushService {
         // Remove invalid tokens
         if (isInvalidTokenError(err)) {
           await this.removeInvalidDevice(device, userId);
+          removedDeviceIds.add(device.id);
         } else {
           // Record non-token-related failures in dead letter queue
           await recordPushFailure(userId, device.token, errorMsg, 1, {
@@ -217,6 +218,21 @@ class PushService {
         }
       }
     }
+
+    return removedDeviceIds;
+  }
+
+  /**
+   * Send a push notification to all devices registered to a user
+   *
+   * @param userId - The user ID to send notifications to
+   * @param message - The notification content
+   */
+  async sendToUser(userId: string, message: PushMessage): Promise<void> {
+    await this.ensureInitialized();
+
+    const devices = await pushDeviceRepository.findByUserId(userId);
+    await this.sendToDevices(userId, devices, message);
   }
 
   /**
@@ -366,16 +382,24 @@ class PushService {
     // Skip if user has no push devices registered (count already fetched)
     if (user._count.pushDevices === 0) return false;
 
-    // Send notification for each transaction that matches user's preferences.
-    // Returns true when at least one send was issued (not that it was delivered).
-    let dispatched = false;
-    for (const tx of transactions) {
-      if (isWalletTransactionNotificationEnabled(user.preferences, walletId, tx.type)) {
-        await this.sendToUser(user.id, buildTransactionPushMessage(wallet, tx));
-        dispatched = true;
+    const eligibleTransactions = transactions.filter((tx) =>
+      isWalletTransactionNotificationEnabled(user.preferences, walletId, tx.type),
+    );
+    if (eligibleTransactions.length === 0) return false;
+
+    // Fetch devices once per user instead of re-querying for every transaction.
+    let devices = await pushDeviceRepository.findByUserId(user.id);
+    for (const tx of eligibleTransactions) {
+      const removedIds = await this.sendToDevices(
+        user.id,
+        devices,
+        buildTransactionPushMessage(wallet, tx),
+      );
+      if (removedIds.size > 0) {
+        devices = devices.filter((device) => !removedIds.has(device.id));
       }
     }
-    return dispatched;
+    return true;
   }
 
   /**

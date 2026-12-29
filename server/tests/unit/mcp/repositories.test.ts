@@ -14,7 +14,7 @@ const prisma = vi.hoisted(() => ({
   wallet: { findMany: vi.fn(), findFirst: vi.fn() },
   uTXO: { aggregate: vi.fn(), groupBy: vi.fn(), findMany: vi.fn() },
   transaction: { findMany: vi.fn(), findFirst: vi.fn(), aggregate: vi.fn(), groupBy: vi.fn() },
-  address: { count: vi.fn(), findMany: vi.fn(), findFirst: vi.fn() },
+  address: { count: vi.fn(), groupBy: vi.fn(), findMany: vi.fn(), findFirst: vi.fn() },
   draftTransaction: { count: vi.fn() },
   systemSetting: { findUnique: vi.fn() },
   $queryRaw: vi.fn(),
@@ -117,10 +117,15 @@ describe('MCP repositories', () => {
     await readRepository.findWalletTransactions('wallet-1', { limit: 20, offset: 5 });
     expect(prisma.transaction.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { walletId: 'wallet-1', rbfStatus: { not: 'replaced' } },
-      include: { transactionLabels: { include: { label: true } } },
+      select: expect.objectContaining({
+        id: true,
+        txid: true,
+        transactionLabels: { include: { label: true } },
+      }),
       take: 20,
       skip: 5,
     }));
+    expect((prisma.transaction.findMany as ReturnType<typeof vi.fn>).mock.calls[0][0].select).not.toHaveProperty('rawTx');
 
     await readRepository.findWalletTransactionDetail('wallet-1', 'txid');
     expect(prisma.transaction.findFirst).toHaveBeenCalledWith(expect.objectContaining({
@@ -157,13 +162,16 @@ describe('MCP repositories', () => {
     });
 
     await readRepository.countDrafts('wallet-1');
-    expect(prisma.draftTransaction.count).toHaveBeenCalledWith({ where: { walletId: 'wallet-1' } });
+    expect(prisma.draftTransaction.count).toHaveBeenCalledWith({
+      where: { walletId: 'wallet-1', status: { in: ['unsigned', 'partial', 'signed'] } },
+    });
 
     const cutoff = new Date('2026-04-01T00:00:00.000Z');
     await readRepository.aggregateFees('wallet-1', cutoff);
     expect(prisma.transaction.aggregate).toHaveBeenCalledWith({
       where: {
         walletId: 'wallet-1',
+        type: { in: ['sent', 'consolidation'] },
         fee: { gt: 0 },
         blockTime: { gte: cutoff },
         rbfStatus: { not: 'replaced' },
@@ -232,6 +240,15 @@ describe('MCP repositories', () => {
           { group: { members: { some: { userId: 'user-1' } } } },
         ],
       }),
+      select: expect.objectContaining({
+        _count: {
+          select: {
+            addresses: true,
+            devices: true,
+            draftTransactions: { where: { status: { in: ['unsigned', 'partial', 'signed'] } } },
+          },
+        },
+      }),
       take: 10,
     }));
     expect(prisma.uTXO.groupBy).toHaveBeenCalledWith({
@@ -273,6 +290,7 @@ describe('MCP repositories', () => {
         _count: expect.objectContaining({
           select: expect.objectContaining({
             transactions: { where: { rbfStatus: { not: 'replaced' } } },
+            draftTransactions: { where: { status: { in: ['unsigned', 'partial', 'signed'] } } },
           }),
         }),
       }),
@@ -355,7 +373,10 @@ describe('MCP repositories', () => {
       _sum: { amount: true },
     });
 
-    prisma.address.count.mockResolvedValueOnce(8).mockResolvedValueOnce(3).mockResolvedValueOnce(5);
+    prisma.address.groupBy.mockResolvedValueOnce([
+      { used: true, _count: { _all: 3 } },
+      { used: false, _count: { _all: 5 } },
+    ]);
     prisma.uTXO.aggregate.mockResolvedValueOnce({ _sum: { amount: 1200n } });
     prisma.$queryRaw.mockResolvedValueOnce([{ used: true, balance: 900n }]);
     await expect(readRepository.getAddressSummary('wallet-1')).resolves.toEqual({
@@ -365,7 +386,13 @@ describe('MCP repositories', () => {
       totalBalance: { _sum: { amount: 1200n } },
       usedBalances: [{ used: true, balance: 900n }],
     });
-    expect(prisma.address.count).toHaveBeenCalledWith({ where: { walletId: 'wallet-1' } });
+    expect(prisma.address.groupBy).toHaveBeenCalledTimes(1);
+    expect(prisma.address.groupBy).toHaveBeenCalledWith({
+      by: ['used'],
+      where: { walletId: 'wallet-1' },
+      _count: { _all: true },
+    });
+    expect(prisma.address.count).not.toHaveBeenCalled();
 
     prisma.address.findFirst.mockResolvedValueOnce(null);
     await expect(

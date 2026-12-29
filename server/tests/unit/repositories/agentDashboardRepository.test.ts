@@ -29,6 +29,7 @@ import {
   ACTIONABLE_DRAFT_STATUSES,
   BROADCASTED_DRAFT_STATUS,
 } from '../../../src/repositories/draftRepository';
+import { RESOLVED_APPROVAL_STATUSES } from '../../../src/repositories/approvalStatuses';
 
 describe('agentDashboardRepository', () => {
   beforeEach(() => {
@@ -118,6 +119,7 @@ describe('agentDashboardRepository', () => {
       where: expect.objectContaining({
         agentId: { in: ['agent-1'] },
         status: { in: [...ACTIONABLE_DRAFT_STATUSES] },
+        approvalStatus: { notIn: [...RESOLVED_APPROVAL_STATUSES] },
       }),
     }));
     expect(

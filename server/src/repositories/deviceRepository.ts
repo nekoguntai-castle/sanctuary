@@ -396,15 +396,15 @@ export async function createWithOwnerAndAccounts(
       },
     });
 
-    for (const account of accounts) {
-      await tx.deviceAccount.create({
-        data: {
+    if (accounts.length > 0) {
+      await tx.deviceAccount.createMany({
+        data: accounts.map(account => ({
           deviceId: newDevice.id,
           purpose: account.purpose,
           scriptType: account.scriptType,
           derivationPath: account.derivationPath,
           xpub: account.xpub,
-        },
+        })),
       });
     }
 
@@ -424,22 +424,20 @@ export async function mergeAccounts(
     xpub: string;
   }>
 ) {
-  return prisma.$transaction(async (tx) => {
-    const created = [];
-    for (const account of accounts) {
-      const newAccount = await tx.deviceAccount.create({
-        data: {
-          deviceId,
-          purpose: account.purpose,
-          scriptType: account.scriptType,
-          derivationPath: account.derivationPath,
-          xpub: account.xpub,
-        },
-      });
-      created.push(newAccount);
-    }
-    return created;
-  });
+  if (accounts.length === 0) {
+    return [];
+  }
+  return prisma.$transaction(async (tx) =>
+    tx.deviceAccount.createManyAndReturn({
+      data: accounts.map(account => ({
+        deviceId,
+        purpose: account.purpose,
+        scriptType: account.scriptType,
+        derivationPath: account.derivationPath,
+        xpub: account.xpub,
+      })),
+    })
+  );
 }
 
 /**

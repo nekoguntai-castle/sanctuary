@@ -92,20 +92,3 @@ export function emitTransactionConfirmed(data: TransactionConfirmationData): voi
     confirmations: data.confirmations,
   });
 }
-
-/**
- * Emit RBF replacement event
- */
-export function emitTransactionReplaced(walletId: string, originalTxid: string, replacementTxid: string): void {
-  eventBus.emit('transaction:rbfReplaced', {
-    walletId,
-    originalTxid,
-    replacementTxid,
-  });
-
-  log.info('Emitted transaction:rbfReplaced', {
-    walletId,
-    originalTxid,
-    replacementTxid,
-  });
-}

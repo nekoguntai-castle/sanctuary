@@ -128,8 +128,11 @@ export function registerApprovalExpiryContracts() {
       .rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining('expired') });
 
     expect(mockPolicyRepo.resolveApprovalRequestIfPending).toHaveBeenCalledTimes(1);
-    expect(mockPolicyRepo.resolveApprovalRequestIfPending).toHaveBeenCalledWith('r1', 'expired');
-    expect(mockDraftRepo.updateApprovalStatus).toHaveBeenCalledWith(draftId, 'expired', { allowedFrom: ['pending'] });
+    expect(mockPolicyRepo.resolveApprovalRequestIfPending).toHaveBeenCalledWith('r1', 'expired', undefined, mockTx);
+    expect(mockDraftRepo.updateApprovalStatus).toHaveBeenCalledWith(draftId, 'expired', {
+      allowedFrom: ['pending'],
+      client: mockTx,
+    });
     expect(mockPolicyRepo.createPolicyEvent).not.toHaveBeenCalled();
   });
 
@@ -148,8 +151,11 @@ export function registerApprovalExpiryContracts() {
       .rejects.toMatchObject({ statusCode: 409 });
 
     expect(mockPolicyRepo.resolveApprovalRequestIfPending).toHaveBeenCalledTimes(1);
-    expect(mockPolicyRepo.resolveApprovalRequestIfPending).not.toHaveBeenCalledWith('r2', expect.anything());
-    expect(mockDraftRepo.updateApprovalStatus).toHaveBeenCalledWith(draftId, 'expired', { allowedFrom: ['pending'] });
+    expect(mockPolicyRepo.resolveApprovalRequestIfPending).not.toHaveBeenCalledWith('r2', expect.anything(), expect.anything(), expect.anything());
+    expect(mockDraftRepo.updateApprovalStatus).toHaveBeenCalledWith(draftId, 'expired', {
+      allowedFrom: ['pending'],
+      client: mockTx,
+    });
     expect(mockPolicyRepo.createPolicyEvent).not.toHaveBeenCalled();
   });
 }

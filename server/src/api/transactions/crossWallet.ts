@@ -140,9 +140,7 @@ router.get('/transactions/recent', asyncHandler(async (req, res) => {
   const limit = RecentTxLimitSchema.safeParse(req.query.limit).data ?? 10;
   /* v8 ignore next -- schema catch provides default for malformed query input */
   const offset = RecentTxOffsetSchema.safeParse(req.query.offset).data ?? 0;
-  const requestedWalletIds = req.query.walletIds
-    ? (req.query.walletIds as string).split(',').filter(Boolean)
-    : null;
+  const requestedWalletIds = parseRequestedWalletIds(req.query.walletIds);
 
   // Get all wallet IDs the user has access to (include network for block height lookups)
   const accessibleWallets = await walletRepository.findAccessibleWithSelect(
@@ -345,9 +343,7 @@ router.get('/transactions/balance-history', asyncHandler(async (req, res) => {
   const timeframe = TimeframeSchema.safeParse(req.query.timeframe ?? '1W').data ?? '1W';
   /* v8 ignore next -- schema catch provides default for malformed query input */
   const totalBalance = TotalBalanceSchema.safeParse(req.query.totalBalance).data ?? 0;
-  const requestedWalletIds = req.query.walletIds
-    ? (req.query.walletIds as string).split(',').filter(Boolean)
-    : null;
+  const requestedWalletIds = parseRequestedWalletIds(req.query.walletIds);
 
   const now = new Date();
   const startDate = getTimeframeStartDate(timeframe);

@@ -121,9 +121,16 @@ export async function authenticateMcpRequest(req: Request): Promise<McpRequestCo
 }
 
 export async function validateMcpScopeWallets(userId: string, walletIds: string[] = []): Promise<void> {
-  for (const walletId of Array.from(new Set(walletIds))) {
-    const hasAccess = await walletRepository.hasAccess(walletId, userId);
-    if (!hasAccess) {
+  const uniqueWalletIds = Array.from(new Set(walletIds));
+  if (uniqueWalletIds.length === 0) {
+    return;
+  }
+
+  const accessibleIds = new Set(
+    await walletRepository.findAccessibleWalletIds(userId, uniqueWalletIds)
+  );
+  for (const walletId of uniqueWalletIds) {
+    if (!accessibleIds.has(walletId)) {
       throw new McpForbiddenError(`User does not have access to wallet ${walletId}`);
     }
   }

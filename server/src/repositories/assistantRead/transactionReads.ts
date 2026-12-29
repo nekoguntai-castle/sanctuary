@@ -36,13 +36,35 @@ export async function getTransactionStats(walletId: string) {
   return { typeStats, feeStats, lastTransaction };
 }
 
+const ASSISTANT_TRANSACTION_LIST_SELECT = {
+  id: true,
+  txid: true,
+  walletId: true,
+  type: true,
+  amount: true,
+  fee: true,
+  balanceAfter: true,
+  confirmations: true,
+  blockHeight: true,
+  blockTime: true,
+  label: true,
+  memo: true,
+  counterpartyAddress: true,
+  rbfStatus: true,
+  replacedByTxid: true,
+  replacementForTxid: true,
+  createdAt: true,
+  updatedAt: true,
+  transactionLabels: { include: { label: true } },
+} satisfies Prisma.TransactionSelect;
+
 export async function findPendingTransactions(walletId: string, limit: number) {
   return prisma.transaction.findMany({
     where: {
       walletId,
       ...PENDING_TRANSACTION_WHERE,
     },
-    include: { transactionLabels: { include: { label: true } } },
+    select: ASSISTANT_TRANSACTION_LIST_SELECT,
     orderBy: { createdAt: 'desc' },
     take: limit,
   });
@@ -54,9 +76,7 @@ export async function findWalletTransactions(
 ) {
   return prisma.transaction.findMany({
     where: { walletId, ...LIVE_TRANSACTION_WHERE },
-    include: {
-      transactionLabels: { include: { label: true } },
-    },
+    select: ASSISTANT_TRANSACTION_LIST_SELECT,
     orderBy: [{ blockTime: 'desc' }, { createdAt: 'desc' }],
     take: options.limit,
     /* v8 ignore start -- list callers provide explicit offsets */
@@ -84,7 +104,7 @@ export async function findWalletTransactionDetail(walletId: string, txid: string
 export async function queryTransactions(where: Prisma.TransactionWhereInput, limit: number) {
   return prisma.transaction.findMany({
     where: withLiveTransactionWhere(where),
-    include: { transactionLabels: { include: { label: true } } },
+    select: ASSISTANT_TRANSACTION_LIST_SELECT,
     orderBy: [{ blockTime: 'desc' }, { createdAt: 'desc' }],
     take: limit,
   });
@@ -94,6 +114,7 @@ export async function aggregateFees(walletId: string, cutoff: Date) {
   return prisma.transaction.aggregate({
     where: {
       walletId,
+      type: { in: ['sent', 'consolidation'] },
       fee: { gt: 0 },
       blockTime: { gte: cutoff },
       ...LIVE_TRANSACTION_WHERE,

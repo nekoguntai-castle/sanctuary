@@ -68,6 +68,7 @@ function storeVerifiedClaims(client: AuthenticatedWebSocket, decoded: JWTPayload
 
   client.authExpiresAt = claims.exp * 1000;
   const delay = Math.max(0, client.authExpiresAt - Date.now());
+  clearTimeout(client.authExpiryTimeout);
   client.authExpiryTimeout = setTimeout(() => {
     client.closeReason = 'auth_expired';
     client.close(4003, 'Authentication expired');
@@ -221,6 +222,16 @@ export async function handleAuthMessage(
   try {
     const decoded = await verifyWebSocketAccessToken(token);
     if (!isClientLiveForAdmission(client)) return;
+
+    // Re-check after awaiting verification so concurrent auth messages cannot race
+    if (client.userId) {
+      callbacks.sendToClient(client, {
+        type: 'authenticated',
+        data: { success: true, userId: client.userId, message: 'Already authenticated' },
+      });
+      return;
+    }
+
     const userId = decoded.userId;
 
     // Check per-user connection limit

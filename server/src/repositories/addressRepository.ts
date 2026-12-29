@@ -472,14 +472,16 @@ export async function findByWalletIdWithLabels(
     where.used = options.used;
   }
   if (options?.canonicalOnly) {
-    where.branch = { in: [0, 1] };
+    where.branch = options.chain
+      ? (options.chain === "receive" ? 0 : 1)
+      : { in: [0, 1] };
     where.coordinateVersion = CANONICAL_ADDRESS_COORDINATE_VERSION;
     where.canonicalPolicyId = { not: null };
     where.canonicalPolicyVersion = WALLET_POLICY_REGISTRY_VERSION;
     where.scriptPubKey = { not: null };
   }
 
-  if (!options?.chain) {
+  if (!options?.chain || options.canonicalOnly) {
     return prisma.address.findMany({
       where,
       include: addressLabelsInclude,
@@ -678,11 +680,13 @@ export async function findDerivationPaths(walletId: string) {
  * Get address summary counts and balances for a wallet
  */
 export async function getAddressSummary(walletId: string) {
-  const [totalCount, usedCount, unusedCount, totalBalanceResult, usedBalances] =
+  const [addressCounts, totalBalanceResult, usedBalances] =
     await Promise.all([
-      prisma.address.count({ where: { walletId } }),
-      prisma.address.count({ where: { walletId, used: true } }),
-      prisma.address.count({ where: { walletId, used: false } }),
+      prisma.address.groupBy({
+        by: ["used"],
+        where: { walletId },
+        _count: { _all: true },
+      }),
       prisma.uTXO.aggregate({
         where: { walletId, spent: false },
         _sum: { amount: true },
@@ -696,8 +700,18 @@ export async function getAddressSummary(walletId: string) {
     `,
     ]);
 
+  let usedCount = 0;
+  let unusedCount = 0;
+  for (const group of addressCounts) {
+    if (group.used) {
+      usedCount = group._count._all;
+    } else {
+      unusedCount = group._count._all;
+    }
+  }
+
   return {
-    totalCount,
+    totalCount: usedCount + unusedCount,
     usedCount,
     unusedCount,
     totalBalanceResult,
@@ -711,18 +725,23 @@ export async function getAddressSummary(walletId: string) {
 export async function findUtxoBalancesByAddresses(
   walletId: string,
   addresses: string[],
-) {
-  return prisma.uTXO.findMany({
+): Promise<Array<{ address: string; amount: bigint }>> {
+  if (addresses.length === 0) return [];
+
+  const grouped = await prisma.uTXO.groupBy({
+    by: ["address"],
     where: {
       walletId,
       spent: false,
-      ...(addresses.length > 0 && { address: { in: addresses } }),
+      address: { in: addresses },
     },
-    select: {
-      address: true,
-      amount: true,
-    },
+    _sum: { amount: true },
   });
+
+  return grouped.map((row) => ({
+    address: row.address,
+    amount: row._sum.amount ?? 0n,
+  }));
 }
 
 /**
@@ -735,13 +754,7 @@ export async function findByAddressesForUser(
   return prisma.address.findMany({
     where: {
       address: { in: addresses },
-      wallet: {
-        users: {
-          some: {
-            userId,
-          },
-        },
-      },
+      wallet: buildWalletAccessWhere(userId),
     },
     select: {
       address: true,

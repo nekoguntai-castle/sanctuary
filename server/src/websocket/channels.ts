@@ -182,6 +182,32 @@ export function handleUnsubscribe(
   });
 }
 
+type BatchAccessCheckResult = 'allowed' | 'denied' | 'failed' | 'disconnected';
+
+async function checkBatchWalletAccess(
+  client: AuthenticatedWebSocket,
+  walletId: string,
+  walletAccessCache: Map<string, boolean>
+): Promise<BatchAccessCheckResult> {
+  let hasAccess = walletAccessCache.get(walletId);
+  if (hasAccess === undefined) {
+    try {
+      const access = await checkWalletAccessUncached(walletId, client.userId!);
+      hasAccess = access.hasAccess;
+      walletAccessCache.set(walletId, hasAccess);
+    } catch (error) {
+      log.warn('Wallet access check failed during batch subscribe', {
+        userId: client.userId,
+        walletId,
+        error: getErrorMessage(error),
+      });
+      return 'failed';
+    }
+    if (!isClientLiveForAdmission(client)) return 'disconnected';
+  }
+  return hasAccess ? 'allowed' : 'denied';
+}
+
 /**
  * Handle batch subscribe request (scalable subscription for many channels)
  * Reduces message count from O(N) to O(1) for N channels
@@ -196,17 +222,18 @@ export async function handleSubscribeBatch(
   const subscriptions = callbacks.getSubscriptions();
   const subscribed: string[] = [];
   const errors: { channel: string; reason: string }[] = [];
+  const walletAccessCache = new Map<string, boolean>();
 
   for (const channel of channels) {
-    // Check subscription limit
-    if (client.subscriptions.size >= MAX_SUBSCRIPTIONS_PER_CONNECTION) {
-      errors.push({ channel, reason: 'Subscription limit reached' });
+    // Re-subscribing to an already-subscribed channel succeeds even at the limit
+    if (client.subscriptions.has(channel)) {
+      subscribed.push(channel);
       continue;
     }
 
-    // Skip if already subscribed
-    if (client.subscriptions.has(channel)) {
-      subscribed.push(channel);
+    // Check subscription limit
+    if (client.subscriptions.size >= MAX_SUBSCRIPTIONS_PER_CONNECTION) {
+      errors.push({ channel, reason: 'Subscription limit reached' });
       continue;
     }
 
@@ -220,20 +247,13 @@ export async function handleSubscribeBatch(
     if (isWebSocketWalletChannel(channel) && client.userId) {
       const walletId = getWalletIdFromWebSocketChannel(channel);
       if (walletId) {
-        let access: Awaited<ReturnType<typeof checkWalletAccessUncached>>;
-        try {
-          access = await checkWalletAccessUncached(walletId, client.userId);
-        } catch (error) {
-          log.warn('Wallet access check failed during batch subscribe', {
-            userId: client.userId,
-            walletId,
-            error: getErrorMessage(error),
-          });
+        const accessResult = await checkBatchWalletAccess(client, walletId, walletAccessCache);
+        if (accessResult === 'disconnected') return;
+        if (accessResult === 'failed') {
           errors.push({ channel, reason: 'Access check failed' });
           continue;
         }
-        if (!isClientLiveForAdmission(client)) return;
-        if (!access.hasAccess) {
+        if (accessResult === 'denied') {
           errors.push({ channel, reason: 'Access denied' });
           continue;
         }

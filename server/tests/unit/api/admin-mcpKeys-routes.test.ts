@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
     findById: vi.fn(),
   },
   walletRepository: {
-    hasAccess: vi.fn(),
+    findAccessibleWalletIds: vi.fn(),
   },
   logFromRequest: vi.fn(),
 }));
@@ -92,7 +92,9 @@ describe('Admin MCP key routes', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.userRepository.findById.mockResolvedValue({ id: userId, username: 'alice', isAdmin: false });
-    mocks.walletRepository.hasAccess.mockResolvedValue(true);
+    mocks.walletRepository.findAccessibleWalletIds.mockImplementation(
+      async (_userId: string, walletIds: string[]) => walletIds
+    );
   });
 
   it('returns non-secret MCP server status for admin setup', async () => {
@@ -147,13 +149,14 @@ describe('Admin MCP key routes', () => {
       revokedAt: null,
     }));
 
+    const walletId2 = '44444444-4444-4444-8444-444444444444';
     const expiresAt = new Date(Date.now() + 86_400_000).toISOString();
     const response = await request(app)
       .post('/api/v1/admin/mcp-keys')
       .send({
         userId,
         name: '  Desktop  ',
-        walletIds: [walletId, walletId],
+        walletIds: [walletId, walletId, walletId2],
         allowAuditLogs: true,
         expiresAt,
       })
@@ -161,21 +164,22 @@ describe('Admin MCP key routes', () => {
 
     expect(response.body.apiKey).toMatch(/^mcp_[a-f0-9]{64}$/);
     expect(response.body.keyPrefix).toBe(response.body.apiKey.slice(0, 16));
-    expect(mocks.walletRepository.hasAccess).toHaveBeenCalledTimes(1);
+    expect(mocks.walletRepository.findAccessibleWalletIds).toHaveBeenCalledTimes(1);
+    expect(mocks.walletRepository.findAccessibleWalletIds).toHaveBeenCalledWith(userId, [walletId, walletId2]);
     expect(mocks.mcpApiKeyRepository.create).toHaveBeenCalledWith(expect.objectContaining({
       userId,
       createdByUserId: 'admin-1',
       name: 'Desktop',
       keyHash: expect.stringMatching(/^[a-f0-9]{64}$/),
       keyPrefix: response.body.apiKey.slice(0, 16),
-      scope: { walletIds: [walletId], allowAuditLogs: true },
+      scope: { walletIds: [walletId, walletId2], allowAuditLogs: true },
       expiresAt: expect.any(Date),
     }));
     expect(mocks.logFromRequest).toHaveBeenCalledWith(expect.anything(), 'mcp.key_create', 'mcp', {
       details: expect.objectContaining({
         keyId,
         targetUserId: userId,
-        walletScopeCount: 2,
+        walletScopeCount: 3,
         allowAuditLogs: true,
       }),
     });
@@ -200,7 +204,7 @@ describe('Admin MCP key routes', () => {
       .send({ userId, name: 'Unscoped' })
       .expect(201);
 
-    expect(mocks.walletRepository.hasAccess).not.toHaveBeenCalled();
+    expect(mocks.walletRepository.findAccessibleWalletIds).not.toHaveBeenCalled();
     expect(mocks.mcpApiKeyRepository.create).toHaveBeenCalledWith(expect.objectContaining({
       createdByUserId: null,
       name: 'Unscoped',
@@ -227,7 +231,7 @@ describe('Admin MCP key routes', () => {
     mocks.userRepository.findById.mockResolvedValueOnce(null);
     await request(app).post('/api/v1/admin/mcp-keys').send({ userId, name: 'missing' }).expect(404);
 
-    mocks.walletRepository.hasAccess.mockResolvedValueOnce(false);
+    mocks.walletRepository.findAccessibleWalletIds.mockResolvedValueOnce([]);
     await request(app).post('/api/v1/admin/mcp-keys').send({ userId, name: 'bad wallet', walletIds: [walletId] }).expect(400);
   });
 

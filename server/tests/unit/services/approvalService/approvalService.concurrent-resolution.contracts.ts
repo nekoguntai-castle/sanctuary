@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 
-import { mockTx, mockVoteRequestReads, makePendingRequest, mockDraftRepo, mockPolicyRepo, mockWalletSharingRepo, otherUserId, requestId, walletId } from './approvalServiceTestHarness';
+import { mockTx, mockVoteRequestReads, makePendingRequest, mockDraftRepo, mockNotify, mockPolicyRepo, mockWalletSharingRepo, otherUserId, requestId, walletId } from './approvalServiceTestHarness';
 import { approvalService } from '../../../../src/services/vaultPolicy/approvalService';
 
 /**
@@ -117,7 +117,7 @@ export function registerConcurrentResolutionContracts() {
     expect(mockPolicyRepo.createVote).not.toHaveBeenCalled();
   });
 
-  it('owner override skips requests another resolver already settled', async () => {
+  it('owner override throws ConflictError without logging overridden events when a sibling was concurrently rejected', async () => {
     mockPolicyRepo.findApprovalRequestsByDraftId
       // First read: pending snapshot before overriding.
       .mockResolvedValueOnce([
@@ -135,23 +135,25 @@ export function registerConcurrentResolutionContracts() {
       .mockResolvedValueOnce({ id: 'r1', status: 'approved' })
       .mockResolvedValueOnce(null);
 
-    await approvalService.ownerOverride('draft-1', walletId, 'owner-1', 'operational override');
+    await expect(
+      approvalService.ownerOverride('draft-1', walletId, 'owner-1', 'operational override')
+    ).rejects.toThrow('Draft is already rejected');
 
-    expect(mockPolicyRepo.resolveApprovalRequestIfPending).toHaveBeenCalledWith('r1', 'approved');
-    expect(mockPolicyRepo.resolveApprovalRequestIfPending).toHaveBeenCalledWith('r2', 'approved');
-    // Only the request this override actually settled gets an override audit event.
-    const overrideEvents = mockPolicyRepo.createPolicyEvent.mock.calls.filter(
-      ([event]) => event.eventType === 'overridden'
-    );
-    expect(overrideEvents).toHaveLength(1);
-    expect(overrideEvents[0][0].details.requestId).toBe('r1');
+    expect(mockPolicyRepo.resolveApprovalRequestIfPending).toHaveBeenCalledWith('r1', 'approved', undefined, mockTx);
+    expect(mockPolicyRepo.resolveApprovalRequestIfPending).toHaveBeenCalledWith('r2', 'approved', undefined, mockTx);
+    // Because the draft did not transition to approved, no overridden event or notification is emitted.
+    expect(mockPolicyRepo.createPolicyEvent).not.toHaveBeenCalled();
+    expect(mockNotify.notifyApprovalResolved).not.toHaveBeenCalled();
     // The draft must be derived from ALL requests, not force-approved: r2's
     // concurrently-recorded rejection must win over r1's override.
-    expect(mockDraftRepo.updateApprovalStatus).toHaveBeenCalledWith('draft-1', 'rejected', { allowedFrom: ['pending'] });
+    expect(mockDraftRepo.updateApprovalStatus).toHaveBeenCalledWith('draft-1', 'rejected', {
+      allowedFrom: ['pending'],
+      client: mockTx,
+    });
     expect(mockDraftRepo.updateApprovalStatus).not.toHaveBeenCalledWith('draft-1', 'approved', expect.anything());
   });
 
-  it('owner override derives the draft as rejected when a settled request was concurrently rejected', async () => {
+  it('owner override derives the draft as rejected and throws when a settled request was concurrently rejected', async () => {
     mockPolicyRepo.findApprovalRequestsByDraftId
       .mockResolvedValueOnce([
         { id: 'r1', status: 'pending', policyId: 'p1' },
@@ -165,13 +167,19 @@ export function registerConcurrentResolutionContracts() {
       .mockResolvedValueOnce({ id: 'r1', status: 'approved' })
       .mockResolvedValueOnce(null);
 
-    await approvalService.ownerOverride('draft-1', walletId, 'owner-1', 'operational override');
+    await expect(
+      approvalService.ownerOverride('draft-1', walletId, 'owner-1', 'operational override')
+    ).rejects.toThrow('Draft is already rejected');
 
-    expect(mockDraftRepo.updateApprovalStatus).toHaveBeenCalledWith('draft-1', 'rejected', { allowedFrom: ['pending'] });
+    expect(mockDraftRepo.updateApprovalStatus).toHaveBeenCalledWith('draft-1', 'rejected', {
+      allowedFrom: ['pending'],
+      client: mockTx,
+    });
     expect(mockDraftRepo.updateApprovalStatus).not.toHaveBeenCalledWith('draft-1', 'approved', expect.anything());
+    expect(mockNotify.notifyApprovalResolved).not.toHaveBeenCalled();
   });
 
-  it('owner override derives the draft as vetoed when a settled request was concurrently vetoed', async () => {
+  it('owner override derives the draft as vetoed and throws when a settled request was concurrently vetoed', async () => {
     mockPolicyRepo.findApprovalRequestsByDraftId
       .mockResolvedValueOnce([
         { id: 'r1', status: 'pending', policyId: 'p1' },
@@ -185,10 +193,16 @@ export function registerConcurrentResolutionContracts() {
       .mockResolvedValueOnce({ id: 'r1', status: 'approved' })
       .mockResolvedValueOnce(null);
 
-    await approvalService.ownerOverride('draft-1', walletId, 'owner-1', 'operational override');
+    await expect(
+      approvalService.ownerOverride('draft-1', walletId, 'owner-1', 'operational override')
+    ).rejects.toThrow('Draft is already vetoed');
 
-    expect(mockDraftRepo.updateApprovalStatus).toHaveBeenCalledWith('draft-1', 'vetoed', { allowedFrom: ['pending'] });
+    expect(mockDraftRepo.updateApprovalStatus).toHaveBeenCalledWith('draft-1', 'vetoed', {
+      allowedFrom: ['pending'],
+      client: mockTx,
+    });
     expect(mockDraftRepo.updateApprovalStatus).not.toHaveBeenCalledWith('draft-1', 'approved', expect.anything());
+    expect(mockNotify.notifyApprovalResolved).not.toHaveBeenCalled();
   });
 
   it('owner override reports a conflict when every request was settled concurrently', async () => {

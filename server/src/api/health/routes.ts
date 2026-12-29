@@ -50,19 +50,26 @@ function determineOverallStatus(components: Record<string, ComponentHealth>): He
  * Comprehensive health check
  */
 router.get('/', asyncHandler(async (_req, res) => {
+  const [database, redis, jobQueue, disk] = await Promise.all([
+    checkDatabase(),
+    checkRedis(),
+    checkJobQueue(),
+    checkDiskSpace(),
+  ]);
+
   const components = {
-    database: await checkDatabase(),
-    redis: await checkRedis(),
+    database,
+    redis,
     electrum: checkElectrum(),
     websocket: checkWebSocket(),
     sync: checkSync(),
-    jobQueue: await checkJobQueue(),
+    jobQueue,
     cacheInvalidation: checkCacheInvalidation(),
     startup: checkStartup(),
     circuitBreakers: checkCircuitBreakers(),
     supportPackage: checkSupportPackage(),
     memory: checkMemory(),
-    disk: await checkDiskSpace(),
+    disk,
   };
 
   const status = determineOverallStatus(components);

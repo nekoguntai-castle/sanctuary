@@ -90,10 +90,10 @@ describe('Address Routes', () => {
       },
     ]);
 
-    mockPrismaClient.uTXO.findMany.mockResolvedValue([
+    mockPrismaClient.uTXO.groupBy.mockResolvedValue([
       {
         address: 'tb1qd7spv5q28348xl4myc8zmh983w5jx32cjhkn97',
-        amount: BigInt(1200),
+        _sum: { amount: BigInt(1200) },
       },
     ]);
 
@@ -120,10 +120,10 @@ describe('Address Routes', () => {
   it('should return summary counts and balances', async () => {
     const walletId = 'wallet-456';
 
-    mockPrismaClient.address.count
-      .mockResolvedValueOnce(3)
-      .mockResolvedValueOnce(1)
-      .mockResolvedValueOnce(2);
+    mockPrismaClient.address.groupBy.mockResolvedValue([
+      { used: true, _count: { _all: 1 } },
+      { used: false, _count: { _all: 2 } },
+    ]);
 
     mockPrismaClient.uTXO.aggregate.mockResolvedValue({
       _sum: { amount: BigInt(5000) },

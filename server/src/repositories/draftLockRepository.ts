@@ -19,10 +19,7 @@ async function lockUtxosWithClient(
   failedUtxoIds: string[];
   lockedByDraftIds: string[];
 }> {
-  // Remove any existing locks for this draft (in case of update)
-  await client.draftUtxoLock.deleteMany({ where: { draftId } });
-
-  // Check if any UTXOs are already locked by other drafts
+  // Check if any UTXOs are already locked by other drafts before modifying this draft's locks
   const existingLocks = await client.draftUtxoLock.findMany({
     where: {
       utxoId: { in: utxoIds },
@@ -42,6 +39,9 @@ async function lockUtxosWithClient(
       lockedByDraftIds: [...new Set(existingLocks.map(lock => lock.draftId))],
     };
   }
+
+  // Remove any existing locks for this draft (in case of update)
+  await client.draftUtxoLock.deleteMany({ where: { draftId } });
 
   // Create new locks
   const createdLocks = await client.draftUtxoLock.createMany({

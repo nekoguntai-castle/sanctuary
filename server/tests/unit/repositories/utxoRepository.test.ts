@@ -25,6 +25,7 @@ vi.mock('../../../src/models/prisma', () => ({
     },
     $transaction: vi.fn(),
     $queryRaw: vi.fn(),
+    $executeRaw: vi.fn(),
   },
 }));
 
@@ -238,10 +239,10 @@ describe('UTXO Repository', () => {
   });
 
   describe('sync transaction client plumbing', () => {
-    it('uses the supplied client for bulk spent, create, and update writes', async () => {
+    it('uses the supplied client for bulk spent, create, and chunked SQL batch updates', async () => {
       (prisma.uTXO.updateMany as Mock).mockResolvedValue({ count: 2 });
       (prisma.uTXO.createMany as Mock).mockResolvedValue({ count: 1 });
-      (prisma.uTXO.update as Mock).mockResolvedValue(mockUtxo);
+      (prisma.$executeRaw as Mock).mockResolvedValue(2);
 
       await expect(utxoRepository.markManyAsSpent(
         ['utxo-1', 'utxo-2'],
@@ -259,15 +260,63 @@ describe('UTXO Repository', () => {
         spent: false,
       }], { skipDuplicates: true }, prisma as never)).resolves.toEqual({ count: 1 });
       await utxoRepository.batchUpdateByIds(
-        [{ id: 'utxo-1', data: { confirmations: 2 } }],
+        [
+          { id: 'utxo-1', data: { confirmations: 2, blockHeight: 800000, spent: true, frozen: false } },
+          { id: 'utxo-2', data: { confirmations: 0, blockHeight: null } },
+        ],
         100,
         prisma as never,
       );
 
       expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(prisma.uTXO.update).not.toHaveBeenCalled();
+      expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+      const [sql] = (prisma.$executeRaw as Mock).mock.calls[0];
+      expect(sql.text).toContain('UPDATE "utxos" AS u');
+      expect(sql.text).toContain('FROM (VALUES');
+      expect(sql.text).toContain('WHERE u."id" = v."id"');
+      expect(sql.values).toEqual([
+        'utxo-1', true, 2, true, 800000, true, true, true, false,
+        'utxo-2', true, 0, true, null, false, null, false, null,
+      ]);
+    });
+
+    it('supports sparse field updates and rejects unsupported fields in SQL batchUpdateByIds', async () => {
+      (prisma.$executeRaw as Mock).mockResolvedValue(1);
+
+      await utxoRepository.batchUpdateByIds(
+        [{ id: 'utxo-sparse', data: { spent: false } }],
+        100,
+        prisma as never,
+      );
+
+      const [sql] = (prisma.$executeRaw as Mock).mock.calls[0];
+      expect(sql.values).toEqual([
+        'utxo-sparse', false, null, false, null, true, false, false, null,
+      ]);
+
+      await expect(
+        utxoRepository.batchUpdateByIds(
+          [{ id: 'utxo-bad', data: { walletId: 'other-wallet' } }],
+          100,
+          prisma as never,
+        )
+      ).rejects.toThrow('Unsupported UTXO batch-update field: walletId');
+    });
+
+    it('uses prisma.$transaction with per-row updates when no client is supplied to batchUpdateByIds', async () => {
+      (prisma.$transaction as Mock).mockImplementation(ops => Promise.all(ops));
+      (prisma.uTXO.update as Mock).mockResolvedValue(mockUtxo);
+
+      await utxoRepository.batchUpdateByIds(
+        [{ id: 'utxo-1', data: { confirmations: 3 } }],
+        100,
+      );
+
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
       expect(prisma.uTXO.update).toHaveBeenCalledWith({
         where: { id: 'utxo-1' },
-        data: { confirmations: 2 },
+        data: { confirmations: 3 },
       });
     });
   });
@@ -302,21 +351,27 @@ describe('UTXO Repository', () => {
       });
     });
 
-    it('uses the supplied transaction client when provided, bypassing $transaction', async () => {
-      (prisma.uTXO.updateMany as Mock).mockResolvedValue({ count: 1 });
+    it('uses a single chunked guarded SQL UPDATE RETURNING query when a transaction client is supplied', async () => {
+      (prisma.$queryRaw as Mock).mockResolvedValue([{ id: 'utxo-4' }]);
 
       const restored = await utxoRepository.restoreUnspentByIds(
-        [{ id: 'utxo-4', confirmations: 1, blockHeight: 800000 }],
+        [
+          { id: 'utxo-4', confirmations: 1, blockHeight: 800000 },
+          { id: 'utxo-5', confirmations: 0, blockHeight: null },
+        ],
         100,
         prisma as never,
       );
 
       expect(restored).toBe(1);
       expect(prisma.$transaction).not.toHaveBeenCalled();
-      expect(prisma.uTXO.updateMany).toHaveBeenCalledWith({
-        where: { id: 'utxo-4', spent: true },
-        data: { confirmations: 1, blockHeight: 800000, spent: false },
-      });
+      expect(prisma.uTXO.updateMany).not.toHaveBeenCalled();
+      expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+      const [sql] = (prisma.$queryRaw as Mock).mock.calls[0];
+      expect(sql.text).toContain('UPDATE "utxos" AS u');
+      expect(sql.text).toContain('AND u."spent" = true');
+      expect(sql.text).toContain('RETURNING u."id"');
+      expect(sql.values).toEqual(['utxo-4', 1, 800000, 'utxo-5', 0, null]);
     });
 
     it('returns 0 for an empty restore list without calling updateMany or $transaction', async () => {

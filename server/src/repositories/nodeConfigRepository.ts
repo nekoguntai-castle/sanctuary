@@ -8,6 +8,7 @@
 import prisma from '../models/prisma';
 import type { NodeConfig, ElectrumServer, Prisma } from '../generated/prisma/client';
 import { createLogger } from '../utils/logger';
+import { isPrismaError } from '../utils/errors';
 
 const log = createLogger('NODE_CONFIG:REPO');
 type NullableJsonInput = Prisma.NullableJsonNullValueInput | Prisma.InputJsonValue;
@@ -67,13 +68,21 @@ export async function findOrCreateDefault(
   if (existing) return existing;
 
   log.info('Creating default node config');
-  return prisma.nodeConfig.create({
-    data: {
-      ...defaults,
-      id: defaults.id ?? 'default',
-      isDefault: true,
-    },
-  });
+  try {
+    return await prisma.nodeConfig.create({
+      data: {
+        ...defaults,
+        id: defaults.id ?? 'default',
+        isDefault: true,
+      },
+    });
+  } catch (error) {
+    if (isPrismaError(error) && error.code === 'P2002') {
+      const raced = await findDefault();
+      if (raced) return raced;
+    }
+    throw error;
+  }
 }
 
 /**
@@ -97,28 +106,29 @@ export async function saveAsDefault(config: {
   port: number;
   useSsl: boolean;
 }): Promise<void> {
-  await prisma.nodeConfig.updateMany({
-    where: { isDefault: true },
-    data: { isDefault: false },
-  });
-
-  await prisma.nodeConfig.upsert({
-    where: { id: 'default' },
-    update: {
-      host: config.host,
-      port: config.port,
-      useSsl: config.useSsl,
-      isDefault: true,
-    },
-    create: {
-      id: 'default',
-      type: 'electrum',
-      host: config.host,
-      port: config.port,
-      useSsl: config.useSsl,
-      isDefault: true,
-    },
-  });
+  await prisma.$transaction([
+    prisma.nodeConfig.updateMany({
+      where: { isDefault: true },
+      data: { isDefault: false },
+    }),
+    prisma.nodeConfig.upsert({
+      where: { id: 'default' },
+      update: {
+        host: config.host,
+        port: config.port,
+        useSsl: config.useSsl,
+        isDefault: true,
+      },
+      create: {
+        id: 'default',
+        type: 'electrum',
+        host: config.host,
+        port: config.port,
+        useSsl: config.useSsl,
+        isDefault: true,
+      },
+    }),
+  ]);
 }
 
 // ---------------------------------------------------------------------------
@@ -325,7 +335,8 @@ async function esGetMaxPriority(
 async function esReorderPriorities(
   updates: Array<{ id: string; priority: number }>
 ): Promise<void> {
-  await Promise.all(
+  if (updates.length === 0) return;
+  await prisma.$transaction(
     updates.map(({ id, priority }) =>
       prisma.electrumServer.update({
         where: { id },

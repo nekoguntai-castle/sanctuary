@@ -70,6 +70,35 @@ describe('draftLockRepository', () => {
         { draftId: 'draft-1', utxoId: 'utxo-2' },
       ],
     });
+    expect(vi.mocked(client.draftUtxoLock.findMany).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(client.draftUtxoLock.deleteMany).mock.invocationCallOrder[0]
+    );
+  });
+
+  it('does not delete existing draft locks when another draft holds a conflicting lock', async () => {
+    const client = {
+      draftUtxoLock: prisma.draftUtxoLock,
+      uTXO: prisma.uTXO,
+    };
+    vi.mocked(client.draftUtxoLock.findMany).mockResolvedValue([
+      {
+        draftId: 'other-draft',
+        utxoId: 'utxo-1',
+        draft: { id: 'other-draft', label: 'Other' },
+        utxo: { txid: 'tx-1', vout: 0 },
+      },
+    ] as any);
+
+    const result = await lockUtxos('draft-1', ['utxo-1', 'utxo-2'], client);
+
+    expect(result).toEqual({
+      success: false,
+      lockedCount: 0,
+      failedUtxoIds: ['utxo-1'],
+      lockedByDraftIds: ['other-draft'],
+    });
+    expect(client.draftUtxoLock.deleteMany).not.toHaveBeenCalled();
+    expect(client.draftUtxoLock.createMany).not.toHaveBeenCalled();
   });
 
   it('filters out spent and frozen UTXOs when resolving UTXO refs for locking', async () => {

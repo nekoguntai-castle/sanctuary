@@ -97,6 +97,37 @@ export function registerAdminRoutesAuditVersionContracts(): void {
       );
     });
 
+    it('should reject invalid startDate or endDate query params with 400', async () => {
+      const invalidStart = await adminRoutesRequest()
+        .get('/api/v1/admin/audit-logs')
+        .query({ startDate: 'not-a-valid-date' });
+      expect(invalidStart.status).toBe(400);
+
+      const invalidEnd = await adminRoutesRequest()
+        .get('/api/v1/admin/audit-logs')
+        .query({ endDate: 'definitely-not-a-date' });
+      expect(invalidEnd.status).toBe(400);
+      expect(mockAuditService.query).not.toHaveBeenCalled();
+    });
+
+    it('should reject repeated non-string filter query params with 400 and treat empty strings as omitted', async () => {
+      const repeated = await adminRoutesRequest()
+        .get('/api/v1/admin/audit-logs?userId=a&userId=b');
+      expect(repeated.status).toBe(400);
+      expect(mockAuditService.query).not.toHaveBeenCalled();
+
+      mockAuditService.query.mockResolvedValue({ logs: [], total: 0 });
+      const empty = await adminRoutesRequest()
+        .get('/api/v1/admin/audit-logs?userId=&startDate=');
+      expect(empty.status).toBe(200);
+      expect(mockAuditService.query).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: undefined,
+          startDate: undefined,
+        })
+      );
+    });
+
     it('should handle service error', async () => {
       mockAuditService.query.mockRejectedValue(new Error('Service error'));
 
@@ -130,6 +161,17 @@ export function registerAdminRoutesAuditVersionContracts(): void {
 
       expect(response.status).toBe(200);
       expect(mockAuditService.getStats).toHaveBeenCalledWith(7);
+    });
+
+    it('should clamp huge days parameter to 3650', async () => {
+      mockAuditService.getStats.mockResolvedValue({ total: 0, byAction: {}, byCategory: {} });
+
+      const response = await adminRoutesRequest()
+        .get('/api/v1/admin/audit-logs/stats')
+        .query({ days: 999999 });
+
+      expect(response.status).toBe(200);
+      expect(mockAuditService.getStats).toHaveBeenCalledWith(3650);
     });
 
     it('should handle service error', async () => {

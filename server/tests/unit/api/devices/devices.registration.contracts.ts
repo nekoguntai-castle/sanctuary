@@ -48,12 +48,14 @@ export function registerDeviceRegistrationTests(): void {
           role: 'owner',
         }),
       });
-      expect(mockPrismaClient.deviceAccount.create).toHaveBeenCalledWith({
-        data: expect.objectContaining({
-          purpose: 'single_sig',
-          scriptType: 'native_segwit',
-          derivationPath: "m/84'/0'/0'",
-        }),
+      expect(mockPrismaClient.deviceAccount.createMany).toHaveBeenCalledWith({
+        data: [
+          expect.objectContaining({
+            purpose: 'single_sig',
+            scriptType: 'native_segwit',
+            derivationPath: "m/84'/0'/0'",
+          }),
+        ],
       });
     });
 
@@ -94,7 +96,13 @@ export function registerDeviceRegistrationTests(): void {
         .send(deviceWithAccounts);
 
       expect(response.status).toBe(201);
-      expect(mockPrismaClient.deviceAccount.create).toHaveBeenCalledTimes(2);
+      expect(mockPrismaClient.deviceAccount.createMany).toHaveBeenCalledTimes(1);
+      expect(mockPrismaClient.deviceAccount.createMany).toHaveBeenCalledWith({
+        data: expect.arrayContaining([
+          expect.objectContaining({ purpose: 'single_sig', derivationPath: "m/84'/0'/0'" }),
+          expect.objectContaining({ purpose: 'multisig', derivationPath: "m/48'/0'/0'/2'" }),
+        ]),
+      });
     });
 
     it('should reject registration without xpub or accounts', async () => {
@@ -256,11 +264,13 @@ export function registerDeviceRegistrationTests(): void {
       };
 
       mockPrismaClient.device.findUnique.mockResolvedValue(existingDevice);
-      mockPrismaClient.deviceAccount.create.mockResolvedValue({
-        id: 'account-new',
-        deviceId: 'existing-device',
-        ...deviceWithMerge.accounts[0],
-      });
+      mockPrismaClient.deviceAccount.createManyAndReturn.mockResolvedValue([
+        {
+          id: 'account-new',
+          deviceId: 'existing-device',
+          ...deviceWithMerge.accounts[0],
+        },
+      ]);
       // Mock the updated device fetch after merge
       mockPrismaClient.device.findUnique.mockResolvedValueOnce(existingDevice).mockResolvedValue({
         ...existingDevice,
@@ -279,12 +289,14 @@ export function registerDeviceRegistrationTests(): void {
       expect(response.body.message).toContain('new account');
       expect(response.body.added).toBe(1);
       expect(response.body.device).toBeDefined();
-      expect(mockPrismaClient.deviceAccount.create).toHaveBeenCalledWith({
-        data: expect.objectContaining({
-          deviceId: 'existing-device',
-          purpose: 'multisig',
-          scriptType: 'native_segwit',
-        }),
+      expect(mockPrismaClient.deviceAccount.createManyAndReturn).toHaveBeenCalledWith({
+        data: [
+          expect.objectContaining({
+            deviceId: 'existing-device',
+            purpose: 'multisig',
+            scriptType: 'native_segwit',
+          }),
+        ],
       });
     });
 
@@ -449,12 +461,14 @@ export function registerDeviceRegistrationTests(): void {
         .post('/api/v1/devices')
         .send(legacyDevice);
 
-      expect(mockPrismaClient.deviceAccount.create).toHaveBeenCalledWith({
-        data: expect.objectContaining({
-          purpose: 'single_sig',
-          scriptType: 'legacy',
-          derivationPath: "m/44'/0'/0'",
-        }),
+      expect(mockPrismaClient.deviceAccount.createMany).toHaveBeenCalledWith({
+        data: [
+          expect.objectContaining({
+            purpose: 'single_sig',
+            scriptType: 'legacy',
+            derivationPath: "m/44'/0'/0'",
+          }),
+        ],
       });
     });
 
@@ -478,12 +492,14 @@ export function registerDeviceRegistrationTests(): void {
         .post('/api/v1/devices')
         .send(multisigDevice);
 
-      expect(mockPrismaClient.deviceAccount.create).toHaveBeenCalledWith({
-        data: expect.objectContaining({
-          purpose: 'multisig',
-          scriptType: 'native_segwit',
-          derivationPath: "m/48'/0'/0'/2'",
-        }),
+      expect(mockPrismaClient.deviceAccount.createMany).toHaveBeenCalledWith({
+        data: [
+          expect.objectContaining({
+            purpose: 'multisig',
+            scriptType: 'native_segwit',
+            derivationPath: "m/48'/0'/0'/2'",
+          }),
+        ],
       });
     });
 
@@ -507,11 +523,13 @@ export function registerDeviceRegistrationTests(): void {
         .post('/api/v1/devices')
         .send(taprootDevice);
 
-      expect(mockPrismaClient.deviceAccount.create).toHaveBeenCalledWith({
-        data: expect.objectContaining({
-          scriptType: 'taproot',
-          derivationPath: "m/86'/0'/0'",
-        }),
+      expect(mockPrismaClient.deviceAccount.createMany).toHaveBeenCalledWith({
+        data: [
+          expect.objectContaining({
+            scriptType: 'taproot',
+            derivationPath: "m/86'/0'/0'",
+          }),
+        ],
       });
     });
 
@@ -535,11 +553,13 @@ export function registerDeviceRegistrationTests(): void {
         .post('/api/v1/devices')
         .send(nestedDevice);
 
-      expect(mockPrismaClient.deviceAccount.create).toHaveBeenCalledWith({
-        data: expect.objectContaining({
-          scriptType: 'nested_segwit',
-          derivationPath: "m/49'/0'/0'",
-        }),
+      expect(mockPrismaClient.deviceAccount.createMany).toHaveBeenCalledWith({
+        data: [
+          expect.objectContaining({
+            scriptType: 'nested_segwit',
+            derivationPath: "m/49'/0'/0'",
+          }),
+        ],
       });
     });
 

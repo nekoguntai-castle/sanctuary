@@ -8,33 +8,63 @@
 import nodemailer, { Transporter } from 'nodemailer';
 import { systemSettingRepository, SystemSettingKeys } from '../../repositories';
 import { decrypt, isEncrypted } from '../../utils/encryption';
+import { decodeStoredString } from '../../utils/safeJson';
 import { createLogger } from '../../utils/logger';
 import { getErrorMessage } from '../../utils/errors';
 import type { SmtpConfig, EmailMessage, EmailSendResult } from './types';
 
 const log = createLogger('EMAIL:SVC');
 
+const SMTP_CONNECTION_TIMEOUT_MS = 10_000;
+const SMTP_SOCKET_TIMEOUT_MS = 30_000;
+
+interface TransporterWithConfig {
+  transporter: Transporter;
+  config: SmtpConfig;
+}
+
 // Cache transporter to reuse connections
 let transporter: Transporter | null = null;
 let cachedConfig: SmtpConfig | null = null;
 
 /**
- * Get SMTP configuration from system settings
+ * Get SMTP configuration from system settings in a single batch query
  */
 export async function getSmtpConfig(): Promise<SmtpConfig | null> {
-  const host = await systemSettingRepository.getString(SystemSettingKeys.SMTP_HOST);
+  const settings = await systemSettingRepository.findByKeys([
+    SystemSettingKeys.SMTP_HOST,
+    SystemSettingKeys.SMTP_PORT,
+    SystemSettingKeys.SMTP_SECURE,
+    SystemSettingKeys.SMTP_USER,
+    SystemSettingKeys.SMTP_PASSWORD,
+    SystemSettingKeys.SMTP_FROM_ADDRESS,
+    SystemSettingKeys.SMTP_FROM_NAME,
+  ]);
+  const byKey = new Map(settings.map((setting) => [setting.key, setting.value]));
+
+  const readString = (key: string): string | null => {
+    const raw = byKey.get(key);
+    return raw === undefined ? null : decodeStoredString(raw);
+  };
+
+  const host = readString(SystemSettingKeys.SMTP_HOST);
 
   // If no host configured, SMTP is not set up
   if (!host) {
     return null;
   }
 
-  const port = await systemSettingRepository.getNumber(SystemSettingKeys.SMTP_PORT, 587);
-  const secure = await systemSettingRepository.getBoolean(SystemSettingKeys.SMTP_SECURE, false);
-  const user = (await systemSettingRepository.getString(SystemSettingKeys.SMTP_USER)) || '';
-  const passwordRaw = (await systemSettingRepository.getString(SystemSettingKeys.SMTP_PASSWORD)) || '';
-  const fromAddress = (await systemSettingRepository.getString(SystemSettingKeys.SMTP_FROM_ADDRESS)) || '';
-  const fromName = (await systemSettingRepository.getString(SystemSettingKeys.SMTP_FROM_NAME)) || 'Sanctuary';
+  const rawPort = byKey.get(SystemSettingKeys.SMTP_PORT);
+  const parsedPort = rawPort === undefined ? NaN : Number(rawPort);
+  const port = Number.isNaN(parsedPort) ? 587 : parsedPort;
+
+  const rawSecure = byKey.get(SystemSettingKeys.SMTP_SECURE);
+  const secure = rawSecure === 'true' || rawSecure === '1';
+
+  const user = readString(SystemSettingKeys.SMTP_USER) || '';
+  const passwordRaw = readString(SystemSettingKeys.SMTP_PASSWORD) || '';
+  const fromAddress = readString(SystemSettingKeys.SMTP_FROM_ADDRESS) || '';
+  const fromName = readString(SystemSettingKeys.SMTP_FROM_NAME) || 'Sanctuary';
 
   // Decrypt password if encrypted
   let password = passwordRaw;
@@ -67,9 +97,9 @@ export async function isSmtpConfigured(): Promise<boolean> {
 }
 
 /**
- * Create or get cached nodemailer transporter
+ * Create or get cached nodemailer transporter along with its config
  */
-async function getTransporter(): Promise<Transporter | null> {
+async function getTransporter(): Promise<TransporterWithConfig | null> {
   const config = await getSmtpConfig();
 
   if (!config) {
@@ -81,7 +111,7 @@ async function getTransporter(): Promise<Transporter | null> {
   const cachedHash = cachedConfig ? JSON.stringify(cachedConfig) : null;
 
   if (transporter && configHash === cachedHash) {
-    return transporter;
+    return { transporter, config };
   }
 
   // Create new transporter and close the previous one before replacing it
@@ -91,6 +121,8 @@ async function getTransporter(): Promise<Transporter | null> {
       host: config.host,
       port: config.port,
       secure: config.secure,
+      connectionTimeout: SMTP_CONNECTION_TIMEOUT_MS,
+      socketTimeout: SMTP_SOCKET_TIMEOUT_MS,
       auth: config.user
         ? {
             user: config.user,
@@ -106,7 +138,7 @@ async function getTransporter(): Promise<Transporter | null> {
     transporter = nextTransporter;
     cachedConfig = config;
     log.info('SMTP transporter created', { host: config.host, port: config.port });
-    return transporter;
+    return { transporter, config };
   } catch (error) {
     log.error('Failed to create SMTP transporter', { error: getErrorMessage(error) });
     return null;
@@ -117,9 +149,9 @@ async function getTransporter(): Promise<Transporter | null> {
  * Send an email
  */
 export async function sendEmail(message: EmailMessage): Promise<EmailSendResult> {
-  const transport = await getTransporter();
+  const resolved = await getTransporter();
 
-  if (!transport) {
+  if (!resolved) {
     log.warn('SMTP not configured, email not sent', { to: message.to });
     return {
       success: false,
@@ -127,13 +159,7 @@ export async function sendEmail(message: EmailMessage): Promise<EmailSendResult>
     };
   }
 
-  const config = await getSmtpConfig();
-  if (!config) {
-    return {
-      success: false,
-      error: 'SMTP configuration not available',
-    };
-  }
+  const { transporter: transport, config } = resolved;
 
   try {
     const result = await transport.sendMail({
@@ -173,9 +199,9 @@ export async function sendEmail(message: EmailMessage): Promise<EmailSendResult>
  * Verify SMTP connection (for testing configuration)
  */
 export async function verifySmtpConnection(): Promise<{ success: boolean; error?: string }> {
-  const transport = await getTransporter();
+  const resolved = await getTransporter();
 
-  if (!transport) {
+  if (!resolved) {
     return {
       success: false,
       error: 'SMTP not configured',
@@ -183,7 +209,7 @@ export async function verifySmtpConnection(): Promise<{ success: boolean; error?
   }
 
   try {
-    await transport.verify();
+    await resolved.transporter.verify();
     log.info('SMTP connection verified successfully');
     return { success: true };
   } catch (error) {

@@ -27,6 +27,7 @@ import {
   removePolicyAddress,
   findPolicyAddressByAddress,
   findPolicyAddressById,
+  findUsageWindow,
   findOrCreateUsageWindow,
   incrementUsageWindow,
   reserveUsageWindow,
@@ -36,6 +37,55 @@ import {
 } from '../../../../src/repositories/policyRepository';
 
 export const registerPolicyRepositoryUsageExportContracts = () => {
+  describe('findUsageWindow', () => {
+    const windowQuery = {
+      policyId: 'policy-1',
+      walletId: 'wallet-1',
+      windowType: 'daily' as const,
+      windowStart: new Date('2026-03-17T00:00:00Z'),
+    };
+
+    it('returns existing window without mutating when found', async () => {
+      (prisma.policyUsageWindow.findFirst as Mock).mockResolvedValue({
+        id: 'window-1',
+        totalSpent: BigInt(5000),
+        txCount: 3,
+      });
+
+      await expect(findUsageWindow(windowQuery)).resolves.toEqual({
+        id: 'window-1',
+        totalSpent: BigInt(5000),
+        txCount: 3,
+      });
+      expect(prisma.policyUsageWindow.findFirst).toHaveBeenCalledWith({
+        where: {
+          policyId: 'policy-1',
+          walletId: 'wallet-1',
+          userId: WALLET_SCOPED_USAGE_WINDOW_USER_ID,
+          windowType: 'daily',
+          windowStart: windowQuery.windowStart,
+        },
+      });
+      expect(prisma.policyUsageWindow.create).not.toHaveBeenCalled();
+    });
+
+    it('returns null without creating a row when missing', async () => {
+      (prisma.policyUsageWindow.findFirst as Mock).mockResolvedValue(null);
+
+      await expect(findUsageWindow({ ...windowQuery, userId: 'user-1' })).resolves.toBeNull();
+      expect(prisma.policyUsageWindow.findFirst).toHaveBeenCalledWith({
+        where: {
+          policyId: 'policy-1',
+          walletId: 'wallet-1',
+          userId: 'user-1',
+          windowType: 'daily',
+          windowStart: windowQuery.windowStart,
+        },
+      });
+      expect(prisma.policyUsageWindow.create).not.toHaveBeenCalled();
+    });
+  });
+
   describe('findOrCreateUsageWindow', () => {
     const windowData = {
       policyId: 'policy-1',
@@ -374,6 +424,7 @@ export const registerPolicyRepositoryUsageExportContracts = () => {
     });
 
     it('exports all usage window operations', () => {
+      expect(policyRepository.findUsageWindow).toBe(findUsageWindow);
       expect(policyRepository.findOrCreateUsageWindow).toBe(findOrCreateUsageWindow);
       expect(policyRepository.incrementUsageWindow).toBe(incrementUsageWindow);
       expect(policyRepository.reserveUsageWindow).toBe(reserveUsageWindow);

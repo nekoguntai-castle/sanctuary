@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   addressRepository: { findByWalletIdWithLabels: vi.fn() },
+  walletRepository: { findByUserId: vi.fn() },
   requireMcpWalletAccess: vi.fn(),
   assertWalletHardwareCapabilityById: vi.fn(),
   assertCanonicalAddressesForWallet: vi.fn(),
@@ -17,7 +18,7 @@ vi.mock('../../../src/repositories', () => ({
   mcpReadRepository: {},
   policyRepository: {},
   utxoRepository: {},
-  walletRepository: {},
+  walletRepository: mocks.walletRepository,
 }));
 
 vi.mock('../../../src/mcp/auth', () => ({
@@ -46,12 +47,16 @@ type ResourceHandler = (
 
 function createServer() {
   const registered = new Map<string, ResourceHandler>();
+  const templates = new Map<string, { listCallback?: (extra: McpHandlerExtra) => Promise<{ resources: Array<{ uri: string; name: string }> }> }>();
   const server = {
-    registerResource: vi.fn((name: string, ...args: unknown[]) => {
+    registerResource: vi.fn((name: string, uriOrTemplate: unknown, ...args: unknown[]) => {
       registered.set(name, args.at(-1) as ResourceHandler);
+      if (uriOrTemplate && typeof uriOrTemplate === 'object' && 'listCallback' in uriOrTemplate) {
+        templates.set(name, uriOrTemplate as { listCallback?: (extra: McpHandlerExtra) => Promise<{ resources: Array<{ uri: string; name: string }> }> });
+      }
     }),
   } as unknown as McpServer;
-  return { server, registered };
+  return { server, registered, templates };
 }
 
 function extraWithContext(): McpHandlerExtra {
@@ -150,5 +155,36 @@ describe('MCP wallet-address resource safety boundaries', () => {
       skip: 0,
       canonicalOnly: false,
     });
+  });
+
+  it('caches listAccessibleWallets per MCP request extra across all 9 wallet ResourceTemplates', async () => {
+    const { server, templates } = createServer();
+    registerMcpResources(server);
+
+    const otherWalletId = '22222222-2222-4222-8222-222222222222';
+    mocks.walletRepository.findByUserId.mockResolvedValue([
+      { id: walletId, name: 'Vault' },
+      { id: otherWalletId, name: 'OutOfScope' },
+    ]);
+
+    const listableTemplates = Array.from(templates.values()).filter(t => typeof t.listCallback === 'function');
+    expect(listableTemplates).toHaveLength(9);
+
+    const firstExtra = extraWithContext();
+    const firstResults = await Promise.all(
+      listableTemplates.map(template => template.listCallback!(firstExtra))
+    );
+
+    expect(mocks.walletRepository.findByUserId).toHaveBeenCalledTimes(1);
+    expect(mocks.walletRepository.findByUserId).toHaveBeenCalledWith('user-1');
+    for (const result of firstResults) {
+      expect(result.resources).toHaveLength(1);
+      expect(result.resources[0].uri).toContain(walletId);
+    }
+
+    // A separate MCP request gets a fresh extra object and re-queries once.
+    const secondExtra = extraWithContext();
+    await Promise.all(listableTemplates.map(template => template.listCallback!(secondExtra)));
+    expect(mocks.walletRepository.findByUserId).toHaveBeenCalledTimes(2);
   });
 });

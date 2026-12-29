@@ -470,8 +470,60 @@ export async function markManyAsSpent(
   return result.count;
 }
 
+const UTXO_BATCH_UPDATE_FIELDS = new Set([
+  'confirmations',
+  'blockHeight',
+  'spent',
+  'frozen',
+]);
+
+async function executeUtxoBatchUpdate(
+  chunk: Array<{ id: string; data: Record<string, unknown> }>,
+  client: PrismaTxClient
+): Promise<void> {
+  const values = chunk.map(item => {
+    for (const field of Object.keys(item.data)) {
+      if (!UTXO_BATCH_UPDATE_FIELDS.has(field)) {
+        throw new Error(`Unsupported UTXO batch-update field: ${field}`);
+      }
+    }
+    const hasConfirmations = Object.prototype.hasOwnProperty.call(item.data, 'confirmations');
+    const hasBlockHeight = Object.prototype.hasOwnProperty.call(item.data, 'blockHeight');
+    const hasSpent = Object.prototype.hasOwnProperty.call(item.data, 'spent');
+    const hasFrozen = Object.prototype.hasOwnProperty.call(item.data, 'frozen');
+    return Prisma.sql`(
+      ${item.id}::text,
+      ${hasConfirmations}::boolean,
+      ${hasConfirmations ? (item.data.confirmations as number) : null}::integer,
+      ${hasBlockHeight}::boolean,
+      ${hasBlockHeight ? (item.data.blockHeight as number | null) : null}::integer,
+      ${hasSpent}::boolean,
+      ${hasSpent ? (item.data.spent as boolean) : null}::boolean,
+      ${hasFrozen}::boolean,
+      ${hasFrozen ? (item.data.frozen as boolean) : null}::boolean
+    )`;
+  });
+
+  await client.$executeRaw(Prisma.sql`
+    UPDATE "utxos" AS u
+    SET "confirmations" = CASE WHEN v."hasConfirmations" THEN v."confirmations" ELSE u."confirmations" END,
+        "blockHeight" = CASE WHEN v."hasBlockHeight" THEN v."blockHeight" ELSE u."blockHeight" END,
+        "spent" = CASE WHEN v."hasSpent" THEN v."spent" ELSE u."spent" END,
+        "frozen" = CASE WHEN v."hasFrozen" THEN v."frozen" ELSE u."frozen" END,
+        "updatedAt" = CURRENT_TIMESTAMP
+    FROM (VALUES ${Prisma.join(values)}) AS v(
+      "id",
+      "hasConfirmations", "confirmations",
+      "hasBlockHeight", "blockHeight",
+      "hasSpent", "spent",
+      "hasFrozen", "frozen"
+    )
+    WHERE u."id" = v."id"
+  `);
+}
+
 /**
- * Batch update UTXOs by ID in chunked $transaction blocks
+ * Batch update UTXOs by ID in chunked batches.
  * Used by sync pipeline for performance-critical bulk updates (e.g., confirmations).
  */
 export async function batchUpdateByIds(
@@ -482,12 +534,7 @@ export async function batchUpdateByIds(
   for (let i = 0; i < updates.length; i += batchSize) {
     const chunk = updates.slice(i, i + batchSize);
     if (client) {
-      for (const item of chunk) {
-        await client.uTXO.update({
-          where: { id: item.id },
-          data: item.data,
-        });
-      }
+      await executeUtxoBatchUpdate(chunk, client);
       continue;
     }
     await prisma.$transaction(
@@ -524,10 +571,23 @@ export async function restoreUnspentByIds(
   for (let i = 0; i < restores.length; i += batchSize) {
     const chunk = restores.slice(i, i + batchSize);
     if (client) {
-      for (const restore of chunk) {
-        const result = await client.uTXO.updateMany(guardedUpdate(restore));
-        restoredCount += result.count;
-      }
+      const values = chunk.map(restore => Prisma.sql`(
+        ${restore.id}::text,
+        ${restore.confirmations}::integer,
+        ${restore.blockHeight}::integer
+      )`);
+      const rows = await client.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+        UPDATE "utxos" AS u
+        SET "confirmations" = v."confirmations",
+            "blockHeight" = v."blockHeight",
+            "spent" = false,
+            "updatedAt" = CURRENT_TIMESTAMP
+        FROM (VALUES ${Prisma.join(values)}) AS v("id", "confirmations", "blockHeight")
+        WHERE u."id" = v."id"
+          AND u."spent" = true
+        RETURNING u."id"
+      `);
+      restoredCount += rows.length;
       continue;
     }
     const results = await prisma.$transaction(

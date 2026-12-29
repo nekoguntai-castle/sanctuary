@@ -124,6 +124,65 @@ export const registerClientServerLimitBatchRateContracts = () => {
     expect(mockCheckWalletAccess).not.toHaveBeenCalled();
   });
 
+  it('batch subscribe deduplicates wallet access checks across channels for the same wallet', async () => {
+    const Server = await loadServer();
+    const server = new Server();
+    activeServers.push(server);
+    const client = createClient({ userId: 'user-1' });
+
+    mockCheckWalletAccess
+      .mockResolvedValueOnce({ hasAccess: true, canEdit: true, role: 'owner' })
+      .mockResolvedValueOnce({ hasAccess: false, canEdit: false, role: 'viewer' });
+
+    await (server as any).handleSubscribeBatch(client, {
+      channels: [
+        'wallet:aaaaaaaa',
+        'wallet:aaaaaaaa:transaction',
+        'wallet:aaaaaaaa:balance',
+        'wallet:aaaaaaaa:confirmation',
+        'wallet:bbbbbbbb',
+        'wallet:bbbbbbbb:transaction',
+      ],
+    });
+
+    const payload = parseLastSend(client);
+    expect(payload.type).toBe('subscribed_batch');
+    expect(payload.data.subscribed).toEqual([
+      'wallet:aaaaaaaa',
+      'wallet:aaaaaaaa:transaction',
+      'wallet:aaaaaaaa:balance',
+      'wallet:aaaaaaaa:confirmation',
+    ]);
+    expect(payload.data.errors).toEqual([
+      { channel: 'wallet:bbbbbbbb', reason: 'Access denied' },
+      { channel: 'wallet:bbbbbbbb:transaction', reason: 'Access denied' },
+    ]);
+    expect(mockCheckWalletAccess).toHaveBeenCalledTimes(2);
+    expect(mockCheckWalletAccess).toHaveBeenNthCalledWith(1, 'aaaaaaaa', 'user-1');
+    expect(mockCheckWalletAccess).toHaveBeenNthCalledWith(2, 'bbbbbbbb', 'user-1');
+  });
+
+  it('batch subscribe allows re-subscribing to already-subscribed channels at the subscription limit', async () => {
+    process.env.MAX_WS_SUBSCRIPTIONS = '2';
+    const Server = await loadServer();
+    const server = new Server();
+    activeServers.push(server);
+    const client = createClient({
+      subscriptions: new Set(['blocks', 'mempool']),
+    });
+
+    await (server as any).handleSubscribeBatch(client, {
+      channels: ['blocks', 'mempool', 'system'],
+    });
+
+    const payload = parseLastSend(client);
+    expect(payload.type).toBe('subscribed_batch');
+    expect(payload.data.subscribed).toEqual(['blocks', 'mempool']);
+    expect(payload.data.errors).toEqual([
+      { channel: 'system', reason: 'Subscription limit reached' },
+    ]);
+  });
+
   it('drops oldest message when queue is full and policy is drop_oldest', async () => {
     process.env.WS_MAX_QUEUE_SIZE = '1';
     process.env.WS_QUEUE_OVERFLOW_POLICY = 'drop_oldest';

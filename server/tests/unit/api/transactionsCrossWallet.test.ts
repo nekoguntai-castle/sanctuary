@@ -186,6 +186,40 @@ describe('transactions cross-wallet routes', () => {
     expect(response.body[1].confirmations).toBe(9);
   });
 
+  it('GET /transactions/recent ignores repeated non-string walletIds query params instead of throwing', async () => {
+    mockPrismaClient.wallet.findMany.mockResolvedValue([]);
+
+    const response = await request(app).get('/api/v1/transactions/recent?walletIds=wallet-1&walletIds=wallet-2');
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual([]);
+    expect(mockPrismaClient.wallet.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.not.objectContaining({
+          id: expect.anything(),
+        }),
+      })
+    );
+  });
+
+  it('GET /transactions/balance-history ignores repeated non-string walletIds query params', async () => {
+    mockPrismaClient.wallet.findMany.mockResolvedValue([]);
+
+    const response = await request(app).get(
+      '/api/v1/transactions/balance-history?walletIds=a&walletIds=b&totalBalance=1000'
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.body).toHaveLength(2);
+    expect(mockPrismaClient.wallet.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.not.objectContaining({
+          id: expect.anything(),
+        }),
+      })
+    );
+  });
+
   it('GET /transactions/recent returns zero confirmations for transactions without valid block height', async () => {
     mockPrismaClient.wallet.findMany.mockResolvedValue([
       { id: 'wallet-1', name: 'Main Wallet', network: 'mainnet' },

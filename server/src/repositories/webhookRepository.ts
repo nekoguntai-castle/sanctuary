@@ -133,13 +133,13 @@ export async function createEndpoint(
       enabled: input.enabled ?? true,
       url: input.url,
       eventTypes: input.eventTypes,
-      filters: jsonValueOrUndefined(input.filters),
+      filters: toNullableJsonValue(input.filters),
       payloadProfile: input.payloadProfile ?? WEBHOOK_PAYLOAD_PROFILE_GENERIC,
       authType: input.authType ?? WEBHOOK_AUTH_TYPE_NONE,
       secretEncrypted: input.secretEncrypted ?? null,
-      headerConfig: jsonValueOrUndefined(input.headerConfig),
-      profileConfig: jsonValueOrUndefined(input.profileConfig),
-      retryConfig: jsonValueOrUndefined(input.retryConfig),
+      headerConfig: toNullableJsonValue(input.headerConfig),
+      profileConfig: toNullableJsonValue(input.profileConfig),
+      retryConfig: toNullableJsonValue(input.retryConfig),
       maxAttempts: input.maxAttempts ?? 5,
       failureNotificationEnabled: input.failureNotificationEnabled ?? true,
       createdByUserId: input.createdByUserId ?? null,
@@ -215,13 +215,13 @@ function updateEndpointRow(
       ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
       ...(input.url !== undefined ? { url: input.url } : {}),
       ...(input.eventTypes !== undefined ? { eventTypes: input.eventTypes } : {}),
-      ...(input.filters !== undefined ? { filters: jsonValueOrNull(input.filters) } : {}),
+      ...(input.filters !== undefined ? { filters: toNullableJsonValue(input.filters) } : {}),
       ...(input.payloadProfile !== undefined ? { payloadProfile: input.payloadProfile } : {}),
       ...(input.authType !== undefined ? { authType: input.authType } : {}),
       ...(input.secretEncrypted !== undefined ? { secretEncrypted: input.secretEncrypted } : {}),
-      ...(input.headerConfig !== undefined ? { headerConfig: jsonValueOrNull(input.headerConfig) } : {}),
-      ...(input.profileConfig !== undefined ? { profileConfig: jsonValueOrNull(input.profileConfig) } : {}),
-      ...(input.retryConfig !== undefined ? { retryConfig: jsonValueOrNull(input.retryConfig) } : {}),
+      ...(input.headerConfig !== undefined ? { headerConfig: toNullableJsonValue(input.headerConfig) } : {}),
+      ...(input.profileConfig !== undefined ? { profileConfig: toNullableJsonValue(input.profileConfig) } : {}),
+      ...(input.retryConfig !== undefined ? { retryConfig: toNullableJsonValue(input.retryConfig) } : {}),
       ...(input.maxAttempts !== undefined ? { maxAttempts: input.maxAttempts } : {}),
       ...(input.failureNotificationEnabled !== undefined
         ? { failureNotificationEnabled: input.failureNotificationEnabled }
@@ -629,11 +629,7 @@ function wildcardEventType(eventType: string): string {
   return lastDotIndex === -1 ? '*' : `${eventType.slice(0, lastDotIndex)}.*`;
 }
 
-function jsonValueOrUndefined(value: Prisma.InputJsonValue | null | undefined) {
-  return value === null ? Prisma.JsonNull : value;
-}
-
-function jsonValueOrNull(value: Prisma.InputJsonValue | null | undefined) {
+function toNullableJsonValue(value: Prisma.InputJsonValue | null | undefined) {
   return value === null ? Prisma.JsonNull : value;
 }
 

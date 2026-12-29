@@ -344,7 +344,7 @@ export function registerPolicyEvaluateControlsTimingTests(context: PolicyEvaluat
           }),
         ]);
 
-        mockPolicyRepo.findOrCreateUsageWindow.mockResolvedValue({
+        mockPolicyRepo.findUsageWindow.mockResolvedValue({
           id: 'w1',
           totalSpent: BigInt(0),
           txCount: 3,
@@ -371,7 +371,7 @@ export function registerPolicyEvaluateControlsTimingTests(context: PolicyEvaluat
           }),
         ]);
 
-        mockPolicyRepo.findOrCreateUsageWindow.mockResolvedValue({
+        mockPolicyRepo.findUsageWindow.mockResolvedValue({
           id: 'w1',
           totalSpent: BigInt(0),
           txCount: 5,
@@ -397,7 +397,7 @@ export function registerPolicyEvaluateControlsTimingTests(context: PolicyEvaluat
           }),
         ]);
 
-        mockPolicyRepo.findOrCreateUsageWindow.mockResolvedValue({
+        mockPolicyRepo.findUsageWindow.mockResolvedValue({
           id: 'w1',
           totalSpent: BigInt(0),
           txCount: 10,
@@ -423,7 +423,7 @@ export function registerPolicyEvaluateControlsTimingTests(context: PolicyEvaluat
           }),
         ]);
 
-        mockPolicyRepo.findOrCreateUsageWindow.mockResolvedValue({
+        mockPolicyRepo.findUsageWindow.mockResolvedValue({
           id: 'w1',
           totalSpent: BigInt(0),
           txCount: 2,
@@ -437,7 +437,7 @@ export function registerPolicyEvaluateControlsTimingTests(context: PolicyEvaluat
         expect(result.allowed).toBe(true);
         expect(result.triggered).toHaveLength(0);
         // 3 window checks: hourly, daily, weekly
-        expect(mockPolicyRepo.findOrCreateUsageWindow).toHaveBeenCalledTimes(3);
+        expect(mockPolicyRepo.findUsageWindow).toHaveBeenCalledTimes(3);
       });
 
       it('uses per_user scope when configured', async () => {
@@ -451,7 +451,7 @@ export function registerPolicyEvaluateControlsTimingTests(context: PolicyEvaluat
           }),
         ]);
 
-        mockPolicyRepo.findOrCreateUsageWindow.mockResolvedValue({
+        mockPolicyRepo.findUsageWindow.mockResolvedValue({
           id: 'w1',
           totalSpent: BigInt(0),
           txCount: 0,
@@ -462,7 +462,7 @@ export function registerPolicyEvaluateControlsTimingTests(context: PolicyEvaluat
           amount: BigInt(100),
         });
 
-        expect(mockPolicyRepo.findOrCreateUsageWindow).toHaveBeenCalledWith(
+        expect(mockPolicyRepo.findUsageWindow).toHaveBeenCalledWith(
           expect.objectContaining({ userId }),
         );
       });
@@ -478,7 +478,7 @@ export function registerPolicyEvaluateControlsTimingTests(context: PolicyEvaluat
           }),
         ]);
 
-        mockPolicyRepo.findOrCreateUsageWindow.mockResolvedValue({
+        mockPolicyRepo.findUsageWindow.mockResolvedValue({
           id: 'w1',
           totalSpent: BigInt(0),
           txCount: 5,

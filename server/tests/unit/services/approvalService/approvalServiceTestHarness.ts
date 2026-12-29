@@ -12,6 +12,7 @@ const approvalMocks = vi.hoisted(() => ({
   mockPolicyRepo: {
     withTransaction: vi.fn(),
     lockApprovalRequestForUpdate: vi.fn().mockResolvedValue(true),
+    lockApprovalRequestsForDraftForUpdate: vi.fn().mockResolvedValue([]),
     findPolicyById: vi.fn(),
     findApprovalRequestById: vi.fn(),
     findApprovalRequestsByDraftId: vi.fn(),
@@ -112,6 +113,7 @@ export function registerApprovalServiceTestHarness() {
       (operation: (tx: unknown) => Promise<unknown>) => operation(mockTx)
     );
     mockPolicyRepo.lockApprovalRequestForUpdate.mockResolvedValue(true);
+    mockPolicyRepo.lockApprovalRequestsForDraftForUpdate.mockResolvedValue([]);
     mockPolicyRepo.findApprovalRequestById.mockReset();
     // Default to winning the conditional resolution. Tests that exercise the
     // lost-race path override this with `null`, which is what the repository

@@ -75,12 +75,12 @@ const priceAdminPolicyLimiter = rateLimitByUser("admin:default");
 router.get(
   "/",
   asyncHandler(async (req, res) => {
-    const { currency = "USD" } = req.query;
+    const currency = readCurrencyQuery(req.query.currency);
 
     // useCache is deliberately ignored: this route is public, so reads always
     // go through the cache (with single-flight refresh) and cannot force a
     // provider fan-out.
-    const price = await priceService.getPrice(currency as string, true);
+    const price = await priceService.getPrice(currency, true);
 
     res.json(price);
   }),
@@ -144,9 +144,9 @@ router.get(
   "/from/:provider",
   asyncHandler(async (req, res) => {
     const { provider } = req.params;
-    const { currency = "USD" } = req.query;
+    const currency = readCurrencyQuery(req.query.currency);
 
-    const price = await priceService.getPriceFrom(provider, currency as string);
+    const price = await priceService.getPriceFrom(provider, currency);
 
     res.json(price);
   }),
@@ -418,14 +418,14 @@ router.get(
     const { date } = req.query;
     const currency = readCurrencyQuery(req.query.currency);
 
-    if (!date) {
+    if (typeof date !== "string" || date.length === 0) {
       throw new InvalidInputError(
         "date parameter is required (YYYY-MM-DD or ISO format)",
       );
     }
 
     // Parse date
-    const parsedDate = new Date(date as string);
+    const parsedDate = new Date(date);
 
     if (isNaN(parsedDate.getTime())) {
       throw new InvalidInputError(

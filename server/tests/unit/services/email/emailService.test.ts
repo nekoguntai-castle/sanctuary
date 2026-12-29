@@ -19,9 +19,7 @@ const { mockSystemSettingRepository, mockNodemailer, mockTransporter } = vi.hois
   };
 
   const mockSystemSettingRepository = {
-    getValue: vi.fn(),
-    getNumber: vi.fn(),
-    getBoolean: vi.fn(),
+    findByKeys: vi.fn(),
   };
 
   return { mockSystemSettingRepository, mockNodemailer, mockTransporter };
@@ -33,17 +31,7 @@ vi.mock('nodemailer', () => ({
 }));
 
 vi.mock('../../../../src/repositories', () => ({
-  systemSettingRepository: {
-    ...mockSystemSettingRepository,
-    // Same semantics as the real reader: getValue, then decode a JSON-encoded string.
-    getString: async (key: string) => {
-      const { decodeStoredString } = await vi.importActual<typeof import('../../../../src/utils/safeJson')>(
-        '../../../../src/utils/safeJson',
-      );
-      const value = await mockSystemSettingRepository.getValue(key);
-      return value === null ? null : decodeStoredString(value);
-    },
-  },
+  systemSettingRepository: mockSystemSettingRepository,
   SystemSettingKeys: {
     SMTP_HOST: 'smtp.host',
     SMTP_PORT: 'smtp.port',
@@ -79,6 +67,13 @@ import {
 } from '../../../../src/services/email/emailService';
 import { decrypt } from '../../../../src/utils/encryption';
 
+function mockSmtpSettings(values: Record<string, string | null | undefined>) {
+  const rows = Object.entries(values)
+    .filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+    .map(([key, value]) => ({ key, value }));
+  mockSystemSettingRepository.findByKeys.mockResolvedValue(rows);
+}
+
 describe('Email Service', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -92,29 +87,28 @@ describe('Email Service', () => {
 
   describe('getSmtpConfig', () => {
     it('should return null when SMTP host is not configured', async () => {
-      mockSystemSettingRepository.getValue.mockResolvedValue(null);
+      mockSmtpSettings({});
 
       const config = await getSmtpConfig();
 
       expect(config).toBeNull();
+      expect(mockSystemSettingRepository.findByKeys).toHaveBeenCalledTimes(1);
     });
 
-    it('should return config when SMTP host is configured', async () => {
-      mockSystemSettingRepository.getValue.mockImplementation((key: string) => {
-        const values: Record<string, string> = {
-          'smtp.host': 'smtp.example.com',
-          'smtp.user': 'user@example.com',
-          'smtp.password': 'password123',
-          'smtp.fromAddress': 'noreply@example.com',
-          'smtp.fromName': 'Test App',
-        };
-        return Promise.resolve(values[key] || null);
+    it('should return config when SMTP host is configured in a single batch query', async () => {
+      mockSmtpSettings({
+        'smtp.host': 'smtp.example.com',
+        'smtp.port': '587',
+        'smtp.secure': 'false',
+        'smtp.user': 'user@example.com',
+        'smtp.password': 'password123',
+        'smtp.fromAddress': 'noreply@example.com',
+        'smtp.fromName': 'Test App',
       });
-      mockSystemSettingRepository.getNumber.mockResolvedValue(587);
-      mockSystemSettingRepository.getBoolean.mockResolvedValue(false);
 
       const config = await getSmtpConfig();
 
+      expect(mockSystemSettingRepository.findByKeys).toHaveBeenCalledTimes(1);
       expect(config).toEqual({
         host: 'smtp.example.com',
         port: 587,
@@ -126,19 +120,30 @@ describe('Email Service', () => {
       });
     });
 
-    it('should decrypt encrypted password', async () => {
-      mockSystemSettingRepository.getValue.mockImplementation((key: string) => {
-        const values: Record<string, string> = {
-          'smtp.host': 'smtp.example.com',
-          'smtp.user': 'user@example.com',
-          'smtp.password': 'encrypted:secret123',
-          'smtp.fromAddress': 'noreply@example.com',
-          'smtp.fromName': 'Test App',
-        };
-        return Promise.resolve(values[key] || null);
+    it('should default port to 587 when missing or invalid and support secure="1"', async () => {
+      mockSmtpSettings({
+        'smtp.host': 'smtp.example.com',
+        'smtp.port': 'not-a-number',
+        'smtp.secure': '1',
+        'smtp.fromAddress': 'noreply@example.com',
       });
-      mockSystemSettingRepository.getNumber.mockResolvedValue(587);
-      mockSystemSettingRepository.getBoolean.mockResolvedValue(false);
+
+      const config = await getSmtpConfig();
+
+      expect(config?.port).toBe(587);
+      expect(config?.secure).toBe(true);
+    });
+
+    it('should decrypt encrypted password', async () => {
+      mockSmtpSettings({
+        'smtp.host': 'smtp.example.com',
+        'smtp.port': '587',
+        'smtp.secure': 'false',
+        'smtp.user': 'user@example.com',
+        'smtp.password': 'encrypted:secret123',
+        'smtp.fromAddress': 'noreply@example.com',
+        'smtp.fromName': 'Test App',
+      });
 
       const config = await getSmtpConfig();
 
@@ -146,18 +151,15 @@ describe('Email Service', () => {
     });
 
     it('falls back to empty password when decryption fails', async () => {
-      mockSystemSettingRepository.getValue.mockImplementation((key: string) => {
-        const values: Record<string, string> = {
-          'smtp.host': 'smtp.example.com',
-          'smtp.user': 'user@example.com',
-          'smtp.password': 'encrypted:broken',
-          'smtp.fromAddress': 'noreply@example.com',
-          'smtp.fromName': 'Test App',
-        };
-        return Promise.resolve(values[key] || null);
+      mockSmtpSettings({
+        'smtp.host': 'smtp.example.com',
+        'smtp.port': '587',
+        'smtp.secure': 'false',
+        'smtp.user': 'user@example.com',
+        'smtp.password': 'encrypted:broken',
+        'smtp.fromAddress': 'noreply@example.com',
+        'smtp.fromName': 'Test App',
       });
-      mockSystemSettingRepository.getNumber.mockResolvedValue(587);
-      mockSystemSettingRepository.getBoolean.mockResolvedValue(false);
       (decrypt as any).mockImplementationOnce(() => {
         throw new Error('decrypt failed');
       });
@@ -168,28 +170,24 @@ describe('Email Service', () => {
     });
 
     it('should use default fromName when not configured', async () => {
-      mockSystemSettingRepository.getValue.mockImplementation((key: string) => {
-        const values: Record<string, string | null> = {
-          'smtp.host': 'smtp.example.com',
-          'smtp.user': '',
-          'smtp.password': '',
-          'smtp.fromAddress': 'noreply@example.com',
-          'smtp.fromName': null,
-        };
-        return Promise.resolve(values[key] ?? null);
+      mockSmtpSettings({
+        'smtp.host': 'smtp.example.com',
+        'smtp.user': '',
+        'smtp.password': '',
+        'smtp.fromAddress': 'noreply@example.com',
+        'smtp.fromName': null,
       });
-      mockSystemSettingRepository.getNumber.mockResolvedValue(587);
-      mockSystemSettingRepository.getBoolean.mockResolvedValue(false);
 
       const config = await getSmtpConfig();
 
       expect(config?.fromName).toBe('Sanctuary');
+      expect(config?.port).toBe(587);
     });
   });
 
   describe('isSmtpConfigured', () => {
     it('should return false when no SMTP host configured', async () => {
-      mockSystemSettingRepository.getValue.mockResolvedValue(null);
+      mockSmtpSettings({});
 
       const result = await isSmtpConfigured();
 
@@ -197,15 +195,10 @@ describe('Email Service', () => {
     });
 
     it('should return false when no fromAddress configured', async () => {
-      mockSystemSettingRepository.getValue.mockImplementation((key: string) => {
-        const values: Record<string, string | null> = {
-          'smtp.host': 'smtp.example.com',
-          'smtp.fromAddress': '',
-        };
-        return Promise.resolve(values[key] ?? null);
+      mockSmtpSettings({
+        'smtp.host': 'smtp.example.com',
+        'smtp.fromAddress': '',
       });
-      mockSystemSettingRepository.getNumber.mockResolvedValue(587);
-      mockSystemSettingRepository.getBoolean.mockResolvedValue(false);
 
       const result = await isSmtpConfigured();
 
@@ -213,16 +206,11 @@ describe('Email Service', () => {
     });
 
     it('should return true when host and fromAddress are configured', async () => {
-      mockSystemSettingRepository.getValue.mockImplementation((key: string) => {
-        const values: Record<string, string> = {
-          'smtp.host': 'smtp.example.com',
-          'smtp.fromAddress': 'noreply@example.com',
-          'smtp.fromName': 'Test',
-        };
-        return Promise.resolve(values[key] || '');
+      mockSmtpSettings({
+        'smtp.host': 'smtp.example.com',
+        'smtp.fromAddress': 'noreply@example.com',
+        'smtp.fromName': 'Test',
       });
-      mockSystemSettingRepository.getNumber.mockResolvedValue(587);
-      mockSystemSettingRepository.getBoolean.mockResolvedValue(false);
 
       const result = await isSmtpConfigured();
 
@@ -239,7 +227,7 @@ describe('Email Service', () => {
     };
 
     it('should return error when SMTP not configured', async () => {
-      mockSystemSettingRepository.getValue.mockResolvedValue(null);
+      mockSmtpSettings({});
 
       const result = await sendEmail(testMessage);
 
@@ -249,19 +237,16 @@ describe('Email Service', () => {
       });
     });
 
-    it('should send email when SMTP is configured', async () => {
-      mockSystemSettingRepository.getValue.mockImplementation((key: string) => {
-        const values: Record<string, string> = {
-          'smtp.host': 'smtp.example.com',
-          'smtp.user': 'user@example.com',
-          'smtp.password': 'password',
-          'smtp.fromAddress': 'noreply@example.com',
-          'smtp.fromName': 'Test App',
-        };
-        return Promise.resolve(values[key] || '');
+    it('should send email with a single settings query and configured timeouts', async () => {
+      mockSmtpSettings({
+        'smtp.host': 'smtp.example.com',
+        'smtp.port': '587',
+        'smtp.secure': 'false',
+        'smtp.user': 'user@example.com',
+        'smtp.password': 'password',
+        'smtp.fromAddress': 'noreply@example.com',
+        'smtp.fromName': 'Test App',
       });
-      mockSystemSettingRepository.getNumber.mockResolvedValue(587);
-      mockSystemSettingRepository.getBoolean.mockResolvedValue(false);
 
       mockTransporter.sendMail.mockResolvedValue({ messageId: 'test-message-id' });
 
@@ -271,6 +256,16 @@ describe('Email Service', () => {
         success: true,
         messageId: 'test-message-id',
       });
+      expect(mockSystemSettingRepository.findByKeys).toHaveBeenCalledTimes(1);
+      expect(mockNodemailer.createTransport).toHaveBeenCalledWith(
+        expect.objectContaining({
+          host: 'smtp.example.com',
+          port: 587,
+          secure: false,
+          connectionTimeout: 10_000,
+          socketTimeout: 30_000,
+        })
+      );
       expect(mockTransporter.sendMail).toHaveBeenCalledWith({
         from: '"Test App" <noreply@example.com>',
         to: 'recipient@example.com',
@@ -281,16 +276,11 @@ describe('Email Service', () => {
     });
 
     it('should handle nodemailer send errors', async () => {
-      mockSystemSettingRepository.getValue.mockImplementation((key: string) => {
-        const values: Record<string, string> = {
-          'smtp.host': 'smtp.example.com',
-          'smtp.fromAddress': 'noreply@example.com',
-          'smtp.fromName': 'Test App',
-        };
-        return Promise.resolve(values[key] || '');
+      mockSmtpSettings({
+        'smtp.host': 'smtp.example.com',
+        'smtp.fromAddress': 'noreply@example.com',
+        'smtp.fromName': 'Test App',
       });
-      mockSystemSettingRepository.getNumber.mockResolvedValue(587);
-      mockSystemSettingRepository.getBoolean.mockResolvedValue(false);
 
       mockTransporter.sendMail.mockRejectedValue(new Error('SMTP connection refused'));
 
@@ -303,16 +293,11 @@ describe('Email Service', () => {
     });
 
     it('returns SMTP not configured when transporter creation throws', async () => {
-      mockSystemSettingRepository.getValue.mockImplementation((key: string) => {
-        const values: Record<string, string> = {
-          'smtp.host': 'smtp.example.com',
-          'smtp.fromAddress': 'noreply@example.com',
-          'smtp.fromName': 'Test App',
-        };
-        return Promise.resolve(values[key] || '');
+      mockSmtpSettings({
+        'smtp.host': 'smtp.example.com',
+        'smtp.fromAddress': 'noreply@example.com',
+        'smtp.fromName': 'Test App',
       });
-      mockSystemSettingRepository.getNumber.mockResolvedValue(587);
-      mockSystemSettingRepository.getBoolean.mockResolvedValue(false);
       mockNodemailer.createTransport.mockImplementationOnce(() => {
         throw new Error('bad transport config');
       });
@@ -325,43 +310,12 @@ describe('Email Service', () => {
       });
     });
 
-    it('returns configuration-not-available when config disappears after transporter creation', async () => {
-      let hostReads = 0;
-      mockSystemSettingRepository.getValue.mockImplementation((key: string) => {
-        if (key === 'smtp.host') {
-          hostReads += 1;
-          return Promise.resolve(hostReads === 1 ? 'smtp.example.com' : null);
-        }
-        const values: Record<string, string> = {
-          'smtp.user': 'user@example.com',
-          'smtp.password': 'password',
-          'smtp.fromAddress': 'noreply@example.com',
-          'smtp.fromName': 'Test App',
-        };
-        return Promise.resolve(values[key] || '');
-      });
-      mockSystemSettingRepository.getNumber.mockResolvedValue(587);
-      mockSystemSettingRepository.getBoolean.mockResolvedValue(false);
-
-      const result = await sendEmail(testMessage);
-
-      expect(result).toEqual({
-        success: false,
-        error: 'SMTP configuration not available',
-      });
-    });
-
     it('should cache transporter and reuse it', async () => {
-      mockSystemSettingRepository.getValue.mockImplementation((key: string) => {
-        const values: Record<string, string> = {
-          'smtp.host': 'smtp.example.com',
-          'smtp.fromAddress': 'noreply@example.com',
-          'smtp.fromName': 'Test App',
-        };
-        return Promise.resolve(values[key] || '');
+      mockSmtpSettings({
+        'smtp.host': 'smtp.example.com',
+        'smtp.fromAddress': 'noreply@example.com',
+        'smtp.fromName': 'Test App',
       });
-      mockSystemSettingRepository.getNumber.mockResolvedValue(587);
-      mockSystemSettingRepository.getBoolean.mockResolvedValue(false);
 
       mockTransporter.sendMail.mockResolvedValue({ messageId: 'test-id' });
 
@@ -376,7 +330,7 @@ describe('Email Service', () => {
 
   describe('verifySmtpConnection', () => {
     it('should return error when SMTP not configured', async () => {
-      mockSystemSettingRepository.getValue.mockResolvedValue(null);
+      mockSmtpSettings({});
 
       const result = await verifySmtpConnection();
 
@@ -387,15 +341,10 @@ describe('Email Service', () => {
     });
 
     it('should return success when connection is valid', async () => {
-      mockSystemSettingRepository.getValue.mockImplementation((key: string) => {
-        const values: Record<string, string> = {
-          'smtp.host': 'smtp.example.com',
-          'smtp.fromAddress': 'noreply@example.com',
-        };
-        return Promise.resolve(values[key] || '');
+      mockSmtpSettings({
+        'smtp.host': 'smtp.example.com',
+        'smtp.fromAddress': 'noreply@example.com',
       });
-      mockSystemSettingRepository.getNumber.mockResolvedValue(587);
-      mockSystemSettingRepository.getBoolean.mockResolvedValue(false);
 
       mockTransporter.verify.mockResolvedValue(true);
 
@@ -405,15 +354,10 @@ describe('Email Service', () => {
     });
 
     it('should return error when connection verification fails', async () => {
-      mockSystemSettingRepository.getValue.mockImplementation((key: string) => {
-        const values: Record<string, string> = {
-          'smtp.host': 'smtp.example.com',
-          'smtp.fromAddress': 'noreply@example.com',
-        };
-        return Promise.resolve(values[key] || '');
+      mockSmtpSettings({
+        'smtp.host': 'smtp.example.com',
+        'smtp.fromAddress': 'noreply@example.com',
       });
-      mockSystemSettingRepository.getNumber.mockResolvedValue(587);
-      mockSystemSettingRepository.getBoolean.mockResolvedValue(false);
 
       mockTransporter.verify.mockRejectedValue(new Error('Connection timeout'));
 
@@ -428,16 +372,11 @@ describe('Email Service', () => {
 
   describe('clearTransporterCache', () => {
     it('should clear cached transporter', async () => {
-      mockSystemSettingRepository.getValue.mockImplementation((key: string) => {
-        const values: Record<string, string> = {
-          'smtp.host': 'smtp.example.com',
-          'smtp.fromAddress': 'noreply@example.com',
-          'smtp.fromName': 'Test',
-        };
-        return Promise.resolve(values[key] || '');
+      mockSmtpSettings({
+        'smtp.host': 'smtp.example.com',
+        'smtp.fromAddress': 'noreply@example.com',
+        'smtp.fromName': 'Test',
       });
-      mockSystemSettingRepository.getNumber.mockResolvedValue(587);
-      mockSystemSettingRepository.getBoolean.mockResolvedValue(false);
 
       mockTransporter.sendMail.mockResolvedValue({ messageId: 'test-id' });
 
@@ -457,16 +396,13 @@ describe('Email Service', () => {
 
     it('P3-7: closes the previous transporter before replacing it when SMTP config changes', async () => {
       let smtpHost = 'smtp1.example.com';
-      mockSystemSettingRepository.getValue.mockImplementation((key: string) => {
-        const values: Record<string, string> = {
-          'smtp.host': smtpHost,
-          'smtp.fromAddress': 'noreply@example.com',
-          'smtp.fromName': 'Test',
-        };
-        return Promise.resolve(values[key] || '');
-      });
-      mockSystemSettingRepository.getNumber.mockResolvedValue(587);
-      mockSystemSettingRepository.getBoolean.mockResolvedValue(false);
+      mockSystemSettingRepository.findByKeys.mockImplementation(async () => [
+        { key: 'smtp.host', value: smtpHost },
+        { key: 'smtp.port', value: '587' },
+        { key: 'smtp.secure', value: 'false' },
+        { key: 'smtp.fromAddress', value: 'noreply@example.com' },
+        { key: 'smtp.fromName', value: 'Test' },
+      ]);
 
       const firstTransporter = {
         sendMail: vi.fn().mockResolvedValue({ messageId: 'msg-1' }),

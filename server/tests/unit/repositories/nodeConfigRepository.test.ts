@@ -5,11 +5,12 @@
  */
 
 import { vi, Mock } from 'vitest';
-import type { Prisma } from '../../../src/generated/prisma/client';
+import { Prisma } from '../../../src/generated/prisma/client';
 
 vi.mock('../../../src/models/prisma', () => ({
   __esModule: true,
   default: {
+    $transaction: vi.fn((ops: Promise<unknown>[]) => Promise.all(ops)),
     nodeConfig: {
       findFirst: vi.fn(),
       create: vi.fn(),
@@ -191,6 +192,44 @@ describe('Node Config Repository', () => {
         data: expect.objectContaining({ id: 'custom-id' }),
       });
     });
+
+    it('recovers from concurrent startup P2002 race by re-reading findDefault', async () => {
+      const p2002 = new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: 'P2002',
+        clientVersion: 'test',
+      });
+      (prisma.nodeConfig.findFirst as Mock)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(mockNodeConfig);
+      (prisma.nodeConfig.create as Mock).mockRejectedValueOnce(p2002);
+
+      const result = await nodeConfigRepository.findOrCreateDefault(
+        makeNodeConfigCreateInput()
+      );
+
+      expect(result).toEqual(mockNodeConfig);
+      expect(prisma.nodeConfig.findFirst).toHaveBeenCalledTimes(2);
+    });
+
+    it('rethrows P2002 if re-read findDefault still returns null, and rethrows other errors', async () => {
+      const p2002 = new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: 'P2002',
+        clientVersion: 'test',
+      });
+      (prisma.nodeConfig.findFirst as Mock).mockResolvedValue(null);
+      (prisma.nodeConfig.create as Mock).mockRejectedValueOnce(p2002);
+
+      await expect(
+        nodeConfigRepository.findOrCreateDefault(makeNodeConfigCreateInput())
+      ).rejects.toBe(p2002);
+
+      const otherError = new Error('connection refused');
+      (prisma.nodeConfig.create as Mock).mockRejectedValueOnce(otherError);
+
+      await expect(
+        nodeConfigRepository.findOrCreateDefault(makeNodeConfigCreateInput())
+      ).rejects.toBe(otherError);
+    });
   });
 
   describe('update', () => {
@@ -222,6 +261,7 @@ describe('Node Config Repository', () => {
         useSsl: true,
       });
 
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
       expect(prisma.nodeConfig.updateMany).toHaveBeenCalledWith({
         where: { isDefault: true },
         data: { isDefault: false },
@@ -624,6 +664,7 @@ describe('Node Config Repository', () => {
         { id: 'es-3', priority: 2 },
       ]);
 
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
       expect(prisma.electrumServer.update).toHaveBeenCalledTimes(3);
       expect(prisma.electrumServer.update).toHaveBeenCalledWith({
         where: { id: 'es-1' },

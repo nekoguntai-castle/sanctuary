@@ -110,7 +110,7 @@ export function registerPolicyEvaluateErrorPreviewMultipleTests(context: PolicyE
           }),
         ]);
 
-        mockPolicyRepo.findOrCreateUsageWindow.mockRejectedValue('non-error string thrown');
+        mockPolicyRepo.findUsageWindow.mockRejectedValue('non-error string thrown');
 
         const result = await getPolicyEvaluationEngine().evaluatePolicies({
           walletId, userId, recipient,
@@ -156,6 +156,45 @@ export function registerPolicyEvaluateErrorPreviewMultipleTests(context: PolicyE
           preview: true,
         });
 
+        expect(mockPolicyRepo.createPolicyEvent).not.toHaveBeenCalled();
+      });
+
+      it('does not create usage windows during preview evaluation and treats missing windows as zero usage', async () => {
+        mockVaultPolicyService.getActivePoliciesForWallet.mockResolvedValue([
+          makePolicy({
+            id: 'p-spend',
+            name: 'Daily Cap',
+            type: 'spending_limit',
+            enforcement: 'enforce',
+            config: { daily: 1_000_000, scope: 'wallet' },
+          }),
+          makePolicy({
+            id: 'p-vel',
+            name: 'Daily Velocity',
+            type: 'velocity',
+            enforcement: 'enforce',
+            config: { maxPerDay: 5, scope: 'wallet' },
+          }),
+        ]);
+        mockPolicyRepo.findUsageWindow.mockResolvedValue(null);
+
+        const result = await getPolicyEvaluationEngine().evaluatePolicies({
+          walletId,
+          userId,
+          recipient,
+          amount: BigInt(250_000),
+          preview: true,
+        });
+
+        expect(result.allowed).toBe(true);
+        expect(result.triggered).toHaveLength(0);
+        expect(result.limits?.daily).toEqual({
+          used: 0,
+          limit: 1_000_000,
+          remaining: 1_000_000,
+        });
+        expect(mockPolicyRepo.findUsageWindow).toHaveBeenCalledTimes(2);
+        expect(mockPolicyRepo.findOrCreateUsageWindow).not.toHaveBeenCalled();
         expect(mockPolicyRepo.createPolicyEvent).not.toHaveBeenCalled();
       });
 
@@ -416,7 +455,7 @@ export function registerPolicyEvaluateErrorPreviewMultipleTests(context: PolicyE
         ]);
 
         mockPolicyRepo.findPolicyAddresses.mockResolvedValue([]);
-        mockPolicyRepo.findOrCreateUsageWindow.mockResolvedValue({
+        mockPolicyRepo.findUsageWindow.mockResolvedValue({
           id: 'w1',
           totalSpent: BigInt(0),
           txCount: 0,

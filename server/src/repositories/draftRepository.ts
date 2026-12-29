@@ -24,6 +24,9 @@ import { RESOLVED_APPROVAL_STATUSES } from './approvalStatuses';
  * repository list/update/cleanup paths treat it as archived, not actionable.
  */
 export const ACTIONABLE_DRAFT_STATUSES = ACTIONABLE_DRAFT_STATUS_VALUES;
+export const ACTIONABLE_DRAFT_WHERE: Prisma.DraftTransactionWhereInput = {
+  status: { in: [...ACTIONABLE_DRAFT_STATUS_VALUES] },
+};
 export { BROADCASTED_DRAFT_STATUS };
 export type { DraftLifecycleStatus, DraftStatus };
 
@@ -374,7 +377,7 @@ function compactNullish<T extends Record<string, unknown>>(values: T): Partial<T
   ) as Partial<T>;
 }
 
-function buildActionableDraftWhere(
+export function buildActionableDraftWhere(
   where: Prisma.DraftTransactionWhereInput = {}
 ): Prisma.DraftTransactionWhereInput {
   return {
@@ -507,11 +510,11 @@ export async function updateApprovalStatus(
 }
 
 /**
- * Count drafts for a wallet
+ * Count actionable drafts for a wallet
  */
 export async function countByWalletId(walletId: string): Promise<number> {
   return prisma.draftTransaction.count({
-    where: { walletId },
+    where: buildActionableDraftWhere({ walletId }),
   });
 }
 
@@ -540,13 +543,14 @@ export interface DraftSupportStats {
 }
 
 export async function getSupportStats(now: Date = new Date()): Promise<DraftSupportStats> {
+  const actionableWhere = buildActionableDraftWhere();
   const [total, statusGroups, approvalGroups, expired, agentLinked, rbf] = await Promise.all([
-    prisma.draftTransaction.count(),
-    prisma.draftTransaction.groupBy({ by: ['status'], _count: { _all: true } }),
-    prisma.draftTransaction.groupBy({ by: ['approvalStatus'], _count: { _all: true } }),
-    prisma.draftTransaction.count({ where: expiredDraftWhere(now) }),
-    prisma.draftTransaction.count({ where: { agentId: { not: null } } }),
-    prisma.draftTransaction.count({ where: { isRBF: true } }),
+    prisma.draftTransaction.count({ where: actionableWhere }),
+    prisma.draftTransaction.groupBy({ by: ['status'], where: actionableWhere, _count: { _all: true } }),
+    prisma.draftTransaction.groupBy({ by: ['approvalStatus'], where: actionableWhere, _count: { _all: true } }),
+    prisma.draftTransaction.count({ where: buildActionableDraftWhere(expiredDraftWhere(now)) }),
+    prisma.draftTransaction.count({ where: buildActionableDraftWhere({ agentId: { not: null } }) }),
+    prisma.draftTransaction.count({ where: buildActionableDraftWhere({ isRBF: true }) }),
   ]);
 
   return {

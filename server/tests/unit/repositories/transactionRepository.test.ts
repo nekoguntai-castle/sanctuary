@@ -19,12 +19,19 @@ vi.mock('../../../src/models/prisma', () => ({
       findMany: vi.fn(),
       findFirst: vi.fn(),
       findUnique: vi.fn(),
+      update: vi.fn(),
       updateMany: vi.fn(),
+      createManyAndReturn: vi.fn(),
       count: vi.fn(),
       groupBy: vi.fn(),
     },
     transactionInput: {
       findMany: vi.fn(),
+      createMany: vi.fn(),
+    },
+    transactionOutput: {
+      createMany: vi.fn(),
+      updateMany: vi.fn(),
     },
   },
 }));
@@ -239,6 +246,28 @@ describe('Transaction Repository', () => {
         skip: undefined,
       });
     });
+
+    it('forwards select mutually exclusively with include when select is supplied', async () => {
+      (prisma.transaction.findMany as Mock).mockResolvedValue([mockTransaction]);
+
+      await transactionRepository.findByWalletIdWithDetails('wallet-456', {
+        select: { id: true, txid: true, fee: true },
+        orderBy: { createdAt: 'desc' },
+        take: 10,
+      });
+
+      expect(prisma.transaction.findMany).toHaveBeenCalledWith({
+        where: {
+          walletId: 'wallet-456',
+          rbfStatus: { not: 'replaced' },
+          AND: {},
+        },
+        select: { id: true, txid: true, fee: true },
+        orderBy: { createdAt: 'desc' },
+        take: 10,
+        skip: undefined,
+      });
+    });
   });
 
   describe('findByWalletIdsWithDetails', () => {
@@ -307,113 +336,6 @@ describe('Transaction Repository', () => {
         },
         select: { id: true, txid: true, blockHeight: true, confirmations: true },
       });
-    });
-  });
-
-  describe('findByWalletIdPaginated', () => {
-    it('should return paginated results', async () => {
-      const transactions = Array.from({ length: 51 }, (_, i) => ({
-        ...mockTransaction,
-        id: `tx-${i}`,
-        blockTime: new Date(`2025-01-${String(i + 1).padStart(2, '0')}`),
-      }));
-
-      (prisma.transaction.findMany as Mock).mockResolvedValue(transactions);
-      (prisma.transaction.count as Mock).mockResolvedValue(100);
-
-      const result = await transactionRepository.findByWalletIdPaginated('wallet-456', {
-        limit: 50,
-        includeCount: true,
-      });
-
-      expect(result.items).toHaveLength(50);
-      expect(result.hasMore).toBe(true);
-      expect(result.totalCount).toBe(100);
-      expect(prisma.transaction.findMany).toHaveBeenCalledWith(expect.objectContaining({
-        where: expect.objectContaining({
-          walletId: 'wallet-456',
-          rbfStatus: { not: 'replaced' },
-        }),
-      }));
-      expect(prisma.transaction.count).toHaveBeenCalledWith({
-        where: { walletId: 'wallet-456', rbfStatus: { not: 'replaced' } },
-      });
-    });
-
-    it('should use cursor-based pagination with forward direction', async () => {
-      (prisma.transaction.findMany as Mock).mockResolvedValue([mockTransaction]);
-
-      const cursor = { blockTime: new Date('2025-01-01'), id: 'tx-100' };
-      await transactionRepository.findByWalletIdPaginated('wallet-456', {
-        cursor,
-        direction: 'forward',
-      });
-
-      expect(prisma.transaction.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: expect.objectContaining({
-            walletId: 'wallet-456',
-            OR: expect.any(Array),
-          }),
-          orderBy: [{ blockTime: 'desc' }, { id: 'desc' }],
-        })
-      );
-    });
-
-    it('should use cursor-based pagination with backward direction', async () => {
-      (prisma.transaction.findMany as Mock).mockResolvedValue([
-        { ...mockTransaction, id: 'tx-1' },
-        { ...mockTransaction, id: 'tx-2' },
-      ]);
-
-      const cursor = { blockTime: new Date('2025-01-01'), id: 'tx-100' };
-      await transactionRepository.findByWalletIdPaginated('wallet-456', {
-        cursor,
-        direction: 'backward',
-      });
-
-      expect(prisma.transaction.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          orderBy: [{ blockTime: 'asc' }, { id: 'asc' }],
-        })
-      );
-    });
-
-    it('should cap limit at 200', async () => {
-      (prisma.transaction.findMany as Mock).mockResolvedValue([]);
-
-      await transactionRepository.findByWalletIdPaginated('wallet-456', { limit: 500 });
-
-      expect(prisma.transaction.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          take: 201, // 200 + 1 for hasMore detection
-        })
-      );
-    });
-
-    it('should indicate no more results at end', async () => {
-      (prisma.transaction.findMany as Mock).mockResolvedValue([mockTransaction]);
-
-      const result = await transactionRepository.findByWalletIdPaginated('wallet-456', {
-        limit: 50,
-      });
-
-      expect(result.hasMore).toBe(false);
-      expect(result.nextCursor).toBeNull();
-    });
-
-    it('should keep nextCursor null when last paged item has null blockTime', async () => {
-      (prisma.transaction.findMany as Mock).mockResolvedValue([
-        { ...mockTransaction, id: 'tx-null-time', blockTime: null },
-        { ...mockTransaction, id: 'tx-extra', blockTime: new Date('2025-01-02') },
-      ]);
-
-      const result = await transactionRepository.findByWalletIdPaginated('wallet-456', {
-        limit: 1,
-      });
-
-      expect(result.hasMore).toBe(true);
-      expect(result.nextCursor).toBeNull();
     });
   });
 
@@ -826,6 +748,123 @@ describe('Transaction Repository', () => {
       await transactionRepository.findLocallySpentOutpointKeys('wallet-1', keys);
 
       expect(prisma.transactionInput.findMany).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('findSentWithOutputs', () => {
+    it('selects only id, txid, fee, and outputs (omitting rawTx)', async () => {
+      (prisma.transaction.findMany as Mock).mockResolvedValue([]);
+
+      await transactionRepository.findSentWithOutputs('wallet-456');
+
+      expect(prisma.transaction.findMany).toHaveBeenCalledWith({
+        where: { walletId: 'wallet-456', type: 'sent' },
+        select: {
+          id: true,
+          txid: true,
+          fee: true,
+          outputs: {
+            select: { id: true, address: true, isOurs: true },
+          },
+        },
+      });
+    });
+  });
+
+  describe('reconcileTransactionBatch and persistAddressSyncIORows (R5)', () => {
+    it('keys createManyAndReturn results by (walletId, txid) so shared txids across wallets resolve independently', async () => {
+      const sharedTxid = 'e'.repeat(64);
+      (prisma.$executeRaw as Mock).mockResolvedValue(1);
+      (prisma.$queryRaw as Mock)
+        .mockResolvedValueOnce([]) // lockOwnershipRepair wallet-a
+        .mockResolvedValueOnce([]) // lockOwnershipRepair wallet-b
+        .mockResolvedValueOnce([{
+          id: 'existing-b',
+          rbfStatus: 'active',
+          replacedByTxid: null,
+          classificationInputsComplete: true,
+          classificationVersion: 2,
+          classificationAddressCount: 2,
+        }]);
+      (prisma.transaction.createManyAndReturn as Mock).mockResolvedValue([
+        { walletId: 'wallet-a', txid: sharedTxid },
+      ]);
+
+      const results = await transactionRepository.reconcileTransactionBatch([
+        {
+          walletId: 'wallet-a',
+          txid: sharedTxid,
+          type: 'received',
+          amount: BigInt(1000),
+          confirmations: 1,
+          rbfStatus: 'confirmed',
+          classificationInputsComplete: true,
+          classificationVersion: 2,
+          classificationAddressCount: 1,
+        },
+        {
+          walletId: 'wallet-b',
+          txid: sharedTxid,
+          type: 'received',
+          amount: BigInt(1000),
+          confirmations: 1,
+          rbfStatus: 'confirmed',
+          classificationInputsComplete: true,
+          classificationVersion: 2,
+          classificationAddressCount: 2,
+        },
+      ], prisma as never);
+
+      expect(prisma.transaction.createManyAndReturn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          select: { walletId: true, txid: true },
+        })
+      );
+      expect(results.map(r => r.outcome)).toEqual(['created', 'unchanged']);
+    });
+
+    it('guards input and output upsert UPDATE statements with IS DISTINCT FROM to avoid double-writing unchanged rows', async () => {
+      (prisma.$queryRaw as Mock).mockResolvedValue([{ id: 'tx-io-1' }]);
+      (prisma.transaction.findMany as Mock).mockResolvedValue([
+        { id: 'tx-io-1', txid: 'f'.repeat(64), type: 'sent', classificationAddressCount: 1 },
+      ]);
+      (prisma.transactionInput.createMany as Mock).mockResolvedValue({ count: 1 });
+      (prisma.transactionOutput.createMany as Mock).mockResolvedValue({ count: 1 });
+      (prisma.$executeRaw as Mock).mockResolvedValue(0);
+
+      await transactionRepository.persistAddressSyncIORows(
+        [{
+          transactionId: 'tx-io-1',
+          inputIndex: 0,
+          txid: '1'.repeat(64),
+          vout: 0,
+          address: 'bc1qin',
+          amount: BigInt(5000),
+          derivationPath: "m/84'/0'/0'/0/0",
+        }],
+        [{
+          transactionId: 'tx-io-1',
+          outputIndex: 0,
+          address: 'bc1qout',
+          amount: BigInt(4000),
+          scriptPubKey: '0014abcd',
+          isOurs: false,
+        }],
+        [],
+        undefined,
+        prisma as never,
+      );
+
+      const sqlStatements = (prisma.$executeRaw as Mock).mock.calls.map(([stmt]) => (stmt as { text: string }).text);
+      const inputUpdate = sqlStatements.find(sql => sql.includes('UPDATE "transaction_inputs" AS stored'));
+      const outputUpdate = sqlStatements.find(sql => sql.includes('UPDATE "transaction_outputs" AS stored'));
+      expect(inputUpdate).toBeDefined();
+      expect(inputUpdate).toContain('stored."txid" IS DISTINCT FROM incoming."txid"');
+      expect(inputUpdate).toContain('stored."derivationPath" IS DISTINCT FROM incoming."derivationPath"');
+      expect(outputUpdate).toBeDefined();
+      expect(outputUpdate).toContain('stored."address" IS DISTINCT FROM incoming."address"');
+      expect(outputUpdate).toContain('stored."scriptPubKey" IS DISTINCT FROM incoming."scriptPubKey"');
+      expect(outputUpdate).toContain('stored."outputType" IS DISTINCT FROM incoming."outputType"');
     });
   });
 

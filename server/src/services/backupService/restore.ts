@@ -12,6 +12,7 @@ import { migrationService } from '../migrationService';
 import { camelToSnakeCase } from './serialization';
 import { migrateBackup } from './migration';
 import {
+  BACKUP_PAGE_SIZE,
   TABLE_ORDER,
   CACHE_TABLES,
   EPHEMERAL_TABLES,
@@ -358,11 +359,14 @@ async function replaceTriggerCreatedSubscriptionCheckpoints(
   records: BackupRecord[],
 ): Promise<void> {
   // Backup graph validation has already proved every checkpoint address ID.
-  const addressIds = records.map((record) => record.addressId) as string[];
   const client = (tx as Record<string, SubscriptionCheckpointRestoreClient>)
     .addressSubscriptionCheckpoint;
-  await client.deleteMany({ where: { addressId: { in: addressIds } } });
-  await client.createMany({ data: records, skipDuplicates: false });
+  for (let i = 0; i < records.length; i += BACKUP_PAGE_SIZE) {
+    const chunk = records.slice(i, i + BACKUP_PAGE_SIZE);
+    const addressIds = chunk.map((record) => record.addressId) as string[];
+    await client.deleteMany({ where: { addressId: { in: addressIds } } });
+    await client.createMany({ data: chunk, skipDuplicates: false });
+  }
 }
 
 async function persistRestoreRecords(
@@ -380,7 +384,10 @@ async function persistRestoreRecords(
     return;
   }
   const client = (tx as Record<string, BulkRestoreClient>)[table];
-  await client.createMany({ data: records, skipDuplicates: false });
+  for (let i = 0; i < records.length; i += BACKUP_PAGE_SIZE) {
+    const chunk = records.slice(i, i + BACKUP_PAGE_SIZE);
+    await client.createMany({ data: chunk, skipDuplicates: false });
+  }
 }
 
 function canonicalJson(value: unknown): string {

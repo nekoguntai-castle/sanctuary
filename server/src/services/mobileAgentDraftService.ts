@@ -254,22 +254,35 @@ export async function listPendingAgentFundingDrafts(
   limit: number
 ): Promise<MobileAgentDraftReview[]> {
   const drafts = await draftRepository.findPendingAgentDraftsForUser(userId, limit);
-  const contexts = await Promise.all(
-    drafts.map(async (draft) => {
-      try {
-        return await buildReviewContext(userId, draft);
-      } catch (error) {
+  const permissionsByWalletId = new Map<string, Promise<MobilePermissionMap | null>>();
+
+  const getWalletPermissions = (walletId: string): Promise<MobilePermissionMap | null> => {
+    const cached = permissionsByWalletId.get(walletId);
+    if (cached) return cached;
+    const promise = mobilePermissionService
+      .getEffectivePermissions(walletId, userId)
+      .then((effective) => effective.permissions)
+      .catch((error) => {
         if (error instanceof ForbiddenError) {
           return null;
         }
         throw error;
+      });
+    permissionsByWalletId.set(walletId, promise);
+    return promise;
+  };
+
+  const reviews = await Promise.all(
+    drafts.map(async (draft) => {
+      const permissions = await getWalletPermissions(draft.walletId);
+      if (!permissions || !permissions.viewTransactions) {
+        return null;
       }
+      return buildReview(draft, permissions);
     })
   );
 
-  return contexts
-    .filter((context): context is ReviewContext => context !== null && context.permissions.viewTransactions)
-    .map((context) => context.review);
+  return reviews.filter((review): review is MobileAgentDraftReview => review !== null);
 }
 
 export async function getAgentFundingDraftForReview(

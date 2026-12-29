@@ -69,6 +69,35 @@ interface ElectrumTestConfig {
 
 type NodeTestResult = { success: boolean; message: string; serverInfo?: Record<string, unknown> };
 
+const MAX_ELECTRUM_RESPONSE_BYTES = 64 * 1024; // 64 KiB
+const ELECTRUM_TEST_TIMEOUT_MS = 10_000;
+
+function parseElectrumVersionResponse(line: string): NodeTestResult | null {
+  try {
+    const response = JSON.parse(line);
+    if (response.id !== 1) return null;
+
+    if (response.error) {
+      return { success: false, message: `Electrum error: ${response.error.message}` };
+    }
+    if (response.result) {
+      const serverInfo = {
+        server: response.result[0] || 'Unknown',
+        protocol: response.result[1] || 'Unknown',
+      };
+      return {
+        success: true,
+        message: `Connected to ${serverInfo.server} (protocol ${serverInfo.protocol})`,
+        serverInfo,
+      };
+    }
+    return { success: true, message: 'Connected successfully' };
+  } catch (e) {
+    log.debug('Waiting for complete Electrum server JSON response', { error: getErrorMessage(e) });
+    return null;
+  }
+}
+
 /**
  * Test Electrum server connection
  */
@@ -76,29 +105,22 @@ async function testElectrumConnection(config: ElectrumTestConfig): Promise<NodeT
   return new Promise((resolve) => {
     const { host, port, protocol, allowSelfSignedCertificate } = config;
     let socket: net.Socket | tls.TLSSocket;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
     let buffer = '';
     let resolved = false;
 
     const cleanup = () => {
+      clearTimeout(timeout);
       if (socket) {
         socket.destroy();
       }
     };
 
-    const handleSuccess = (message: string, serverInfo?: Record<string, unknown>) => {
-      if (!resolved) {
-        resolved = true;
-        cleanup();
-        resolve({ success: true, message, serverInfo });
-      }
-    };
-
-    const handleError = (message: string) => {
-      if (!resolved) {
-        resolved = true;
-        cleanup();
-        resolve({ success: false, message });
-      }
+    const finish = (result: NodeTestResult) => {
+      if (resolved) return;
+      resolved = true;
+      cleanup();
+      resolve(result);
     };
 
     try {
@@ -109,20 +131,20 @@ async function testElectrumConnection(config: ElectrumTestConfig): Promise<NodeT
           port,
           // lgtm[js/disabling-certificate-validation] Explicit operator opt-in for private self-signed Electrum probes.
           rejectUnauthorized: !allowSelfSignedCertificate,
-          timeout: 10000,
+          timeout: ELECTRUM_TEST_TIMEOUT_MS,
         });
       } else {
         socket = net.connect({
           host,
           port,
-          timeout: 10000,
+          timeout: ELECTRUM_TEST_TIMEOUT_MS,
         });
       }
 
       // Connection timeout
-      const timeout = setTimeout(() => {
-        handleError('Connection timeout (10 seconds)');
-      }, 10000);
+      timeout = setTimeout(() => {
+        finish({ success: false, message: 'Connection timeout (10 seconds)' });
+      }, ELECTRUM_TEST_TIMEOUT_MS);
 
       socket.on('connect', () => {
         // Send server.version request
@@ -139,51 +161,43 @@ async function testElectrumConnection(config: ElectrumTestConfig): Promise<NodeT
       socket.on('data', (data) => {
         buffer += data.toString();
 
-        // Try to parse JSON response
+        if (Buffer.byteLength(buffer, 'utf8') > MAX_ELECTRUM_RESPONSE_BYTES) {
+          finish({ success: false, message: 'Electrum server response exceeded maximum size' });
+          return;
+        }
+
+        // Parse complete newline-delimited lines and retain only the trailing partial line
         const lines = buffer.split('\n');
+        buffer = lines.pop()!;
+
         for (const line of lines) {
           if (!line.trim()) continue;
-
-          try {
-            const response = JSON.parse(line);
-
-            if (response.id === 1) {
-              clearTimeout(timeout);
-
-              if (response.error) {
-                handleError(`Electrum error: ${response.error.message}`);
-              } else if (response.result) {
-                const serverInfo = {
-                  server: response.result[0] || 'Unknown',
-                  protocol: response.result[1] || 'Unknown',
-                };
-                handleSuccess(
-                  `Connected to ${serverInfo.server} (protocol ${serverInfo.protocol})`,
-                  serverInfo
-                );
-              } else {
-                handleSuccess('Connected successfully');
-              }
-            }
-          } catch (e) {
-            log.debug('Waiting for complete Electrum server JSON response', { error: getErrorMessage(e) });
-            // Not valid JSON yet, wait for more data
+          const result = parseElectrumVersionResponse(line);
+          if (result) {
+            finish(result);
+            return;
           }
         }
       });
 
       socket.on('error', (error: Error) => {
-        clearTimeout(timeout);
-        handleError(`Connection failed: ${error.message}`);
+        finish({ success: false, message: `Connection failed: ${error.message}` });
       });
 
       socket.on('timeout', () => {
-        clearTimeout(timeout);
-        handleError('Connection timeout');
+        finish({ success: false, message: 'Connection timeout' });
+      });
+
+      socket.on('end', () => {
+        finish({ success: false, message: 'Connection closed by server before responding' });
+      });
+
+      socket.on('close', () => {
+        finish({ success: false, message: 'Connection closed by server before responding' });
       });
 
     } catch (error) {
-      handleError(`Connection error: ${getErrorMessage(error)}`);
+      finish({ success: false, message: `Connection error: ${getErrorMessage(error)}` });
     }
   });
 }

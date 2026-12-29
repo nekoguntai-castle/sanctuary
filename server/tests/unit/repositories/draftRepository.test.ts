@@ -435,7 +435,7 @@ describe('draftRepository', () => {
       },
     });
     expect(prisma.draftTransaction.count).toHaveBeenNthCalledWith(1, {
-      where: { walletId: 'wallet-1' },
+      where: { walletId: 'wallet-1', status: { in: ['unsigned', 'partial', 'signed'] } },
     });
     expect(prisma.draftTransaction.count).toHaveBeenNthCalledWith(2, {
       where: { walletId: 'wallet-1', status: 'signed' },

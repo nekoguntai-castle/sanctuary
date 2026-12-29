@@ -237,6 +237,58 @@ describe('restoreFromBackup', () => {
       });
     });
 
+    it('chunks large createMany and subscription checkpoint restores into BACKUP_PAGE_SIZE batches', async () => {
+      const backup = createValidBackup();
+      for (const table of TABLE_ORDER) backup.data[table] ??= [];
+      backup.meta.version = '1.1.0';
+      backup.meta.tablePolicy = {
+        version: COMPLETE_TABLE_POLICY_VERSION,
+        hash: COMPLETE_TABLE_POLICY_HASH,
+      };
+      const totalRecords = 1005;
+      const createdAt = '2026-08-22T00:00:00.000Z';
+      for (let i = 0; i < totalRecords; i++) {
+        const addressId = `addr-${i}`;
+        backup.data.address.push({
+          id: addressId,
+          walletId: 'wallet-1',
+          address: `tb1qchunk${i}`,
+          derivationPath: `m/84'/1'/0'/0/${i}`,
+          index: i,
+          used: false,
+        });
+        backup.data.addressSubscriptionCheckpoint.push({
+          addressId,
+          network: 'testnet',
+          statusKnown: false,
+          requestedEnrollmentGeneration: 1,
+          processedEnrollmentGeneration: 0,
+          createdAt,
+        });
+      }
+      backup.meta.recordCounts = Object.fromEntries(
+        Object.entries(backup.data).map(([table, records]) => [table, records.length]),
+      );
+      mockPrismaClient.$transaction.mockImplementation(async (fn: any) => fn(mockPrismaClient));
+      mockAllTableWrites();
+
+      const result = await backupService.restoreFromBackup(backup);
+
+      expect(result.success).toBe(true);
+      expect(mockPrismaClient.address.createMany).toHaveBeenCalledTimes(2);
+      expect(mockPrismaClient.address.createMany.mock.calls[0][0].data).toHaveLength(1000);
+      expect(mockPrismaClient.address.createMany.mock.calls[1][0].data).toHaveLength(5);
+
+      const checkpointModel = getBackupOnlyModelMock('addressSubscriptionCheckpoint');
+      // 1 full table deleteMany({}) during reverse clear + 2 chunked addressId deletes
+      expect(checkpointModel.deleteMany).toHaveBeenCalledTimes(3);
+      expect(checkpointModel.deleteMany.mock.calls[1][0].where.addressId.in).toHaveLength(1000);
+      expect(checkpointModel.deleteMany.mock.calls[2][0].where.addressId.in).toHaveLength(5);
+      expect(checkpointModel.createMany).toHaveBeenCalledTimes(2);
+      expect(checkpointModel.createMany.mock.calls[0][0].data).toHaveLength(1000);
+      expect(checkpointModel.createMany.mock.calls[1][0].data).toHaveLength(5);
+    });
+
     it('restores durable intent without importing active execution authority', async () => {
       const backup = createValidBackup();
       backup.data.wallet[0] = {

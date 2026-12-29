@@ -1,5 +1,6 @@
 import prisma from '../../models/prisma';
 import type { Prisma } from '../../generated/prisma/client';
+import { buildActionableDraftWhere } from '../draftRepository';
 
 const draftDetailInclude = {
   approvalRequests: {
@@ -31,7 +32,9 @@ export type AssistantDraftDetailRecord = Prisma.DraftTransactionGetPayload<{
 }>;
 
 export async function countDrafts(walletId: string): Promise<number> {
-  return prisma.draftTransaction.count({ where: { walletId } });
+  return prisma.draftTransaction.count({
+    where: buildActionableDraftWhere({ walletId }),
+  });
 }
 
 export async function findDraftDetailForAssistant(

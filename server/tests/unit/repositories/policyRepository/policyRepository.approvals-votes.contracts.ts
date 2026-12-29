@@ -2,6 +2,7 @@ import { prisma, type Mock } from './policyRepositoryTestHarness';
 import { describe, expect, it, vi } from 'vitest';
 import {
   lockApprovalRequestForUpdate,
+  lockApprovalRequestsForDraftForUpdate,
   withPolicyTransaction,
   findApprovalRequestsByDraftId,
   findPendingDraftIdsWithApprovalRequestsForPolicy,
@@ -30,6 +31,21 @@ export const registerPolicyRepositoryApprovalVoteContracts = () => {
     expect(results).toEqual([true, false]);
     expect(query.mock.calls.map(([statement]) => statement.values)).toEqual([['ar1'], ['missing']]);
     expect(query.mock.calls[0][0].sql).toMatch(/FROM "approval_requests"\s+WHERE "id" = \?\s+FOR UPDATE/);
+  });
+
+  it('locks all approval requests for a draft in deterministic ID order', async () => {
+    const query = vi.fn().mockResolvedValueOnce([{ id: 'ar1' }, { id: 'ar2' }]);
+    prisma.$transaction.mockImplementation(operation => operation({ $queryRaw: query }));
+
+    const lockedIds = await withPolicyTransaction(tx =>
+      lockApprovalRequestsForDraftForUpdate('draft-1', tx)
+    );
+
+    expect(lockedIds).toEqual(['ar1', 'ar2']);
+    expect(query.mock.calls[0][0].values).toEqual(['draft-1']);
+    expect(query.mock.calls[0][0].sql).toMatch(
+      /FROM "approval_requests"\s+WHERE "draftTransactionId" = \?\s+ORDER BY "id" ASC\s+FOR UPDATE/
+    );
   });
 
   describe('findPendingDraftIdsWithoutApprovalRequests', () => {
@@ -143,7 +159,7 @@ export const registerPolicyRepositoryApprovalVoteContracts = () => {
       expect(prisma.approvalRequest.findMany).not.toHaveBeenCalled();
     });
 
-    it('finds pending approvals for given walletIds, excluding resolved drafts', async () => {
+    it('finds pending approvals for given walletIds, excluding resolved, archived, and expired drafts/requests', async () => {
       const approvals = [
         {
           id: 'ar1',
@@ -159,9 +175,18 @@ export const registerPolicyRepositoryApprovalVoteContracts = () => {
       expect(prisma.approvalRequest.findMany).toHaveBeenCalledWith({
         where: {
           status: 'pending',
+          OR: [
+            { expiresAt: null },
+            { expiresAt: { gt: expect.any(Date) } },
+          ],
           draftTransaction: {
             walletId: { in: ['w1', 'w2'] },
+            status: { in: ['unsigned', 'partial', 'signed'] },
             approvalStatus: { notIn: ['rejected', 'vetoed', 'expired'] },
+            OR: [
+              { expiresAt: null },
+              { expiresAt: { gt: expect.any(Date) } },
+            ],
           },
         },
         include: {

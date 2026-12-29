@@ -93,10 +93,15 @@ const isAddressInAllowedCidrs = (address: string): boolean => {
   return false;
 };
 
+const CIDR_PREFIX_PATTERN = /^\d{1,2}$/;
+const IPV4_OCTET_PATTERN = /^\d{1,3}$/;
+
 const addressMatchesCidr = (address: string, cidr: string): boolean => {
-  const [network, prefixValue] = cidr.split('/');
+  const parts = cidr.split('/');
+  if (parts.length !== 2) return false;
+  const [network, prefixValue] = parts;
+  if (!CIDR_PREFIX_PATTERN.test(prefixValue)) return false;
   const prefix = Number(prefixValue);
-  if (!Number.isInteger(prefix)) return false;
 
   const normalizedAddress = normalizeIpAddress(address);
   const normalizedNetwork = normalizeIpAddress(network);
@@ -118,8 +123,11 @@ const parseIpv4 = (address: string): Ipv4Parts | null => {
 
   const parts: NumberList = [];
   for (const piece of pieces) {
+    if (!IPV4_OCTET_PATTERN.test(piece)) {
+      return null;
+    }
     const part = Number(piece);
-    if (!Number.isInteger(part) || part < 0 || part > 255) {
+    if (part > 255) {
       return null;
     }
     parts.push(part);
@@ -137,7 +145,7 @@ const parseIpv4 = (address: string): Ipv4Parts | null => {
 const ipv4MatchesCidr = (address: string, network: string, prefix: number): boolean => {
   const addressInt = ipv4ToInt(address);
   const networkInt = ipv4ToInt(network);
-  if (addressInt === null || networkInt === null || prefix < 0 || prefix > 32) {
+  if (addressInt === null || networkInt === null || prefix > 32) {
     return false;
   }
   const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;

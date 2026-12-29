@@ -18,9 +18,15 @@ export interface CreateMcpApiKeyServiceInput {
 
 async function validateWalletScope(userId: string, walletIds: string[] = []): Promise<void> {
   const uniqueWalletIds = Array.from(new Set(walletIds));
+  if (uniqueWalletIds.length === 0) {
+    return;
+  }
+
+  const accessibleIds = new Set(
+    await walletRepository.findAccessibleWalletIds(userId, uniqueWalletIds)
+  );
   for (const walletId of uniqueWalletIds) {
-    const hasAccess = await walletRepository.hasAccess(walletId, userId);
-    if (!hasAccess) {
+    if (!accessibleIds.has(walletId)) {
       throw new InvalidInputError(`User does not have access to wallet ${walletId}`);
     }
   }

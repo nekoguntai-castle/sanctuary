@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
     updateLastUsedIfStale: vi.fn(),
   },
   walletRepository: {
-    hasAccess: vi.fn(),
+    findAccessibleWalletIds: vi.fn(),
   },
   requireWalletAccess: vi.fn(),
   getClientInfo: vi.fn(),
@@ -164,18 +164,24 @@ describe('MCP auth helpers', () => {
     expect(mocks.mcpApiKeyRepository.findByKeyHash).toHaveBeenNthCalledWith(2, legacyHash);
   });
 
-  it('validates wallet scope with de-duplicated wallet ids', async () => {
-    mocks.walletRepository.hasAccess.mockResolvedValue(true);
+  it('validates wallet scope with de-duplicated wallet ids in a single query', async () => {
+    mocks.walletRepository.findAccessibleWalletIds.mockResolvedValue(['wallet-1', 'wallet-2']);
 
     await validateMcpScopeWallets('user-1', ['wallet-1', 'wallet-1', 'wallet-2']);
 
-    expect(mocks.walletRepository.hasAccess).toHaveBeenCalledTimes(2);
-    expect(mocks.walletRepository.hasAccess).toHaveBeenCalledWith('wallet-1', 'user-1');
-    expect(mocks.walletRepository.hasAccess).toHaveBeenCalledWith('wallet-2', 'user-1');
+    expect(mocks.walletRepository.findAccessibleWalletIds).toHaveBeenCalledTimes(1);
+    expect(mocks.walletRepository.findAccessibleWalletIds).toHaveBeenCalledWith('user-1', ['wallet-1', 'wallet-2']);
+  });
+
+  it('skips querying when wallet scope is empty or omitted', async () => {
+    await validateMcpScopeWallets('user-1');
+    await validateMcpScopeWallets('user-1', []);
+
+    expect(mocks.walletRepository.findAccessibleWalletIds).not.toHaveBeenCalled();
   });
 
   it('rejects wallet scope when access is missing', async () => {
-    mocks.walletRepository.hasAccess.mockResolvedValue(false);
+    mocks.walletRepository.findAccessibleWalletIds.mockResolvedValue([]);
 
     await expect(validateMcpScopeWallets('user-1', ['wallet-1'])).rejects.toBeInstanceOf(McpForbiddenError);
   });

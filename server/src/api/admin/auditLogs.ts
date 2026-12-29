@@ -8,6 +8,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { authenticate, requireAdmin } from '../../middleware/auth';
 import { asyncHandler } from '../../errors/errorHandler';
+import { InvalidInputError } from '../../errors/ApiError';
 import { auditService, AuditCategory } from '../../services/auditService';
 
 /** Pagination with clamping for audit logs (max 500) */
@@ -16,8 +17,26 @@ const AuditPaginationSchema = z.object({
   offset: z.coerce.number().int().catch(0).transform(v => Math.max(0, v)),
 });
 
-/** Days parameter with clamping */
-const DaysSchema = z.coerce.number().int().catch(30).transform(v => Math.max(1, v));
+/** Days parameter with clamping (1 to 3650 days) */
+const DaysSchema = z.coerce.number().int().catch(30).transform(v => Math.max(1, Math.min(v, 3650)));
+
+function readOptionalStringQuery(value: unknown, field: string): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') {
+    throw new InvalidInputError(`${field} must be a single value`, field);
+  }
+  return value.length > 0 ? value : undefined;
+}
+
+function parseOptionalDateQuery(value: unknown, field: string): Date | undefined {
+  const raw = readOptionalStringQuery(value, field);
+  if (!raw) return undefined;
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new InvalidInputError(`Invalid ${field} date format`, field);
+  }
+  return parsed;
+}
 
 const router = Router();
 
@@ -53,14 +72,16 @@ router.get('/', authenticate, requireAdmin, asyncHandler(async (req, res) => {
   const pagination = AuditPaginationSchema.safeParse({ limit, offset }).data
     ?? { limit: 50, offset: 0 };
 
+  const successValue = readOptionalStringQuery(success, 'success');
+
   const result = await auditService.query({
-    userId: userId as string,
-    username: username as string,
-    action: action as string,
-    category: category as AuditCategory,
-    success: success !== undefined ? success === 'true' : undefined,
-    startDate: startDate ? new Date(startDate as string) : undefined,
-    endDate: endDate ? new Date(endDate as string) : undefined,
+    userId: readOptionalStringQuery(userId, 'userId'),
+    username: readOptionalStringQuery(username, 'username'),
+    action: readOptionalStringQuery(action, 'action'),
+    category: readOptionalStringQuery(category, 'category') as AuditCategory | undefined,
+    success: successValue !== undefined ? successValue === 'true' : undefined,
+    startDate: parseOptionalDateQuery(startDate, 'startDate'),
+    endDate: parseOptionalDateQuery(endDate, 'endDate'),
     limit: pagination.limit,
     offset: pagination.offset,
   });

@@ -426,9 +426,23 @@ function getVoteEventType(decision: VoteDecision): 'approved' | 'rejected' | 've
 // OWNER OVERRIDE
 // ========================================
 
+type OwnerOverrideTxOutcome =
+  | { kind: 'expired' }
+  | { kind: 'refused'; status: (typeof RESOLVED_APPROVAL_STATUSES)[number] }
+  | { kind: 'not_approved' }
+  | {
+      kind: 'overridden';
+      overridden: ApprovalRequestWithVotes[];
+      alreadySettledCount: number;
+    };
+
 /**
  * Force-approve all pending approval requests for a draft.
  * Only wallet owners can do this. Creates an audit trail.
+ *
+ * Runs inside a transaction that locks all ApprovalRequest rows for the draft
+ * `FOR UPDATE` (matching castVote's lock order) so concurrent votes cannot race
+ * against override resolution or reverse a terminal rejection/veto/expiry.
  */
 export async function ownerOverride(
   draftId: string,
@@ -436,50 +450,24 @@ export async function ownerOverride(
   ownerId: string,
   reason: string
 ): Promise<void> {
-  // An override force-approves; it must not reverse a draft already settled
-  // as rejected/vetoed/expired by a sibling request.
-  ensureDraftNotResolved(await draftRepository.findById(draftId));
+  const outcome = await policyRepository.withTransaction<OwnerOverrideTxOutcome>(async (tx) =>
+    executeOwnerOverrideTx(draftId, ownerId, tx)
+  );
 
-  const requests = await policyRepository.findApprovalRequestsByDraftId(draftId);
-  const pending = requests.filter(r => r.status === 'pending');
-
-  if (pending.length === 0) {
-    throw new ConflictError('No pending approval requests to override');
-  }
-
-  // Expiry is checked the way castVote checks it, before anything is approved:
-  // an expired request releases the draft and the override is refused.
-  const overdue = pending.filter(request => isPastExpiry(request));
-  if (overdue.length > 0) {
-    await expireRequests(overdue, draftId);
+  if (outcome.kind === 'expired') {
     throw new ConflictError('Approval request has expired');
   }
 
-  // Only requests still pending at write time are overridden. A request another
-  // resolver rejected or vetoed in the meantime is already settled, and an
-  // override must not silently reverse that decision.
-  const overridden: typeof pending = [];
-  for (const request of pending) {
-    const resolved = await policyRepository.resolveApprovalRequestIfPending(request.id, 'approved');
-    if (resolved) {
-      overridden.push(request);
-    }
+  if (outcome.kind === 'refused') {
+    throw new ConflictError(`Draft is already ${outcome.status}`);
   }
 
-  if (overridden.length === 0) {
-    throw new ConflictError('No pending approval requests to override');
+  if (outcome.kind === 'not_approved') {
+    throw new ConflictError('Draft approval status could not be overridden');
   }
 
-  // Derive the draft status from all requests rather than force-writing
-  // 'approved': a request another resolver settled (rejected/vetoed) in the
-  // meantime must still veto the draft even though this override succeeded
-  // for the requests it won. The override's own 'overridden' notification
-  // below is the single notification for this path, so suppress the derive
-  // step's own notification to avoid double-notifying.
-  await updateDraftApprovalFromRequests(draftId, { notify: false, approvedBy: ownerId });
-
-  // Log override event for each policy
-  for (const request of overridden) {
+  // Log override event for each policy only after the draft actually transitioned to approved
+  for (const request of outcome.overridden) {
     await policyRepository.createPolicyEvent({
       policyId: request.policyId,
       walletId,
@@ -498,8 +486,8 @@ export async function ownerOverride(
     draftId,
     walletId,
     ownerId,
-    overriddenCount: overridden.length,
-    alreadySettledCount: pending.length - overridden.length,
+    overriddenCount: outcome.overridden.length,
+    alreadySettledCount: outcome.alreadySettledCount,
     reason,
   });
 
@@ -507,6 +495,97 @@ export async function ownerOverride(
   notifyApprovalResolved(walletId, draftId, 'overridden', ownerId).catch(err => {
     log.warn('Failed to send override notification', { error: getErrorMessage(err) });
   });
+}
+
+async function executeOwnerOverrideTx(
+  draftId: string,
+  ownerId: string,
+  tx: PrismaTxClient
+): Promise<OwnerOverrideTxOutcome> {
+  await policyRepository.lockApprovalRequestsForDraftForUpdate(draftId, tx);
+
+  // An override force-approves; it must not reverse a draft already settled
+  // as rejected/vetoed/expired or mutate a non-actionable (e.g. broadcasted) draft.
+  const draft = await draftRepository.findById(draftId, tx);
+  ensureDraftNotResolved(draft);
+  ensureDraftActionable(draft);
+
+  const requests = await policyRepository.findApprovalRequestsByDraftId(draftId, tx);
+
+  // Refuse before resolving any pending sibling if another request already settled
+  // as rejected, vetoed, or expired.
+  const existingRefusal = findRefusalStatus(requests);
+  if (existingRefusal) {
+    await updateDraftApprovalFromRequests(draftId, { notify: false, client: tx });
+    return { kind: 'refused', status: existingRefusal };
+  }
+
+  const pending = requests.filter(r => r.status === 'pending');
+  if (pending.length === 0) {
+    throw new ConflictError('No pending approval requests to override');
+  }
+
+  // Expiry is checked the way castVote checks it, before anything is approved:
+  // an expired request releases the draft and the override is refused.
+  const overdue = pending.filter(request => isPastExpiry(request));
+  if (overdue.length > 0) {
+    await expireRequests(overdue, draftId, tx);
+    return { kind: 'expired' };
+  }
+
+  const overridden = await resolvePendingRequestsForOverride(pending, tx);
+  if (overridden.length === 0) {
+    throw new ConflictError('No pending approval requests to override');
+  }
+
+  // Derive the draft status from all requests rather than force-writing
+  // 'approved': a request another resolver settled (rejected/vetoed) in the
+  // meantime must still veto the draft, and only an actual transition to
+  // 'approved' may report success or emit override audit/notifications.
+  const derived = await updateDraftApprovalFromRequests(draftId, {
+    notify: false,
+    approvedBy: ownerId,
+    client: tx,
+  });
+
+  if (derived.refusal) {
+    return { kind: 'refused', status: derived.refusal };
+  }
+
+  if (!derived.approvedTransitioned) {
+    return { kind: 'not_approved' };
+  }
+
+  return {
+    kind: 'overridden',
+    overridden,
+    alreadySettledCount: pending.length - overridden.length,
+  };
+}
+
+async function resolvePendingRequestsForOverride(
+  pending: ApprovalRequestWithVotes[],
+  tx: PrismaTxClient
+): Promise<ApprovalRequestWithVotes[]> {
+  const overridden: ApprovalRequestWithVotes[] = [];
+  for (const request of pending) {
+    const resolved = await policyRepository.resolveApprovalRequestIfPending(
+      request.id,
+      'approved',
+      undefined,
+      tx
+    );
+    if (resolved) {
+      overridden.push(request);
+    }
+  }
+  return overridden;
+}
+
+function findRefusalStatus(
+  requests: Array<Pick<ApprovalRequest, 'status'>>
+): (typeof RESOLVED_APPROVAL_STATUSES)[number] | undefined {
+  return RESOLVED_APPROVAL_STATUSES.find(status => requests.some(r => r.status === status));
 }
 
 // ========================================
@@ -640,11 +719,12 @@ async function checkAndResolveRequest(
   }
 
   if (quorumMet && await resolveRequest(request.id, 'approved', tx)) {
-    return updateDraftApprovalFromRequests(request.draftTransactionId, {
+    const derived = await updateDraftApprovalFromRequests(request.draftTransactionId, {
       approvedBy: voterUserId,
       client: tx,
       deferNotify: true,
     });
+    return derived.approvedNotification;
   }
   return null;
 }
@@ -681,6 +761,12 @@ function dispatchApprovedNotification(walletId: string, draftId: string): void {
   });
 }
 
+interface DraftApprovalDerivationResult {
+  approvedTransitioned: boolean;
+  refusal?: (typeof RESOLVED_APPROVAL_STATUSES)[number];
+  approvedNotification: { walletId: string; draftId: string } | null;
+}
+
 /**
  * Update draft approval status based on all its approval requests.
  *
@@ -697,7 +783,7 @@ async function updateDraftApprovalFromRequests(
     approvedBy?: string;
     client?: PrismaTxClient;
   } = {}
-): Promise<{ walletId: string; draftId: string } | null> {
+): Promise<DraftApprovalDerivationResult> {
   const { notify = true, deferNotify = false, approvedBy, client } = options;
   const requests = client !== undefined
     ? await policyRepository.findApprovalRequestsByDraftId(draftId, client)
@@ -715,12 +801,12 @@ async function updateDraftApprovalFromRequests(
         ...(client !== undefined ? { client } : {}),
       });
     }
-    return null;
+    return { approvedTransitioned: false, approvedNotification: null };
   }
 
   // Rejected beats vetoed beats expired. An expired request can no longer be
   // approved. Each is terminal for the draft, so its UTXOs are released.
-  const refusal = RESOLVED_APPROVAL_STATUSES.find(status => requests.some(r => r.status === status));
+  const refusal = findRefusalStatus(requests);
   if (refusal) {
     const transitioned = await draftRepository.updateApprovalStatus(draftId, refusal, {
       allowedFrom: ['pending'],
@@ -733,7 +819,7 @@ async function updateDraftApprovalFromRequests(
         await draftLockRepository.deleteByDraftId(draftId);
       }
     }
-    return null;
+    return { approvedTransitioned: false, refusal, approvedNotification: null };
   }
 
   // If all requests are approved, the draft is approved
@@ -750,16 +836,16 @@ async function updateDraftApprovalFromRequests(
         : draftRepository.findById(draftId));
       if (draft) {
         if (deferNotify) {
-          return { walletId: draft.walletId, draftId };
+          return { approvedTransitioned: true, approvedNotification: { walletId: draft.walletId, draftId } };
         }
         dispatchApprovedNotification(draft.walletId, draftId);
       }
     }
-    return null;
+    return { approvedTransitioned: transitioned, approvedNotification: null };
   }
 
   // Otherwise still pending
-  return null;
+  return { approvedTransitioned: false, approvedNotification: null };
 }
 
 async function updateDraftApprovalStatus(

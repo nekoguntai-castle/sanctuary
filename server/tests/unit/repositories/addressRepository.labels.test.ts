@@ -205,36 +205,65 @@ describe("Address Repository label queries", () => {
       });
     });
 
-    it("preserves canonical predicates while scanning a requested chain", async () => {
+    it("uses a single indexed branch query when canonicalOnly and chain are both set", async () => {
       const receiveOne = {
         ...mockAddress,
         id: "addr-canonical-receive",
         derivationPath: "m/84'/0'/0'/0/0",
         addressLabels: [],
       };
-      (prisma.address.findMany as Mock)
-        .mockResolvedValueOnce([receiveOne])
-        .mockResolvedValueOnce([receiveOne]);
+      (prisma.address.findMany as Mock).mockResolvedValueOnce([receiveOne]);
 
-      await addressRepository.findByWalletIdWithLabels("wallet-456", {
+      const receiveResult = await addressRepository.findByWalletIdWithLabels("wallet-456", {
         chain: "receive",
         canonicalOnly: true,
+        skip: 10,
+        take: 25,
       });
 
-      expect(prisma.address.findMany).toHaveBeenNthCalledWith(1, {
+      expect(receiveResult).toEqual([receiveOne]);
+      expect(prisma.address.findMany).toHaveBeenCalledTimes(1);
+      expect(prisma.address.findMany).toHaveBeenCalledWith({
         where: {
           walletId: "wallet-456",
-          branch: { in: [0, 1] },
+          branch: 0,
           coordinateVersion: 1,
           canonicalPolicyId: { not: null },
           canonicalPolicyVersion: 1,
           scriptPubKey: { not: null },
         },
-        select: { id: true, derivationPath: true },
+        include: {
+          addressLabels: {
+            include: {
+              label: true,
+            },
+          },
+        },
         orderBy: [{ index: "asc" }, { id: "asc" }],
-        skip: 0,
-        take: 200,
+        skip: 10,
+        take: 25,
       });
+
+      const changeOne = {
+        ...mockAddress,
+        id: "addr-canonical-change",
+        derivationPath: "m/84'/0'/0'/1/0",
+        addressLabels: [],
+      };
+      (prisma.address.findMany as Mock).mockResolvedValueOnce([changeOne]);
+
+      const changeResult = await addressRepository.findByWalletIdWithLabels("wallet-456", {
+        chain: "change",
+        canonicalOnly: true,
+      });
+
+      expect(changeResult).toEqual([changeOne]);
+      expect(prisma.address.findMany).toHaveBeenNthCalledWith(2, expect.objectContaining({
+        where: expect.objectContaining({
+          walletId: "wallet-456",
+          branch: 1,
+        }),
+      }));
     });
 
     it("does not hydrate labels when no addresses match the requested chain", async () => {

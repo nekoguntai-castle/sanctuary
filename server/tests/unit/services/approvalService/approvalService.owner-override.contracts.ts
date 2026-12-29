@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 
-import { draftId, mockDraftRepo, mockLog, mockNotify, mockPolicyRepo, policyId, userId, walletId } from './approvalServiceTestHarness';
+import { draftId, mockDraftRepo, mockLog, mockNotify, mockPolicyRepo, mockTx, policyId, userId, walletId } from './approvalServiceTestHarness';
 import { approvalService } from '../../../../src/services/vaultPolicy/approvalService';
 
 export function registerOwnerOverrideContracts() {
@@ -22,15 +22,19 @@ export function registerOwnerOverrideContracts() {
 
     await approvalService.ownerOverride(draftId, walletId, userId, 'Emergency');
 
+    // Locks requests for the draft inside a transaction
+    expect(mockPolicyRepo.lockApprovalRequestsForDraftForUpdate).toHaveBeenCalledWith(draftId, mockTx);
+
     // Only pending requests get overridden
     expect(mockPolicyRepo.resolveApprovalRequestIfPending).toHaveBeenCalledTimes(2);
-    expect(mockPolicyRepo.resolveApprovalRequestIfPending).toHaveBeenCalledWith('r1', 'approved');
-    expect(mockPolicyRepo.resolveApprovalRequestIfPending).toHaveBeenCalledWith('r2', 'approved');
+    expect(mockPolicyRepo.resolveApprovalRequestIfPending).toHaveBeenCalledWith('r1', 'approved', undefined, mockTx);
+    expect(mockPolicyRepo.resolveApprovalRequestIfPending).toHaveBeenCalledWith('r2', 'approved', undefined, mockTx);
 
     // Draft status updated to approved
     expect(mockDraftRepo.updateApprovalStatus).toHaveBeenCalledWith(draftId, 'approved', {
       allowedFrom: ['pending'],
       approvedBy: userId,
+      client: mockTx,
     });
 
     // Policy events logged for each pending request
@@ -97,6 +101,7 @@ export function registerOwnerOverrideContracts() {
     expect(mockDraftRepo.updateApprovalStatus).toHaveBeenCalledWith(draftId, 'approved', {
       allowedFrom: ['pending'],
       approvedBy: userId,
+      client: mockTx,
     });
   });
 
@@ -122,9 +127,9 @@ export function registerOwnerOverrideContracts() {
   });
 
   it('logs warning when override notification fails', async () => {
-    mockPolicyRepo.findApprovalRequestsByDraftId.mockResolvedValue([
-      { id: 'r1', status: 'pending', policyId },
-    ]);
+    mockPolicyRepo.findApprovalRequestsByDraftId
+      .mockResolvedValueOnce([{ id: 'r1', status: 'pending', policyId }])
+      .mockResolvedValueOnce([{ id: 'r1', status: 'approved', policyId }]);
     mockNotify.notifyApprovalResolved.mockRejectedValue(new Error('Override notify failed'));
 
     await approvalService.ownerOverride(draftId, walletId, userId, 'reason');
@@ -135,5 +140,71 @@ export function registerOwnerOverrideContracts() {
         expect.objectContaining({ error: 'Override notify failed' })
       );
     });
+  });
+
+  it('refuses ownerOverride on a non-actionable (broadcasted) draft', async () => {
+    mockDraftRepo.findById.mockResolvedValueOnce({
+      id: draftId,
+      walletId,
+      status: 'broadcasted',
+      approvalStatus: 'pending',
+    });
+
+    await expect(
+      approvalService.ownerOverride(draftId, walletId, userId, 'Emergency')
+    ).rejects.toThrow('Draft is no longer actionable');
+
+    expect(mockPolicyRepo.resolveApprovalRequestIfPending).not.toHaveBeenCalled();
+    expect(mockDraftRepo.updateApprovalStatus).not.toHaveBeenCalled();
+    expect(mockPolicyRepo.createPolicyEvent).not.toHaveBeenCalled();
+    expect(mockNotify.notifyApprovalResolved).not.toHaveBeenCalled();
+  });
+
+  it.each(['rejected', 'vetoed', 'expired'] as const)(
+    'refuses ownerOverride before resolving pending siblings when a sibling request is already %s',
+    async (siblingStatus) => {
+      mockDraftRepo.findById.mockResolvedValueOnce({
+        id: draftId,
+        walletId,
+        status: 'unsigned',
+        approvalStatus: 'pending',
+      });
+      mockPolicyRepo.findApprovalRequestsByDraftId.mockResolvedValue([
+        { id: 'r1', status: 'pending', policyId },
+        { id: 'r2', status: siblingStatus, policyId },
+      ]);
+
+      await expect(
+        approvalService.ownerOverride(draftId, walletId, userId, 'Emergency')
+      ).rejects.toThrow(`Draft is already ${siblingStatus}`);
+
+      expect(mockPolicyRepo.resolveApprovalRequestIfPending).not.toHaveBeenCalled();
+      expect(mockDraftRepo.updateApprovalStatus).toHaveBeenCalledWith(draftId, siblingStatus, {
+        allowedFrom: ['pending'],
+        client: mockTx,
+      });
+      expect(mockPolicyRepo.createPolicyEvent).not.toHaveBeenCalled();
+      expect(mockNotify.notifyApprovalResolved).not.toHaveBeenCalled();
+    }
+  );
+
+  it('throws ConflictError without logging events or notifying when draft fails to transition to approved', async () => {
+    mockDraftRepo.findById.mockResolvedValueOnce({
+      id: draftId,
+      walletId,
+      status: 'unsigned',
+      approvalStatus: 'pending',
+    });
+    mockPolicyRepo.findApprovalRequestsByDraftId
+      .mockResolvedValueOnce([{ id: 'r1', status: 'pending', policyId }])
+      .mockResolvedValueOnce([{ id: 'r1', status: 'approved', policyId }]);
+    mockDraftRepo.updateApprovalStatus.mockResolvedValueOnce(false);
+
+    await expect(
+      approvalService.ownerOverride(draftId, walletId, userId, 'Emergency')
+    ).rejects.toThrow('Draft approval status could not be overridden');
+
+    expect(mockPolicyRepo.createPolicyEvent).not.toHaveBeenCalled();
+    expect(mockNotify.notifyApprovalResolved).not.toHaveBeenCalled();
   });
 }

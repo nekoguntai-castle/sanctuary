@@ -10,6 +10,7 @@ import type { VaultPolicy, ApprovalRequest, ApprovalVote, PolicyEvent, PolicyAdd
 import { Prisma } from '../generated/prisma/client';
 import { ACTIONABLE_DRAFT_STATUS_VALUES } from '@sanctuary/shared/constants/drafts';
 import { RESOLVED_APPROVAL_STATUSES } from './approvalStatuses';
+import { liveDraftWhere } from './draftRepository';
 import type {
   PolicyType,
   PolicySourceType,
@@ -50,6 +51,24 @@ export async function lockApprovalRequestForUpdate(
     FOR UPDATE
   `);
   return rows.length > 0;
+}
+
+/**
+ * Lock all ApprovalRequest rows for a draft in deterministic ID order `FOR UPDATE`
+ * inside an active transaction to serialize owner override with concurrent votes.
+ */
+export async function lockApprovalRequestsForDraftForUpdate(
+  draftTransactionId: string,
+  client: PrismaTxClient
+): Promise<string[]> {
+  const rows = await client.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+    SELECT "id"
+    FROM "approval_requests"
+    WHERE "draftTransactionId" = ${draftTransactionId}
+    ORDER BY "id" ASC
+    FOR UPDATE
+  `);
+  return rows.map(row => row.id);
 }
 
 // ========================================
@@ -236,18 +255,25 @@ export async function findApprovalRequestById(
 }
 
 export async function findPendingApprovalsForUser(
-  walletIds: string[]
+  walletIds: string[],
+  now: Date = new Date()
 ): Promise<(ApprovalRequest & { votes: ApprovalVote[]; draftTransaction: { walletId: string; recipient: string; amount: bigint } })[]> {
   if (walletIds.length === 0) return [];
 
   return prisma.approvalRequest.findMany({
     where: {
       status: 'pending',
+      OR: [
+        { expiresAt: null },
+        { expiresAt: { gt: now } },
+      ],
       draftTransaction: {
         walletId: { in: walletIds },
+        status: { in: [...ACTIONABLE_DRAFT_STATUS_VALUES] },
         // A sibling request on a draft already settled by another request can
         // no longer be voted on, so it is not pending for anyone.
         approvalStatus: { notIn: [...RESOLVED_APPROVAL_STATUSES] },
+        ...liveDraftWhere(now),
       },
     },
     include: {
@@ -531,6 +557,32 @@ export async function findPolicyAddressById(
 // POLICY USAGE WINDOWS
 // ========================================
 
+export async function findUsageWindow(data: {
+  policyId: string;
+  walletId: string;
+  userId?: string;
+  windowType: WindowType;
+  windowStart: Date;
+}): Promise<{ id: string; totalSpent: bigint; txCount: number } | null> {
+  const resolvedUserId = data.userId ?? WALLET_SCOPED_USAGE_WINDOW_USER_ID;
+
+  const existing = await prisma.policyUsageWindow.findFirst({
+    where: {
+      policyId: data.policyId,
+      walletId: data.walletId,
+      userId: resolvedUserId,
+      windowType: data.windowType,
+      windowStart: data.windowStart,
+    },
+  });
+
+  if (!existing) {
+    return null;
+  }
+
+  return { id: existing.id, totalSpent: existing.totalSpent, txCount: existing.txCount };
+}
+
 export async function findOrCreateUsageWindow(data: {
   policyId: string;
   walletId: string;
@@ -545,18 +597,9 @@ export async function findOrCreateUsageWindow(data: {
   const resolvedUserId = data.userId ?? WALLET_SCOPED_USAGE_WINDOW_USER_ID;
 
   // Try fast path first
-  const existing = await prisma.policyUsageWindow.findFirst({
-    where: {
-      policyId: data.policyId,
-      walletId: data.walletId,
-      userId: resolvedUserId,
-      windowType: data.windowType,
-      windowStart: data.windowStart,
-    },
-  });
-
+  const existing = await findUsageWindow(data);
   if (existing) {
-    return { id: existing.id, totalSpent: existing.totalSpent, txCount: existing.txCount };
+    return existing;
   }
 
   // Create with conflict handling — if another request created it concurrently, retry the find
@@ -723,6 +766,7 @@ export async function getSupportStats(now: Date = new Date()): Promise<PolicySup
 export const policyRepository = {
   withTransaction: withPolicyTransaction,
   lockApprovalRequestForUpdate,
+  lockApprovalRequestsForDraftForUpdate,
   findPendingDraftIdsWithoutApprovalRequests,
   findPendingDraftIdsWithApprovalRequestsForPolicy,
   // Policies
@@ -758,6 +802,7 @@ export const policyRepository = {
   findPolicyAddressByAddress,
   findPolicyAddressById,
   // Usage windows
+  findUsageWindow,
   findOrCreateUsageWindow,
   incrementUsageWindow,
   reserveUsageWindow,

@@ -65,19 +65,6 @@ export {
   EventBuilders,
 } from './events';
 
-// Event versioning
-export {
-  EventVersionManager,
-  eventVersionManager,
-  type VersionedEvent,
-  type EventTransformer,
-  type EventVersion,
-  CURRENT_VERSION,
-  SUPPORTED_VERSIONS,
-  createVersionedEvent,
-  negotiateVersion,
-} from './eventVersioning';
-
 // Notification service
 export { notificationService } from './notifications';
 

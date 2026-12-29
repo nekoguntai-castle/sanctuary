@@ -1,5 +1,6 @@
 import type { Prisma } from '../../generated/prisma/client';
 import prisma from '../../models/prisma';
+import { getAddressSummary as getWalletAddressSummary } from '../addressRepository';
 import { LIVE_TRANSACTION_WHERE } from '../transactions/visibility';
 
 export async function searchAddresses(where: Prisma.AddressWhereInput, limit: number) {
@@ -12,25 +13,16 @@ export async function searchAddresses(where: Prisma.AddressWhereInput, limit: nu
 }
 
 export async function getAddressSummary(walletId: string) {
-  const [totalCount, usedCount, unusedCount, totalBalance, usedBalances] = await Promise.all([
-    prisma.address.count({ where: { walletId } }),
-    prisma.address.count({ where: { walletId, used: true } }),
-    prisma.address.count({ where: { walletId, used: false } }),
-    prisma.uTXO.aggregate({
-      where: { walletId, spent: false },
-      _sum: { amount: true },
-    }),
-    // Prisma cannot group joined address metadata here; join on walletId too so reused addresses stay isolated.
-    prisma.$queryRaw<Array<{ used: boolean; balance: bigint }>>`
-      SELECT a."used" as used, COALESCE(SUM(u."amount"), 0) as balance
-      FROM "utxos" u
-      JOIN "addresses" a ON a."address" = u."address" AND a."walletId" = u."walletId"
-      WHERE u."walletId" = ${walletId} AND u."spent" = false
-      GROUP BY a."used"
-    `,
-  ]);
+  const { totalCount, usedCount, unusedCount, totalBalanceResult, usedBalances } =
+    await getWalletAddressSummary(walletId);
 
-  return { totalCount, usedCount, unusedCount, totalBalance, usedBalances };
+  return {
+    totalCount,
+    usedCount,
+    unusedCount,
+    totalBalance: totalBalanceResult,
+    usedBalances,
+  };
 }
 
 export async function findAddressDetail(

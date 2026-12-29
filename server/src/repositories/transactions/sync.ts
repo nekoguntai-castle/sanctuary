@@ -321,6 +321,16 @@ const reconcileAddressSyncOutputRows = async (
     )
     WHERE stored."transactionId" = incoming."transactionId"
       AND stored."outputIndex" = incoming."outputIndex"
+      AND (
+        stored."address" IS DISTINCT FROM incoming."address"
+        OR stored."amount" IS DISTINCT FROM incoming."amount"
+        OR (
+          incoming."hasScriptPubKey"
+          AND stored."scriptPubKey" IS DISTINCT FROM incoming."scriptPubKey"
+        )
+        OR stored."isOurs" IS DISTINCT FROM incoming."isOurs"
+        OR stored."outputType" IS DISTINCT FROM incoming."outputType"
+      )
   `);
 };
 
@@ -359,6 +369,16 @@ const reconcileAddressSyncInputRows = async (
     )
     WHERE stored."transactionId" = incoming."transactionId"
       AND stored."inputIndex" = incoming."inputIndex"
+      AND (
+        stored."txid" IS DISTINCT FROM incoming."txid"
+        OR stored."vout" IS DISTINCT FROM incoming."vout"
+        OR stored."address" IS DISTINCT FROM incoming."address"
+        OR stored."amount" IS DISTINCT FROM incoming."amount"
+        OR (
+          incoming."hasDerivationPath"
+          AND stored."derivationPath" IS DISTINCT FROM incoming."derivationPath"
+        )
+      )
   `);
 };
 
@@ -590,8 +610,9 @@ type LockedBatchCandidate = {
   blockedByRepair: boolean;
 };
 
-const getBatchCandidateKey = (transaction: AddressSyncTransactionInput): string =>
-  `${transaction.walletId}\0${transaction.txid}`;
+const getBatchCandidateKey = (
+  transaction: Pick<AddressSyncTransactionInput, 'walletId' | 'txid'>
+): string => `${transaction.walletId}\0${transaction.txid}`;
 
 const lockBatchCandidates = async (
   tx: PrismaTxClient,
@@ -667,11 +688,11 @@ const repairExistingBatchCandidate = async (
 const reconcileLockedBatchCandidate = async (
   tx: PrismaTxClient,
   candidate: LockedBatchCandidate,
-  createdTxids: ReadonlySet<string>
+  createdKeys: ReadonlySet<string>
 ): Promise<AddressSyncReconcileOutcome> => {
   const { transaction, ownershipRepair } = candidate;
   if (candidate.blockedByRepair) return 'unchanged';
-  if (createdTxids.has(transaction.txid)) {
+  if (createdKeys.has(getBatchCandidateKey(transaction))) {
     await clearOwnershipRepair(tx, ownershipRepair);
     return 'created';
   }
@@ -698,9 +719,16 @@ export async function reconcileTransactionBatch(
     const inserted = await tx.transaction.createManyAndReturn({
       data: eligible,
       skipDuplicates: true,
-      select: { txid: true },
+      select: { walletId: true, txid: true },
     });
-    const createdTxids = new Set(inserted.map(transaction => transaction.txid));
+    const createdKeys = new Set(
+      inserted.map(transaction =>
+        getBatchCandidateKey({
+          walletId: transaction.walletId ?? eligible[0].walletId,
+          txid: transaction.txid,
+        })
+      )
+    );
     const outcomes = new Map<string, AddressSyncReconcileOutcome>();
     const ordered = [...candidates].sort((left, right) =>
       getBatchCandidateKey(left.transaction).localeCompare(
@@ -708,7 +736,7 @@ export async function reconcileTransactionBatch(
       )
     );
     for (const candidate of ordered) {
-      const outcome = await reconcileLockedBatchCandidate(tx, candidate, createdTxids);
+      const outcome = await reconcileLockedBatchCandidate(tx, candidate, createdKeys);
       outcomes.set(getBatchCandidateKey(candidate.transaction), outcome);
     }
     return data.map(transaction => ({
@@ -775,7 +803,10 @@ export async function findSentWithOutputs(
 ) {
   return client.transaction.findMany({
     where: { walletId, type: 'sent' },
-    include: {
+    select: {
+      id: true,
+      txid: true,
+      fee: true,
       outputs: {
         select: { id: true, address: true, isOurs: true },
       },

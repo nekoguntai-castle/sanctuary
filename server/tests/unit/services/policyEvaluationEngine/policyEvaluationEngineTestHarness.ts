@@ -9,6 +9,7 @@ const { mockLog, mockPolicyRepo, mockWalletRepo, mockVaultPolicyService } = vi.h
     debug: vi.fn(),
   },
   mockPolicyRepo: {
+    findUsageWindow: vi.fn(),
     findOrCreateUsageWindow: vi.fn(),
     incrementUsageWindow: vi.fn().mockResolvedValue(undefined),
     reserveUsageWindow: vi.fn(),

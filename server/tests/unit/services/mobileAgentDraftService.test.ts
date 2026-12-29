@@ -168,6 +168,21 @@ describe('mobileAgentDraftService', () => {
     });
   });
 
+  it('deduplicates effective permission lookups per wallet when listing multiple drafts', async () => {
+    (draftRepository.findPendingAgentDraftsForUser as Mock).mockResolvedValue([
+      makeDraft({ id: 'draft-1', walletId: 'wallet-1' }),
+      makeDraft({ id: 'draft-2', walletId: 'wallet-1' }),
+      makeDraft({ id: 'draft-3', walletId: 'wallet-2', wallet: { id: 'wallet-2', name: 'Second', type: 'multi_sig', network: 'testnet' } }),
+    ]);
+
+    const result = await mobileAgentDraftService.listPendingAgentFundingDrafts('user-1', 25);
+
+    expect(result).toHaveLength(3);
+    expect(mobilePermissionService.getEffectivePermissions).toHaveBeenCalledTimes(2);
+    expect(mobilePermissionService.getEffectivePermissions).toHaveBeenCalledWith('wallet-1', 'user-1');
+    expect(mobilePermissionService.getEffectivePermissions).toHaveBeenCalledWith('wallet-2', 'user-1');
+  });
+
   it('filters drafts that mobile permissions cannot view from the list', async () => {
     (draftRepository.findPendingAgentDraftsForUser as Mock).mockResolvedValue([makeDraft()]);
     (mobilePermissionService.getEffectivePermissions as Mock).mockResolvedValue({

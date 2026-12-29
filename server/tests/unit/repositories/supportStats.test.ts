@@ -254,13 +254,35 @@ describe('draftRepository.getSupportStats', () => {
         { approvalStatus: 'pending', _count: { _all: 2 } },
       ]);
 
-    const result = await draftRepository.getSupportStats(new Date('2026-04-19'));
+    const now = new Date('2026-04-19');
+    const result = await draftRepository.getSupportStats(now);
+    const actionableStatus = { status: { in: ['unsigned', 'partial', 'signed'] } };
     expect(result.total).toBe(8);
     expect(result.byStatus).toEqual({ unsigned: 3, signed: 5 });
     expect(result.byApprovalStatus).toEqual({ not_required: 6, pending: 2 });
     expect(result.expired).toBe(1);
     expect(result.agentLinked).toBe(2);
     expect(result.rbf).toBe(1);
+    expect(prisma.draftTransaction.count).toHaveBeenNthCalledWith(1, { where: actionableStatus });
+    expect(prisma.draftTransaction.count).toHaveBeenNthCalledWith(2, {
+      where: { ...actionableStatus, expiresAt: { lte: now } },
+    });
+    expect(prisma.draftTransaction.count).toHaveBeenNthCalledWith(3, {
+      where: { ...actionableStatus, agentId: { not: null } },
+    });
+    expect(prisma.draftTransaction.count).toHaveBeenNthCalledWith(4, {
+      where: { ...actionableStatus, isRBF: true },
+    });
+    expect(prisma.draftTransaction.groupBy).toHaveBeenNthCalledWith(1, {
+      by: ['status'],
+      where: actionableStatus,
+      _count: { _all: true },
+    });
+    expect(prisma.draftTransaction.groupBy).toHaveBeenNthCalledWith(2, {
+      by: ['approvalStatus'],
+      where: actionableStatus,
+      _count: { _all: true },
+    });
   });
 
   it('defaults to current time when no explicit now is passed', async () => {

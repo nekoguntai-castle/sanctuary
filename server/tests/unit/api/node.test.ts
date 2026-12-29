@@ -830,6 +830,85 @@ describe('Node API Routes', () => {
         });
         expect((tlsSocket as any).destroy).toHaveBeenCalledTimes(1);
       });
+
+      it('should fail fast when the server closes the socket before responding', async () => {
+        const responsePromise = startAuthedRequest(app, {
+          host: 'electrum.example.com',
+          port: 50002,
+          protocol: 'ssl',
+        });
+
+        const tlsSocket = await getLastSocket(mockTlsConnect);
+        await waitForListener(() => tlsSocket, 'close');
+        tlsSocket.emit('close');
+
+        const response = await responsePromise;
+        expect(response.status).toBe(200);
+        expect(response.body.success).toBe(false);
+        expect(response.body.message).toContain('Connection closed by server before responding');
+      });
+
+      it('should fail fast when the server ends the socket before responding and ignore subsequent close', async () => {
+        const responsePromise = startAuthedRequest(app, {
+          host: 'electrum.example.com',
+          port: 50002,
+          protocol: 'ssl',
+        });
+
+        const tlsSocket = await getLastSocket(mockTlsConnect);
+        await waitForListener(() => tlsSocket, 'end');
+        tlsSocket.emit('end');
+        tlsSocket.emit('close');
+
+        const response = await responsePromise;
+        expect(response.status).toBe(200);
+        expect(response.body.success).toBe(false);
+        expect(response.body.message).toContain('Connection closed by server before responding');
+        expect((tlsSocket as any).destroy).toHaveBeenCalledTimes(1);
+      });
+
+      it('should reject oversize server responses exceeding 64 KiB', async () => {
+        const responsePromise = startAuthedRequest(app, {
+          host: 'electrum.example.com',
+          port: 50002,
+          protocol: 'ssl',
+        });
+
+        const tlsSocket = await getLastSocket(mockTlsConnect);
+        await waitForListener(() => tlsSocket, 'data');
+        tlsSocket.emit('data', 'x'.repeat(65 * 1024));
+
+        const response = await responsePromise;
+        expect(response.status).toBe(200);
+        expect(response.body.success).toBe(false);
+        expect(response.body.message).toContain('exceeded maximum size');
+        expect((tlsSocket as any).destroy).toHaveBeenCalledTimes(1);
+      });
+
+      it('should ignore unrelated JSON-RPC ids and non-JSON lines while waiting for id 1', async () => {
+        const responsePromise = startAuthedRequest(app, {
+          host: 'electrum.example.com',
+          port: 50002,
+          protocol: 'ssl',
+        });
+
+        const tlsSocket = await getLastSocket(mockTlsConnect);
+        await waitForListener(() => tlsSocket, 'data');
+        tlsSocket.emit(
+          'data',
+          [
+            '',
+            'not-json-banner',
+            JSON.stringify({ jsonrpc: '2.0', id: 2, result: ['Other', '1.0'] }),
+            JSON.stringify({ jsonrpc: '2.0', id: 1, result: ['ElectrumX', '1.4'] }),
+          ].join('\n') + '\n'
+        );
+
+        const response = await responsePromise;
+        expect(response.status).toBe(200);
+        expect(response.body.success).toBe(true);
+        expect(response.body.serverInfo).toEqual({ server: 'ElectrumX', protocol: '1.4' });
+      });
     });
   });
 });

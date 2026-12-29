@@ -756,17 +756,16 @@ async function evaluateSpendingLimit(
   if (config.monthly && config.monthly > 0) windowChecks.push({ type: 'monthly', limit: config.monthly, key: 'monthly' });
 
   for (const check of windowChecks) {
-    const { start, end } = getWindowBounds(check.type);
-    const window = await policyRepository.findOrCreateUsageWindow({
+    const { start } = getWindowBounds(check.type);
+    const window = await policyRepository.findUsageWindow({
       policyId: policy.id,
       walletId,
       userId: config.scope === 'per_user' ? userId : undefined,
       windowType: check.type,
       windowStart: start,
-      windowEnd: end,
     });
 
-    const used = window.totalSpent;
+    const used = window?.totalSpent ?? BigInt(0);
     const remaining = BigInt(check.limit) - used;
 
     limits[check.key] = {
@@ -894,20 +893,21 @@ async function evaluateVelocity(
   if (config.maxPerWeek && config.maxPerWeek > 0) checks.push({ type: 'weekly', limit: config.maxPerWeek, label: 'weekly' });
 
   for (const check of checks) {
-    const { start, end } = getWindowBounds(check.type);
-    const window = await policyRepository.findOrCreateUsageWindow({
+    const { start } = getWindowBounds(check.type);
+    const window = await policyRepository.findUsageWindow({
       policyId: policy.id,
       walletId,
       userId: config.scope === 'per_user' ? userId : undefined,
       windowType: check.type,
       windowStart: start,
-      windowEnd: end,
     });
 
-    if (window.txCount >= check.limit) {
+    const txCount = window?.txCount ?? 0;
+
+    if (txCount >= check.limit) {
       return {
         triggered: true,
-        reason: `${check.label} transaction limit reached: ${window.txCount} / ${check.limit}`,
+        reason: `${check.label} transaction limit reached: ${txCount} / ${check.limit}`,
       };
     }
   }

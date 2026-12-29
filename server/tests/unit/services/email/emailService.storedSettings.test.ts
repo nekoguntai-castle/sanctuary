@@ -25,6 +25,7 @@ vi.mock('../../../../src/repositories', async () => {
     SystemSettingKeys: actual.SystemSettingKeys,
     systemSettingRepository: {
       getValue,
+      findByKeys: async (keys: string[]) => rows().filter(({ key }) => keys.includes(key)),
       getString: async (key: string) => {
         const v = await getValue(key);
         return v === null ? null : decodeStoredString(v);
