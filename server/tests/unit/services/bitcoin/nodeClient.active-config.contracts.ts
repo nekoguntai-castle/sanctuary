@@ -11,12 +11,10 @@ export function registerNodeClientActiveConfigTests(
     getNodeClient,
     mainnetSingleton,
     mockPrismaClient,
-    mockSaveAsDefault,
     mocks,
     poolFacade,
     poolSubscriptionClient,
     resetNodeClient,
-    saveNodeConfig,
     testnetSingleton,
   } = context;
 
@@ -165,25 +163,7 @@ export function registerNodeClientActiveConfigTests(
     expect(active).toBeNull();
   });
 
-  it("saves node config and returns it as active config", async () => {
-    const config = {
-      host: "saved.example.com",
-      port: 50001,
-      protocol: "tcp" as const,
-    };
-
-    await saveNodeConfig(config);
-    const active = await getActiveNodeConfig();
-
-    expect(mockSaveAsDefault).toHaveBeenCalledWith({
-      host: "saved.example.com",
-      port: 50001,
-      useSsl: false,
-    });
-    expect(active).toEqual(config);
-  });
-
-  it("loads active node config from database when cache is empty", async () => {
+  it("loads active node config from database", async () => {
     await resetNodeClient();
     mockPrismaClient.nodeConfig.findFirst.mockResolvedValueOnce(
       buildNodeConfig({
@@ -269,31 +249,15 @@ export function registerNodeClientActiveConfigTests(
     expect(mainnetSingleton.connect).not.toHaveBeenCalled();
   });
 
-  it("P2-4: resetNodeClient closes per-network and all Electrum clients, and saveNodeConfig resets networkClients and publishes change", async () => {
+  it("P2-4: resetNodeClient closes per-network and all Electrum clients", async () => {
     await resetNodeClient("testnet3");
     expect(mocks.closeElectrumClientForNetwork).toHaveBeenCalledWith("testnet3");
 
     mocks.closeAllElectrumClients.mockClear();
+    mocks.resetElectrumPool.mockClear();
+    await getNodeClient("mainnet");
     await resetNodeClient();
     expect(mocks.closeAllElectrumClients).toHaveBeenCalledTimes(1);
-
-    // Populate networkClients cache for mainnet, then saveNodeConfig
-    await getNodeClient("mainnet");
-    mocks.closeAllElectrumClients.mockClear();
-    mocks.resetElectrumPool.mockClear();
-    mocks.publishElectrumConfigChange.mockClear();
-
-    await saveNodeConfig({
-      host: "reloaded.example.com",
-      port: 50002,
-      protocol: "ssl",
-    });
-
-    expect(mocks.closeAllElectrumClients).toHaveBeenCalledTimes(1);
     expect(mocks.resetElectrumPool).toHaveBeenCalledTimes(1);
-    expect(mocks.publishElectrumConfigChange).toHaveBeenCalledWith({
-      scope: "node-config",
-      network: null,
-    });
   });
 }

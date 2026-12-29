@@ -286,4 +286,29 @@ describe('wallet sync execution registry', () => {
       expect(snapshot.observation === 'observed' && snapshot.counters[outcome]).toBe('1');
     },
   );
+
+  it('ignores an execution that completes cleanly while its Redis lock read is in flight', async () => {
+    const registry = new WalletSyncExecutionRegistry(NOW, 10_000, 10, () => NOW);
+    registry.start(startInput('finishing'));
+    const get = vi.fn(async () => {
+      registry.finish('finishing', 'completed');
+      return null;
+    });
+
+    const snapshot = await registry.diagnostics({ get });
+
+    expect(snapshot).toMatchObject({
+      active: { total: '0' },
+      redisLockAgreement: {
+        agreement: 'observed',
+        registryWithOwnedLock: '0',
+        registryMissingOwnedLock: '0',
+        registryOwnershipMismatch: '0',
+      },
+      counters: {
+        completed: '1',
+        lockLost: '0',
+      },
+    });
+  });
 });

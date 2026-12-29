@@ -28,20 +28,13 @@ export type {
   ServerState,
 } from './types';
 
-// Singleton/registry functions
+// Registry functions
 export {
-  getElectrumPool,
   getExistingElectrumPool,
-  getElectrumPoolAsync,
   getElectrumPoolForNetwork,
   getElectrumPoolForNetworkAndFeatures,
-  getSubscriptionConnectionForFeatures,
-  initializeElectrumPool,
   shutdownElectrumPool,
   resetElectrumPool,
   resetElectrumPoolForNetwork,
-  getPoolConfig,
-  isPoolEnabled,
   reloadElectrumServers,
-  getElectrumServers,
 } from './poolRegistry';

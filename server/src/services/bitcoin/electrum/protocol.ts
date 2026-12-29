@@ -65,44 +65,18 @@ const parseResponseIdValue = (
     : { valid: false };
 };
 
-interface JsonScanState {
-  depth: number;
-  inString: boolean;
-  escaped: boolean;
+interface ScannedString {
+  endIndex: number;
+  hasEscape: boolean;
 }
 
-const advanceJsonScan = (state: JsonScanState, byte: number): void => {
-  if (state.inString) {
-    if (state.escaped) state.escaped = false;
-    else if (byte === 0x5c) state.escaped = true;
-    else if (byte === 0x22) state.inString = false;
-    return;
-  }
-  if (byte === 0x22) state.inString = true;
-  else if (byte === 0x7b || byte === 0x5b) state.depth++;
-  else if (byte === 0x7d || byte === 0x5d) state.depth--;
-};
-
-const isTopLevelResponseIdKey = (
+const scanJsonString = (
   frame: Buffer,
-  cursor: number,
-  state: JsonScanState,
-): boolean => {
-  return frame[cursor] === 0x22
-    && !state.inString
-    && state.depth === 1
-    && frame.subarray(cursor, cursor + RESPONSE_ID_KEY.length).equals(RESPONSE_ID_KEY);
-};
-
-const isEscapedTopLevelPropertyKey = (
-  frame: Buffer,
-  cursor: number,
-  state: JsonScanState,
-): boolean => {
-  if (frame[cursor] !== 0x22 || state.inString || state.depth !== 1) return false;
+  openQuoteIndex: number,
+): ScannedString | null => {
   let escaped = false;
   let hasEscape = false;
-  for (let index = cursor + 1; index < frame.length; index++) {
+  for (let index = openQuoteIndex + 1; index < frame.length; index++) {
     const byte = frame[index];
     if (escaped) {
       escaped = false;
@@ -113,32 +87,44 @@ const isEscapedTopLevelPropertyKey = (
       hasEscape = true;
       continue;
     }
-    if (byte !== 0x22) continue;
-    let separator = index + 1;
-    while (separator < frame.length && isJsonWhitespace(frame[separator])) separator++;
-    return hasEscape && frame[separator] === 0x3a;
+    if (byte === 0x22) {
+      return { endIndex: index, hasEscape };
+    }
   }
-  return hasEscape;
+  return null;
 };
 
 /** Read a top-level JSON-RPC id without decoding or materializing the response body. */
 export function readElectrumResponseId(frame: Buffer): number | null | undefined {
-  const state: JsonScanState = { depth: 0, inString: false, escaped: false };
+  let depth = 0;
   let found = false;
   let responseId: number | null = null;
   for (let cursor = 0; cursor < frame.length; cursor++) {
-    if (isEscapedTopLevelPropertyKey(frame, cursor, state)) return undefined;
-    if (isTopLevelResponseIdKey(frame, cursor, state)) {
-      let separator = cursor + RESPONSE_ID_KEY.length;
-      while (separator < frame.length && isJsonWhitespace(frame[separator])) separator++;
-      if (frame[separator] === 0x3a) {
-        const parsed = parseResponseIdValue(frame, separator + 1);
-        if (found || !parsed.valid) return undefined;
-        found = true;
-        responseId = parsed.value;
+    const byte = frame[cursor];
+    if (byte === 0x22) {
+      const scanned = scanJsonString(frame, cursor);
+      if (!scanned) return undefined;
+      if (depth === 1) {
+        let separator = scanned.endIndex + 1;
+        while (separator < frame.length && isJsonWhitespace(frame[separator])) separator++;
+        if (frame[separator] === 0x3a) {
+          if (scanned.hasEscape) return undefined;
+          if (
+            scanned.endIndex - cursor + 1 === RESPONSE_ID_KEY.length
+            && frame.subarray(cursor, scanned.endIndex + 1).equals(RESPONSE_ID_KEY)
+          ) {
+            const parsed = parseResponseIdValue(frame, separator + 1);
+            if (found || !parsed.valid) return undefined;
+            found = true;
+            responseId = parsed.value;
+          }
+        }
       }
+      cursor = scanned.endIndex;
+      continue;
     }
-    advanceJsonScan(state, frame[cursor]);
+    if (byte === 0x7b || byte === 0x5b) depth++;
+    else if (byte === 0x7d || byte === 0x5d) depth--;
   }
   return found ? responseId : undefined;
 }

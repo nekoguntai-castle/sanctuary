@@ -584,4 +584,97 @@ export function registerElectrumPoolInternalReconnectMetricsTests(context: Elect
       ]);
       expect(() => (context.pool as any).exportMetrics()).not.toThrow();
     });
+
+    it('ignores duplicate handleConnectionError and reconnectConnection calls on closed or reconnecting sockets', async () => {
+      context.pool = createPool({ maxReconnectAttempts: 1, minConnections: 2 });
+      const config = (context.pool as any).config;
+
+      // Non-dedicated back-to-back error + close should only replace once
+      const regular = makeConn({ id: 'reg-race', isDedicated: false, state: 'active' });
+      (context.pool as any).connections.set(regular.id, regular);
+      const createSpy = vi.spyOn(context.pool as any, 'createConnection')
+        .mockResolvedValue(makeConn({ id: 'reg-replacement', state: 'idle' }));
+
+      await Promise.all([
+        (context.pool as any).handleConnectionError(regular),
+        (context.pool as any).handleConnectionError(regular),
+      ]);
+      expect(createSpy).toHaveBeenCalledTimes(1);
+
+      // Module handleConnectionError early-returns when already closed or reconnecting
+      const modConns = new Map<string, PooledConnection>();
+      const closedConn = makeConn({ id: 'mod-closed', state: 'closed' }) as unknown as PooledConnection;
+      const reconnectingConn = makeConn({ id: 'mod-reconnecting', state: 'reconnecting' }) as unknown as PooledConnection;
+      modConns.set(closedConn.id, closedConn);
+      modConns.set(reconnectingConn.id, reconnectingConn);
+      const modFactory = vi.fn();
+
+      await handleConnectionError(
+        closedConn, modConns, config, null, 2, false, { value: null }, vi.fn(), vi.fn(), () => null, modFactory
+      );
+      await handleConnectionError(
+        reconnectingConn, modConns, config, null, 2, false, { value: null }, vi.fn(), vi.fn(), () => null, modFactory
+      );
+      expect(modFactory).not.toHaveBeenCalled();
+
+      // Dedicated concurrent reconnectConnection early-returns when already reconnecting
+      let finishConnect!: () => void;
+      const dedicated = makeConn({
+        id: 'ded-race',
+        isDedicated: true,
+        state: 'active',
+        client: {
+          connect: vi.fn(() => new Promise<void>((resolve) => { finishConnect = resolve; })),
+          getServerVersion: vi.fn().mockResolvedValue({ server: 'ok', protocol: '1.4' }),
+          disconnect: vi.fn(),
+          isConnected: vi.fn().mockReturnValue(true),
+        },
+      }) as unknown as PooledConnection;
+      const firstReconnect = reconnectConnection(
+        dedicated, config, modConns, { value: dedicated.id }, vi.fn(), 'mainnet'
+      );
+      await reconnectConnection(
+        dedicated, config, modConns, { value: dedicated.id }, vi.fn(), 'mainnet'
+      );
+      expect(dedicated.client.connect).toHaveBeenCalledTimes(1);
+      finishConnect();
+      await firstReconnect;
+    });
+
+    it('throws a clear error in single-connection mode when reconnect exhausts retries', async () => {
+      context.pool = createPool({ enabled: false, maxReconnectAttempts: 1, reconnectDelayMs: 1 });
+      (context.pool as any).isInitialized = true;
+      const deadConn = makeConn({
+        id: 'single-dead',
+        state: 'idle',
+        client: {
+          connect: vi.fn().mockRejectedValue(new Error('refused')),
+          getServerVersion: vi.fn(),
+          disconnect: vi.fn(),
+          isConnected: vi.fn().mockReturnValue(false),
+        },
+      });
+      (context.pool as any).connections.set(deadConn.id, deadConn);
+
+      await expect((context.pool as any).acquireInternal()).rejects.toThrow(
+        'Electrum single-mode connection unavailable after reconnect',
+      );
+
+      // Re-seed dead single-mode connection and verify getSubscriptionConnection also throws cleanly
+      const deadSubConn = makeConn({
+        id: 'single-sub-dead',
+        state: 'idle',
+        client: {
+          connect: vi.fn().mockRejectedValue(new Error('refused')),
+          getServerVersion: vi.fn(),
+          disconnect: vi.fn(),
+          isConnected: vi.fn().mockReturnValue(false),
+        },
+      });
+      (context.pool as any).connections.set(deadSubConn.id, deadSubConn);
+
+      await expect(context.pool!.getSubscriptionConnection()).rejects.toThrow(
+        'Electrum single-mode subscription connection unavailable after reconnect',
+      );
+    });
 }

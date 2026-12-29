@@ -402,4 +402,41 @@ describe('Electrum history response bounds', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('fast-paths small frames and large non-history frames when no history request is pending', async () => {
+    vi.useFakeTimers();
+    const client = makeClient();
+    attachFakeSocket(client);
+
+    // Small frame <= 512 KiB returns undefined immediately even if a history request is pending
+    const history = (client as any).request(
+      'blockchain.scripthash.get_history',
+      ['a'.repeat(64)],
+    ) as Promise<unknown>;
+    const historyId = [...(client as any).pendingRequests.keys()][0] as number;
+    expect((client as any).pendingHistoryCount).toBe(1);
+    expect((client as any).responseFrameLimit(Buffer.from(`{"id":${historyId},"result":[]}`))).toBeUndefined();
+
+    // Large null-id notification frame while history is pending returns undefined
+    const largeNotice = Buffer.from(
+      `${JSON.stringify({ id: null, method: 'blockchain.headers.subscribe', params: ['x'.repeat(ELECTRUM_MAX_HISTORY_FRAME_BYTES)] })}`,
+    );
+    expect((client as any).responseFrameLimit(largeNotice)).toBeUndefined();
+
+    // Complete history request -> pendingHistoryCount drops back to 0
+    (client as any).handleData(Buffer.from(`${JSON.stringify({ id: historyId, result: [] })}\n`));
+    await expect(history).resolves.toEqual([]);
+    expect((client as any).pendingHistoryCount).toBe(0);
+
+    // Large non-history frame with no pending history returns undefined via O(1) fast path
+    const ping = (client as any).request('server.ping') as Promise<unknown>;
+    const pingId = [...(client as any).pendingRequests.keys()][0] as number;
+    const largePingFrame = Buffer.from(`${JSON.stringify({
+      id: pingId,
+      result: 'x'.repeat(ELECTRUM_MAX_HISTORY_FRAME_BYTES + 1024),
+    })}\n`);
+    expect((client as any).responseFrameLimit(largePingFrame)).toBeUndefined();
+    (client as any).handleData(largePingFrame);
+    await expect(ping).resolves.toHaveLength(ELECTRUM_MAX_HISTORY_FRAME_BYTES + 1024);
+  });
+
 });

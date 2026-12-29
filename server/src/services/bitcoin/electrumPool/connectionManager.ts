@@ -129,6 +129,9 @@ export async function reconnectConnection(
   expectedNetwork?: NetworkType,
   shouldAbort?: () => boolean,
 ): Promise<void> {
+  if (conn.state === 'reconnecting') {
+    return;
+  }
   conn.state = 'reconnecting';
 
   for (let attempt = 1; attempt <= config.maxReconnectAttempts; attempt++) {
@@ -418,6 +421,9 @@ export async function handleConnectionError(
   selectServer: () => ServerConfig | null,
   createConnectionForServer?: (server: ServerConfig | null) => Promise<PooledConnection>,
 ): Promise<void> {
+  if (conn.state === 'closed' || conn.state === 'reconnecting') {
+    return;
+  }
   if (conn.isDedicated) {
     await reconnectConnection(conn, config, connections, subscriptionConnectionId, emitSubscriptionReconnected);
   } else {

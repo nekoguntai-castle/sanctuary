@@ -5,7 +5,6 @@ import {
   ElectrumPool,
   getElectrumPoolForNetwork,
   getElectrumPoolForNetworkAndFeatures,
-  getSubscriptionConnectionForFeatures,
   resetElectrumPoolForNetwork,
 } from '../../../../../src/services/bitcoin/electrumPool';
 
@@ -109,26 +108,16 @@ export function registerFeaturePoolRegistryTests(): void {
     }
   });
 
-  it('returns subscription connections from feature-scoped pools', async () => {
-    const fakeClient = { isConnected: vi.fn().mockReturnValue(true) } as any;
-    const subscriptionSpy = vi.spyOn(ElectrumPool.prototype, 'getSubscriptionConnection')
-      .mockResolvedValueOnce(fakeClient);
-
-    await expect(getSubscriptionConnectionForFeatures(
-      'mainnet',
-      ['base_electrum'],
-    )).resolves.toBe(fakeClient);
-
-    expect(subscriptionSpy).toHaveBeenCalledTimes(1);
-    subscriptionSpy.mockRestore();
-  });
-
-  it('routes empty feature requirements to the general network pool', async () => {
+  it('routes empty and base_electrum feature requirements to the general network pool', async () => {
     const networkPool = await getElectrumPoolForNetwork('testnet3');
 
     await expect(getElectrumPoolForNetworkAndFeatures(
       'testnet3',
       [],
+    )).resolves.toBe(networkPool);
+    await expect(getElectrumPoolForNetworkAndFeatures(
+      'testnet3',
+      ['base_electrum'],
     )).resolves.toBe(networkPool);
   });
 

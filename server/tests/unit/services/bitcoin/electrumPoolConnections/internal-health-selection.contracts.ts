@@ -287,7 +287,7 @@ export function registerElectrumPoolInternalHealthSelectionTests(context: Electr
       const disconnected = makeConn({
         id: 'single-sub',
         client: {
-          isConnected: vi.fn().mockReturnValue(false),
+          isConnected: vi.fn().mockReturnValueOnce(false).mockReturnValue(true),
           disconnect: vi.fn(),
           connect: vi.fn(),
           getServerVersion: vi.fn(),

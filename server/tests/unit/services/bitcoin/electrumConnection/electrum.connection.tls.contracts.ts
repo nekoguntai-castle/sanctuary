@@ -143,5 +143,29 @@ export function registerElectrumConnectionTlsContracts(): void {
 
     await client.connect();
     expect(() => tlsSocket.emit('error', new Error('late tls error'))).not.toThrow();
+    // Handshake error listener on base TCP socket was removed on connect
+    expect(baseSocket.listenerCount('error')).toBe(0);
+    // Only ElectrumClient's runtime error listener remains on tlsSocket (not the handshake listener)
+    expect(tlsSocket.listenerCount('error')).toBe(1);
+  });
+
+  it('removes handshake connect listener when direct TCP socket errors before connect', async () => {
+    const baseSocket = new FakeSocket();
+
+    netConnectMock.mockImplementationOnce(() => {
+      queueMicrotask(() => baseSocket.emit('error', new Error('tcp connect refused')));
+      return baseSocket;
+    });
+
+    const client = new ElectrumClient({
+      host: 'tcp-error-host',
+      port: 50001,
+      protocol: 'tcp',
+      connectionTimeoutMs: 25,
+    });
+
+    await expect(client.connect()).rejects.toThrow('tcp connect refused');
+    expect(baseSocket.listenerCount('connect')).toBe(0);
+    expect(baseSocket.listenerCount('error')).toBe(0);
   });
 }

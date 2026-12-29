@@ -11,13 +11,9 @@ import type {
   FullTransactionEvidenceResult,
   SealedTransactionEvidenceInput,
   TransactionEvidenceMetadata,
-  TransactionEvidenceComplexity,
   TransactionEvidenceProjectionInput,
 } from './transactionEvidenceProjection';
-import {
-  createPersistentProjectionWorker,
-  createProjectionWorker,
-} from './transactionEvidenceWorkerFactory';
+import { createPersistentProjectionWorker } from './transactionEvidenceWorkerFactory';
 
 export {
   resolveTransactionEvidenceWorkerEntrypoint,
@@ -27,7 +23,6 @@ export {
 interface ProjectionWorkerSuccess {
   ok: true;
   value: RawTransaction;
-  complexity?: TransactionEvidenceComplexity;
 }
 
 interface ProjectionWorkerFailure {
@@ -84,9 +79,6 @@ interface ProjectionWorker {
   on(event: 'message', listener: (response: EvidenceWorkerResponse) => void): this;
   on(event: 'error', listener: (error: Error) => void): this;
   on(event: 'exit', listener: (code: number) => void): this;
-  once(event: 'message', listener: (response: EvidenceWorkerResponse) => void): this;
-  once(event: 'error', listener: (error: Error) => void): this;
-  once(event: 'exit', listener: (code: number) => void): this;
   off(event: 'message', listener: (response: ProjectionWorkerResponse) => void): this;
   off(event: 'error', listener: (error: Error) => void): this;
   off(event: 'exit', listener: (code: number) => void): this;
@@ -94,73 +86,11 @@ interface ProjectionWorker {
   terminate(): Promise<number>;
 }
 
-type ProjectionWorkerFactory = (input: TransactionEvidenceProjectionInput) => ProjectionWorker;
-
-const projectedComplexity = new WeakMap<RawTransaction, TransactionEvidenceComplexity>();
-
-export const projectedTransactionEvidenceComplexity = (
-  value: RawTransaction,
-): TransactionEvidenceComplexity | undefined => projectedComplexity.get(value);
-
 const projectionFailure = (response: ProjectionWorkerFailure): Error => (
   response.reason
     ? new RawTransactionEvidenceError(response.reason)
     : new Error('Transaction evidence worker rejected the transaction')
 );
-
-export async function projectTransactionEvidenceOffThread(
-  input: TransactionEvidenceProjectionInput,
-  signal?: AbortSignal,
-  createWorker: ProjectionWorkerFactory = createProjectionWorker,
-  shouldAbort: (reason: unknown) => boolean = () => true,
-): Promise<RawTransaction> {
-  if (signal?.aborted && shouldAbort(signal.reason)) signal.throwIfAborted();
-  const worker = createWorker(input);
-  return new Promise<RawTransaction>((resolve, reject) => {
-    let settled = false;
-    const cleanup = (): void => {
-      signal?.removeEventListener('abort', onAbort);
-      worker.off('message', onMessage);
-      worker.off('error', onError);
-      worker.off('exit', onExit);
-    };
-    const finish = (action: () => void): void => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      void worker.terminate();
-      action();
-    };
-    const onMessage = (response: EvidenceWorkerResponse): void => {
-      finish(() => {
-        if ('operation' in response) {
-          reject(new Error('Unexpected transaction evidence response'));
-          return;
-        }
-        if (!response.ok) {
-          reject(projectionFailure(response));
-          return;
-        }
-        if (response.complexity) projectedComplexity.set(response.value, response.complexity);
-        resolve(response.value);
-      });
-    };
-    const onError = (error: Error): void => {
-      finish(() => reject(error));
-    };
-    const onExit = (code: number): void => {
-      finish(() => reject(new Error(`Transaction evidence worker exited before reply (${code})`)));
-    };
-    const onAbort = (): void => {
-      if (!shouldAbort(signal?.reason)) return;
-      finish(() => reject(signal?.reason ?? new Error('Transaction evidence projection cancelled')));
-    };
-    worker.once('message', onMessage);
-    worker.once('error', onError);
-    worker.once('exit', onExit);
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
-}
 
 export interface TransactionEvidenceProjector {
   project(
@@ -327,7 +257,6 @@ function createPersistentProjector(
     return submit<RawTransaction>({ input }, undefined, signal, response => {
       if ('operation' in response) throw new Error('Unexpected transaction evidence response');
       if (!response.ok) throw projectionFailure(response);
-      if (response.complexity) projectedComplexity.set(response.value, response.complexity);
       return response.value;
     });
   };
@@ -472,12 +401,6 @@ function createPersistentProjector(
   );
 
   return { project, projectCompact, projectFull, extractOutput, extractOutputs, close };
-}
-
-export function createTransactionEvidenceProjector(
-  createWorker: () => ProjectionWorker = () => createPersistentProjectionWorker(),
-): TransactionEvidenceProjector {
-  return createPersistentProjector(createWorker());
 }
 
 export function createCompactTransactionEvidenceProjector(

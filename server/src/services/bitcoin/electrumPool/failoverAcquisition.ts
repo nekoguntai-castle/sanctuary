@@ -61,13 +61,7 @@ export async function recordFailoverTargetConnectFailure(
   }
   recordServerFailure(server.id, 'error');
   recordHealthCheckResult(serverStats, server.id, false, 0, errorStr);
-  await updateServerHealthInDb(server.id, false, stats?.consecutiveFailures, errorStr).catch(
-    (dbError) => {
-      log.warn('Failed to persist failover target health after connect failure', {
-        error: getErrorMessage(dbError),
-      });
-    },
-  );
+  await updateServerHealthInDb(server.id, false, stats?.consecutiveFailures, errorStr);
 }
 
 /**

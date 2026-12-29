@@ -277,33 +277,3 @@ export function calculateFeeRate(psbt: bitcoin.Psbt): number {
 export function clonePsbt(psbt: bitcoin.Psbt): bitcoin.Psbt {
   return bitcoin.Psbt.fromBase64(psbt.toBase64());
 }
-
-/**
- * Merge receiver's signed inputs into sender's PSBT
- */
-export function mergeSignedInputs(
-  senderPsbt: bitcoin.Psbt,
-  receiverPsbt: bitcoin.Psbt,
-  receiverInputIndices: number[]
-): bitcoin.Psbt {
-  const merged = clonePsbt(senderPsbt);
-
-  for (const idx of receiverInputIndices) {
-    if (idx >= receiverPsbt.inputCount) continue;
-
-    const receiverInput = receiverPsbt.data.inputs[idx];
-
-    // Copy signature data from receiver
-    if (receiverInput.partialSig) {
-      merged.data.inputs[idx].partialSig = receiverInput.partialSig;
-    }
-    if (receiverInput.finalScriptSig) {
-      merged.data.inputs[idx].finalScriptSig = receiverInput.finalScriptSig;
-    }
-    if (receiverInput.finalScriptWitness) {
-      merged.data.inputs[idx].finalScriptWitness = receiverInput.finalScriptWitness;
-    }
-  }
-
-  return merged;
-}

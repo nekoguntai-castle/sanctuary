@@ -150,7 +150,14 @@ export async function connectNetwork(
       });
     }
 
-    // Create network state
+    const previous = networks.get(network);
+    if (previous?.reconnectTimer) {
+      clearTimeout(previous.reconnectTimer);
+      previous.reconnectTimer = null;
+    }
+
+    // Create network state (preserve reconnectAttempts until header & address
+    // subscriptions succeed; reconnection.ts resets it after resubscribe).
     const state: NetworkState = {
       network,
       client,
@@ -159,7 +166,7 @@ export async function connectNetwork(
       subscribedAddresses: new Set(),
       lastBlockHeight: 0,
       reconnectTimer: null,
-      reconnectAttempts: 0,
+      reconnectAttempts: previous?.reconnectAttempts ?? 0,
     };
 
     networks.set(network, state);

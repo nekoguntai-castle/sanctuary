@@ -5,6 +5,7 @@ import {
   type ElectrumPoolTestContext,
 } from './electrumPoolConnectionsTestHarness';
 import prisma from '../../../../../src/models/prisma';
+import { nodeConfigRepository } from '../../../../../src/repositories';
 import { ElectrumClient } from '../../../../../src/services/bitcoin/electrum';
 import { updateServerHealthInDb } from '../../../../../src/services/bitcoin/electrumPool/healthChecker';
 import { PoolCapacityReservedError } from '../../../../../src/services/bitcoin/electrumPool/types';
@@ -284,11 +285,21 @@ export function registerElectrumPoolInternalLifecycleTests(context: ElectrumPool
 
     it('updateServerHealthInDb swallows database update failures', async () => {
       context.pool = createPool();
-      (prisma as any).electrumServer.update.mockRejectedValueOnce(new Error('db write failed'));
+      vi.mocked(nodeConfigRepository.electrumServer.updateHealth).mockRejectedValueOnce(
+        new Error('db write failed')
+      );
 
       await expect(
         updateServerHealthInDb('server-1', false, 3, 'health failed')
       ).resolves.toBeUndefined();
+      expect(nodeConfigRepository.electrumServer.updateHealth).toHaveBeenCalledWith(
+        'server-1',
+        expect.objectContaining({
+          isHealthy: false,
+          healthCheckFails: 3,
+          lastHealthCheckError: 'health failed',
+        }),
+      );
     });
 
     it('updateServerHealthInDb omits fail-count field when not provided', async () => {
@@ -350,6 +361,52 @@ export function registerElectrumPoolInternalLifecycleTests(context: ElectrumPool
       vi.useRealTimers();
     });
 
+    it('guards overlapping health check and keepalive interval ticks and logs rejections', async () => {
+      vi.useFakeTimers();
+      try {
+        context.pool = createPool({
+          enabled: true,
+          minConnections: 1,
+          maxConnections: 1,
+          healthCheckIntervalMs: 10,
+          idleTimeoutMs: 1000,
+          keepaliveIntervalMs: 10,
+        });
+
+        let resolveHealth!: () => void;
+        let resolveKeepalive!: () => void;
+        const healthSpy = vi.spyOn(context.pool as any, 'performHealthChecks')
+          .mockImplementationOnce(() => new Promise<void>((resolve) => { resolveHealth = resolve; }))
+          .mockRejectedValueOnce(new Error('health boom'));
+        const keepaliveSpy = vi.spyOn(context.pool as any, 'sendKeepalives')
+          .mockImplementationOnce(() => new Promise<void>((resolve) => { resolveKeepalive = resolve; }))
+          .mockRejectedValueOnce(new Error('keepalive boom'));
+
+        await context.pool!.initialize();
+
+        // First tick starts both; second tick while in-flight must be skipped.
+        await vi.advanceTimersByTimeAsync(10);
+        expect(healthSpy).toHaveBeenCalledTimes(1);
+        expect(keepaliveSpy).toHaveBeenCalledTimes(1);
+
+        await vi.advanceTimersByTimeAsync(10);
+        expect(healthSpy).toHaveBeenCalledTimes(1);
+        expect(keepaliveSpy).toHaveBeenCalledTimes(1);
+
+        // Settle first tick; next tick runs and rejects cleanly without unhandled rejections.
+        resolveHealth();
+        resolveKeepalive();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        await vi.advanceTimersByTimeAsync(10);
+        expect(healthSpy).toHaveBeenCalledTimes(2);
+        expect(keepaliveSpy).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('reloadServers swallows database errors', async () => {
       context.pool = createPool();
       (prisma as any).nodeConfig.findFirst.mockRejectedValueOnce(new Error('db unavailable'));
@@ -403,7 +460,7 @@ export function registerElectrumPoolInternalLifecycleTests(context: ElectrumPool
       (context.pool as any).isInitialized = true;
       const conn = makeConn({
         client: {
-          isConnected: vi.fn().mockReturnValue(false),
+          isConnected: vi.fn().mockReturnValueOnce(false).mockReturnValue(true),
           disconnect: vi.fn(),
           connect: vi.fn(),
           getServerVersion: vi.fn(),

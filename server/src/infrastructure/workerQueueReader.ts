@@ -1,5 +1,5 @@
 import type { ConnectionOptions } from "bullmq";
-import { getRedisClient, isRedisConnected } from "./redis";
+import { getBullMqConnectionOptions, getRedisClient, isRedisConnected } from "./redis";
 import {
   createNotificationQueueReadHandle,
   NOTIFICATION_QUEUE_STATES,
@@ -112,13 +112,7 @@ function timeoutMs(value: number | undefined, fallback: number): number {
 function dedicatedConnection(): ConnectionOptions | null {
   const redis = getRedisClient();
   if (!redis || !isRedisConnected()) return null;
-  return {
-    host: redis.options.host,
-    port: redis.options.port,
-    username: redis.options.username,
-    password: redis.options.password,
-    db: redis.options.db,
-  };
+  return getBullMqConnectionOptions(redis);
 }
 
 async function withDeadline<T>(

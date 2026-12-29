@@ -64,7 +64,7 @@ export const registerWorkerJobQueueInternalBranchContracts = (
   it("reports unhealthy queue metrics when queue stats fail", async () => {
     await queue.initialize();
     const syncQueue = (queue as any).queues.get("sync").queue;
-    syncQueue.getWaitingCount.mockRejectedValueOnce(new Error("health failed"));
+    syncQueue.getJobCounts.mockRejectedValueOnce(new Error("health failed"));
 
     const health = await queue.getHealth();
     expect(health.healthy).toBe(false);

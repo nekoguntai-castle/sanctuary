@@ -7,15 +7,12 @@ import type { NodeClientTestContext } from "./nodeClientTestContext";
 
 const mocks = vi.hoisted(() => ({
   getElectrumPoolForNetwork: vi.fn(),
-  getElectrumPool: vi.fn(),
   resetElectrumPool: vi.fn(),
   resetElectrumPoolForNetwork: vi.fn(),
-  initializeElectrumPool: vi.fn(),
   getElectrumClientForNetwork: vi.fn(),
   resetElectrumClient: vi.fn(),
   closeAllElectrumClients: vi.fn(),
   closeElectrumClientForNetwork: vi.fn(),
-  publishElectrumConfigChange: vi.fn().mockResolvedValue(undefined),
   electrumClientCtor: vi.fn(),
   verifyNodeClientNetwork: vi.fn().mockResolvedValue(undefined),
 }));
@@ -48,9 +45,7 @@ vi.mock("../../../../src/repositories", async () => {
 });
 
 vi.mock("../../../../src/services/bitcoin/electrumPool", () => ({
-  initializeElectrumPool: mocks.initializeElectrumPool,
   resetElectrumPool: mocks.resetElectrumPool,
-  getElectrumPool: mocks.getElectrumPool,
   getElectrumPoolForNetwork: mocks.getElectrumPoolForNetwork,
   resetElectrumPoolForNetwork: mocks.resetElectrumPoolForNetwork,
 }));
@@ -63,10 +58,6 @@ vi.mock("../../../../src/services/bitcoin/electrum", () => ({
   resetElectrumClient: mocks.resetElectrumClient,
   closeAllElectrumClients: mocks.closeAllElectrumClients,
   closeElectrumClientForNetwork: mocks.closeElectrumClientForNetwork,
-}));
-
-vi.mock("../../../../src/services/bitcoin/electrumConfigChanges", () => ({
-  publishElectrumConfigChange: mocks.publishElectrumConfigChange,
 }));
 
 vi.mock("../../../../src/services/bitcoin/networkIdentity", () => ({
@@ -92,7 +83,6 @@ import {
   getElectrumClientIfActive,
   getNodeClient,
   resetNodeClient,
-  saveNodeConfig,
   testNodeConfig,
 } from "../../../../src/services/bitcoin/nodeClient";
 
@@ -198,7 +188,6 @@ describe("nodeClient service", () => {
       return mainnetSingleton;
     });
     mocks.getElectrumPoolForNetwork.mockResolvedValue(poolFacade);
-    mocks.getElectrumPool.mockReturnValue(poolFacade);
     mocks.resetElectrumPool.mockResolvedValue(undefined);
     mocks.resetElectrumPoolForNetwork.mockResolvedValue(undefined);
     mocks.resetElectrumClient.mockImplementation(() => undefined);
@@ -232,7 +221,6 @@ describe("nodeClient service", () => {
     getActiveNodeConfig,
     getElectrumClientIfActive,
     resetNodeClient,
-    saveNodeConfig,
     testNodeConfig,
   };
 

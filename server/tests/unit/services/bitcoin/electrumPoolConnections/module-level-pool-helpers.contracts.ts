@@ -3,14 +3,9 @@ import './electrumPoolConnectionsTestHarness';
 import { registerFeaturePoolRegistryTests } from './feature-pool-registry.contracts';
 import {
   ElectrumPool,
-  getElectrumPool,
-  getElectrumPoolAsync,
   getElectrumPoolForNetwork,
   getElectrumPoolForNetworkAndFeatures,
-  getPoolConfig,
-  getElectrumServers,
-  initializeElectrumPool,
-  isPoolEnabled,
+  getExistingElectrumPool,
   reloadElectrumServers,
   resetElectrumPool,
   resetElectrumPoolForNetwork,
@@ -33,34 +28,6 @@ export function registerElectrumPoolModuleHelperTests(): void {
       await resetElectrumPool();
     });
 
-    it('initializes async singleton and reuses it', async () => {
-      const first = await getElectrumPoolAsync();
-      const second = await getElectrumPoolAsync();
-
-      expect(first).toBe(second);
-      expect(getPoolConfig()).not.toBeNull();
-      expect(isPoolEnabled()).toBe(true);
-    });
-
-    it('module-level helpers return defaults when singleton is not initialized', async () => {
-      expect(getPoolConfig()).toBeNull();
-      expect(isPoolEnabled()).toBe(true);
-      expect(getElectrumServers()).toEqual([]);
-      await expect(reloadElectrumServers()).resolves.toBeUndefined();
-    });
-
-    it('reuses in-flight async initialization across concurrent callers', async () => {
-      const initSpy = vi.spyOn(ElectrumPool.prototype, 'initialize');
-
-      const [first, second] = await Promise.all([
-        getElectrumPoolAsync(),
-        getElectrumPoolAsync(),
-      ]);
-
-      expect(first).toBe(second);
-      expect(initSpy).toHaveBeenCalledTimes(1);
-    });
-
     it('supports network-scoped pool lifecycle and reset', async () => {
       const first = await getElectrumPoolForNetwork('testnet3');
       const second = await getElectrumPoolForNetwork('testnet3');
@@ -69,6 +36,12 @@ export function registerElectrumPoolModuleHelperTests(): void {
       await resetElectrumPoolForNetwork('testnet3');
       const recreated = await getElectrumPoolForNetwork('testnet3');
       expect(recreated).not.toBe(first);
+    });
+
+    it('module-level helpers handle empty registry gracefully', async () => {
+      expect(getExistingElectrumPool()).toBeNull();
+      expect(getExistingElectrumPool('testnet3')).toBeNull();
+      await expect(reloadElectrumServers()).resolves.toBeUndefined();
     });
 
     it('reuses in-flight network initialization for concurrent callers', async () => {
@@ -464,37 +437,19 @@ export function registerElectrumPoolModuleHelperTests(): void {
       expect((regtestPool as any).config.loadBalancing).toBe('round_robin');
     });
 
-    it('links mainnet network pool to legacy global singleton', async () => {
+    it('shuts down mainnet pool exactly once during shutdownElectrumPool', async () => {
       const mainnetPool = await getElectrumPoolForNetwork('mainnet');
-      expect(getElectrumPool()).toBe(mainnetPool);
-    });
+      const shutdownSpy = vi.spyOn(mainnetPool, 'shutdown').mockResolvedValue(undefined);
 
-    it('supports config helpers and server reload passthrough', async () => {
-      const configured = await initializeElectrumPool({
-        enabled: false,
-        minConnections: 1,
-        maxConnections: 1,
-      });
+      await shutdownElectrumPool();
 
-      expect(getElectrumPool()).toBe(configured);
-      expect(isPoolEnabled()).toBe(false);
-      expect(getElectrumServers()).toEqual([]);
-
-      const reloadSpy = vi.spyOn(configured, 'reloadServers').mockResolvedValue(undefined);
-      await reloadElectrumServers();
-      expect(reloadSpy).toHaveBeenCalledTimes(1);
-
-      const config = getPoolConfig();
-      expect(config?.enabled).toBe(false);
-      expect(config?.minConnections).toBe(1);
+      expect(shutdownSpy).toHaveBeenCalledTimes(1);
+      expect(getExistingElectrumPool('mainnet')).toBeNull();
+      shutdownSpy.mockRestore();
     });
 
     it('swallows database reload failures for an existing pool', async () => {
-      const configured = await initializeElectrumPool({
-        enabled: false,
-        minConnections: 1,
-        maxConnections: 1,
-      });
+      const configured = await getElectrumPoolForNetwork('mainnet');
       (prisma as any).nodeConfig.findFirst.mockResolvedValueOnce({
         type: 'electrum',
         poolEnabled: true,
@@ -543,13 +498,13 @@ export function registerElectrumPoolModuleHelperTests(): void {
       signetShutdown.mockRestore();
     });
 
-    it('clears the legacy singleton when resetting the mainnet network pool', async () => {
-      await getElectrumPoolForNetwork('mainnet');
-      expect(getPoolConfig()).not.toBeNull();
+    it('clears the mainnet pool entry when resetting the mainnet network pool', async () => {
+      const pool = await getElectrumPoolForNetwork('mainnet');
+      expect(getExistingElectrumPool('mainnet')).toBe(pool);
 
       await resetElectrumPoolForNetwork('mainnet');
 
-      expect(getPoolConfig()).toBeNull();
+      expect(getExistingElectrumPool('mainnet')).toBeNull();
     });
 
     it('keeps the replacement pool when an earlier reset finishes last', async () => {
@@ -622,113 +577,13 @@ export function registerElectrumPoolModuleHelperTests(): void {
 
     registerFeaturePoolRegistryTests();
 
-    it('loads servers and proxy settings from database during async bootstrap', async () => {
-      (prisma as any).nodeConfig.findFirst.mockResolvedValueOnce({
-        type: 'electrum',
-        poolEnabled: true,
-        poolMinConnections: 1,
-        poolMaxConnections: 2,
-        poolLoadBalancing: 'round_robin',
-        proxyEnabled: true,
-        proxyHost: '127.0.0.1',
-        proxyPort: 9050,
-        proxyUsername: 'tor-user',
-        proxyPassword: 'tor-pass',
-        servers: [
-          {
-            id: 'db-server-1',
-            label: 'DB Server',
-            host: 'db.example.com',
-            port: 50002,
-            useSsl: true,
-            priority: 0,
-            enabled: true,
-            network: 'mainnet',
-            supportsVerbose: true,
-          },
-        ],
-      });
-
-      const loaded = await getElectrumPoolAsync();
-
-      expect(loaded.getServers()).toHaveLength(1);
-      expect(getElectrumServers()).toHaveLength(1);
-      expect(loaded.isProxyEnabled()).toBe(true);
-      expect(loaded.getProxyConfig()).toMatchObject({
-        enabled: true,
-        host: '127.0.0.1',
-        port: 9050,
-      });
-    });
-
-    it('falls back to defaults when database pool config lookup fails', async () => {
-      (prisma as any).nodeConfig.findFirst.mockRejectedValueOnce(new Error('db failure'));
-
-      const loaded = await getElectrumPoolAsync();
-
-      expect(loaded).toBeDefined();
-      expect(getElectrumServers()).toEqual([]);
-    });
-
-    it('initializeElectrumPool without explicit config uses async bootstrap path', async () => {
-      const initSpy = vi.spyOn(ElectrumPool.prototype, 'initialize');
-
-      const initialized = await initializeElectrumPool();
-
-      expect(initialized).toBeDefined();
-      expect(initSpy).toHaveBeenCalled();
-    });
-
-    it('P1-1: getExistingElectrumPool does not instantiate a pool and mainnet init replaces uninitialized singleton', async () => {
-      const registry = await import('../../../../../src/services/bitcoin/electrumPool/poolRegistry');
-      expect((registry as any).getExistingElectrumPool('mainnet')).toBeNull();
-      expect(getPoolConfig()).toBeNull();
-
-      // Simulate legacy sync getElectrumPool() called before mainnet network pool init
-      const uninitializedLegacy = getElectrumPool();
-      const legacyShutdownSpy = vi.spyOn(uninitializedLegacy, 'shutdown').mockResolvedValue(undefined);
+    it('P1-1: getExistingElectrumPool does not instantiate a pool and returns the network pool once initialized', async () => {
+      expect(getExistingElectrumPool()).toBeNull();
+      expect(getExistingElectrumPool('mainnet')).toBeNull();
 
       const realMainnet = await getElectrumPoolForNetwork('mainnet');
-      expect(realMainnet).not.toBe(uninitializedLegacy);
-      expect(getElectrumPool()).toBe(realMainnet);
-      expect((registry as any).getExistingElectrumPool('mainnet')).toBe(realMainnet);
-      expect(legacyShutdownSpy).toHaveBeenCalledTimes(1);
-      legacyShutdownSpy.mockRestore();
-    });
-
-    it('P1-1: getElectrumPoolAsync does not cache uninitialized pool on initialize failure', async () => {
-      const initSpy = vi.spyOn(ElectrumPool.prototype, 'initialize')
-        .mockRejectedValueOnce(new Error('transient init failure'));
-      const shutdownSpy = vi.spyOn(ElectrumPool.prototype, 'shutdown')
-        .mockResolvedValue(undefined);
-
-      await expect(getElectrumPoolAsync()).rejects.toThrow('transient init failure');
-      expect(getPoolConfig()).toBeNull();
-      expect(shutdownSpy).toHaveBeenCalledTimes(1);
-
-      initSpy.mockRestore();
-      shutdownSpy.mockRestore();
-
-      const recovered = await getElectrumPoolAsync();
-      expect(recovered).toBeInstanceOf(ElectrumPool);
-    });
-
-    it('discards an in-flight global initializer when mainnet resets', async () => {
-      let finishConfig!: (value: null) => void;
-      (prisma as any).nodeConfig.findFirst.mockReturnValueOnce(
-        new Promise(resolve => { finishConfig = resolve; }),
-      );
-      const shutdown = vi.spyOn(ElectrumPool.prototype, 'shutdown').mockResolvedValue(undefined);
-      try {
-        const pending = getElectrumPoolAsync();
-        await resetElectrumPoolForNetwork('mainnet');
-        finishConfig(null);
-        await expect(pending).rejects.toThrow(/invalidated/);
-        expect(shutdown).toHaveBeenCalledOnce();
-        await expect(getElectrumPoolAsync()).resolves.toBeInstanceOf(ElectrumPool);
-      } finally {
-        shutdown.mockRestore();
-      }
+      expect(getExistingElectrumPool()).toBe(realMainnet);
+      expect(getExistingElectrumPool('mainnet')).toBe(realMainnet);
     });
 
     it('P1-3: fences in-flight network pool init against resetElectrumPoolForNetwork and shutdownElectrumPool', async () => {

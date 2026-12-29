@@ -62,6 +62,7 @@ export class ElectrumSubscriptionManager {
   private callbacks: ElectrumManagerCallbacks;
   private isRunningFlag = false;
   private healthCheckTimer: NodeJS.Timeout | null = null;
+  private healthCheckInFlight = false;
   private subscriptionLock: DistributedLock | null = null;
   private subscriptionLockRefresh: NodeJS.Timeout | null = null;
   private subscriptionLockRetryTimer: NodeJS.Timeout | null = null;
@@ -181,8 +182,9 @@ export class ElectrumSubscriptionManager {
       }
       // Start health check timer
       this.healthCheckTimer = setInterval(() => {
-        this.doCheckHealth();
+        this.runScheduledHealthCheck();
       }, HEALTH_CHECK_INTERVAL_MS);
+      this.healthCheckTimer.unref?.();
 
       log.info('Electrum subscription manager started', {
         networks: Array.from(this.networks.keys()),
@@ -344,6 +346,20 @@ export class ElectrumSubscriptionManager {
       },
       (net) => this.doConnectNetwork(net, ownershipEpoch),
     );
+  }
+
+  private runScheduledHealthCheck(): void {
+    if (this.healthCheckInFlight) return;
+    this.healthCheckInFlight = true;
+    void this.doCheckHealth()
+      .catch((error) => {
+        log.error('Scheduled Electrum health check failed', {
+          error: getErrorMessage(error),
+        });
+      })
+      .finally(() => {
+        this.healthCheckInFlight = false;
+      });
   }
 
   private async doCheckHealth(): Promise<void> {

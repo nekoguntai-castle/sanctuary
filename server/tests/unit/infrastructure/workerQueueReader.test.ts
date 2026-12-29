@@ -6,10 +6,15 @@ const mocks = vi.hoisted(() => ({
   createHandle: vi.fn(),
 }));
 
-vi.mock("../../../src/infrastructure/redis", () => ({
-  getRedisClient: mocks.getRedisClient,
-  isRedisConnected: mocks.isRedisConnected,
-}));
+vi.mock("../../../src/infrastructure/redis", async (importOriginal) => {
+  const original =
+    await importOriginal<typeof import("../../../src/infrastructure/redis")>();
+  return {
+    ...original,
+    getRedisClient: mocks.getRedisClient,
+    isRedisConnected: mocks.isRedisConnected,
+  };
+});
 
 vi.mock("../../../src/internal/workerQueues", async (importOriginal) => {
   const original =
@@ -173,6 +178,36 @@ describe("notification worker queue reader", () => {
 
     expect(result.paused.status).toBe("unavailable");
     expect(mocks.isRedisConnected).not.toHaveBeenCalled();
+  });
+
+  it("preserves Redis TLS options for rediss:// deployments", async () => {
+    const tlsOptions = {
+      rejectUnauthorized: true,
+      servername: "redis.internal",
+    };
+    mocks.getRedisClient.mockReturnValue({
+      options: {
+        host: "redis.internal",
+        port: 6380,
+        username: "worker",
+        password: "credential",
+        db: 4,
+        tls: tlsOptions,
+      },
+    });
+    const queueHandle = handle();
+    mocks.createHandle.mockReturnValue(queueHandle);
+
+    await readNotificationQueue();
+
+    expect(mocks.createHandle).toHaveBeenCalledWith({
+      host: "redis.internal",
+      port: 6380,
+      username: "worker",
+      password: "credential",
+      db: 4,
+      tls: tlsOptions,
+    });
   });
 
   it("reports unsupported getters without inventing zero values", async () => {

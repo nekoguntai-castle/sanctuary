@@ -48,12 +48,102 @@ describe('P3-6 consolidated mempool status cache', () => {
     expect(r2.stale).toBe(false);
   });
 
-  it('forwards cancellation and propagates the upstream error when no cached status exists', async () => {
-    const signal = AbortSignal.abort();
-    getBlocksAndMempool.mockRejectedValueOnce(signal.reason);
+  it('rejects immediately on an already-aborted signal without calling upstream', async () => {
+    const signal = AbortSignal.abort(new Error('already aborted'));
 
     await expect(getCachedMempoolStatus('mainnet', { signal })).rejects.toBe(signal.reason);
-    expect(getBlocksAndMempool).toHaveBeenCalledWith('mainnet', { signal });
+    expect(getBlocksAndMempool).not.toHaveBeenCalled();
+  });
+
+  it('isolates first caller abort so concurrent callers still receive fresh data', async () => {
+    let resolveFetch!: (value: unknown) => void;
+    getBlocksAndMempool.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveFetch = resolve; }),
+    );
+
+    const firstController = new AbortController();
+    const secondController = new AbortController();
+    const first = getCachedMempoolStatus('mainnet', { signal: firstController.signal });
+    const second = getCachedMempoolStatus('mainnet', { signal: secondController.signal });
+
+    expect(getBlocksAndMempool).toHaveBeenCalledTimes(1);
+    expect(getBlocksAndMempool).toHaveBeenCalledWith(
+      'mainnet',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    const sharedSignal = getBlocksAndMempool.mock.calls[0]?.[1]?.signal as AbortSignal;
+    expect(sharedSignal.aborted).toBe(false);
+
+    const abortReason = new Error('first caller timed out');
+    firstController.abort(abortReason);
+    await expect(first).rejects.toBe(abortReason);
+    expect(sharedSignal.aborted).toBe(false);
+
+    const payload = { mempoolInfo: { count: 99 }, blocks: [] };
+    resolveFetch(payload);
+    const secondResult = await second;
+    expect(secondResult.data).toEqual(payload);
+    expect(secondResult.stale).toBe(false);
+    expect(secondResult.fromCache).toBe(false);
+  });
+
+  it('aborts the shared upstream fetch only when all waiters abort and lets new callers start fresh', async () => {
+    let rejectFirstFetch!: (err: unknown) => void;
+    getBlocksAndMempool
+      .mockImplementationOnce(
+        (_network: string, opts?: { signal?: AbortSignal }) =>
+          new Promise((_resolve, reject) => {
+            rejectFirstFetch = reject;
+            opts?.signal?.addEventListener('abort', () => reject(opts.signal?.reason), { once: true });
+          }),
+      )
+      .mockResolvedValueOnce({ mempoolInfo: { count: 55 }, blocks: [] });
+
+    const firstController = new AbortController();
+    const first = getCachedMempoolStatus('mainnet', { signal: firstController.signal });
+    const sharedSignal = getBlocksAndMempool.mock.calls[0]?.[1]?.signal as AbortSignal;
+    expect(sharedSignal.aborted).toBe(false);
+
+    const abortReason = new Error('sole caller aborted');
+    firstController.abort(abortReason);
+    await expect(first).rejects.toBe(abortReason);
+    expect(sharedSignal.aborted).toBe(true);
+    expect(rejectFirstFetch).toBeTypeOf('function');
+
+    const fresh = await getCachedMempoolStatus('mainnet');
+    expect(getBlocksAndMempool).toHaveBeenCalledTimes(2);
+    expect(fresh.data).toEqual({ mempoolInfo: { count: 55 }, blocks: [] });
+  });
+
+  it('allows a second concurrent caller to abort independently while the first succeeds', async () => {
+    let resolveFetch!: (value: unknown) => void;
+    getBlocksAndMempool.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveFetch = resolve; }),
+    );
+
+    const firstController = new AbortController();
+    const secondController = new AbortController();
+    const first = getCachedMempoolStatus('mainnet', { signal: firstController.signal });
+    const second = getCachedMempoolStatus('mainnet', { signal: secondController.signal });
+
+    const abortReason = new Error('second caller cancelled');
+    secondController.abort(abortReason);
+    await expect(second).rejects.toBe(abortReason);
+
+    const payload = { mempoolInfo: { count: 12 }, blocks: [] };
+    resolveFetch(payload);
+    const firstResult = await first;
+    expect(firstResult.data).toEqual(payload);
+  });
+
+  it('propagates upstream errors to callers with an active signal when no cached status exists', async () => {
+    const controller = new AbortController();
+    const upstreamError = new Error('mempool unavailable');
+    getBlocksAndMempool.mockRejectedValueOnce(upstreamError);
+
+    await expect(
+      getCachedMempoolStatus('mainnet', { signal: controller.signal }),
+    ).rejects.toBe(upstreamError);
   });
 
   it('returns cached data within fresh TTL and falls back to stale within stale TTL', async () => {

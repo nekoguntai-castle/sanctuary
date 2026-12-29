@@ -99,6 +99,9 @@ describe('ElectrumFrameDecoder', () => {
     expect(readElectrumResponseId(Buffer.from('{"\\u0069'))).toBeUndefined();
     expect(readElectrumResponseId(Buffer.from('{"unterminated'))).toBeUndefined();
     expect(readElectrumResponseId(Buffer.from('{"id":9007199254740992}'))).toBeUndefined();
+    expect(readElectrumResponseId(Buffer.from(
+      `{"result":[{"id":999}],"payload":"${'a'.repeat(1024)}\\"escaped\\"","id":7}`,
+    ))).toBe(7);
   });
 
   it('rejects malformed complete frames and resets for recovery', () => {

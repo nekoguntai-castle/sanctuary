@@ -90,6 +90,8 @@ export class ElectrumPool extends EventEmitter {
   private healthCheckInterval: NodeJS.Timeout | null = null;
   private idleCheckInterval: NodeJS.Timeout | null = null;
   private keepaliveInterval: NodeJS.Timeout | null = null;
+  private healthCheckInFlight = false;
+  private keepaliveInFlight = false;
   private isShuttingDown = false;
   private isInitialized = false;
   private subscriptionConnectionId: { value: string | null } = { value: null };
@@ -307,7 +309,7 @@ export class ElectrumPool extends EventEmitter {
 
       // Still run health checks in single mode
       this.healthCheckInterval = setInterval(
-        () => this.performHealthChecks(),
+        () => this.runScheduledHealthChecks(),
         this.config.healthCheckIntervalMs
       );
 
@@ -345,7 +347,7 @@ export class ElectrumPool extends EventEmitter {
 
     // Start health check interval
     this.healthCheckInterval = setInterval(
-      () => this.performHealthChecks(),
+      () => this.runScheduledHealthChecks(),
       this.config.healthCheckIntervalMs
     );
 
@@ -357,7 +359,7 @@ export class ElectrumPool extends EventEmitter {
 
     // Start keepalive interval (ping idle connections to prevent server-side timeouts)
     this.keepaliveInterval = setInterval(
-      () => this.sendKeepalives(),
+      () => this.runScheduledKeepalives(),
       this.config.keepaliveIntervalMs
     );
 
@@ -458,7 +460,10 @@ export class ElectrumPool extends EventEmitter {
         } else {
           await this.createConnection();
         }
-        conn = this.connections.values().next().value as PooledConnection;
+        conn = this.connections.values().next().value as PooledConnection | undefined;
+      }
+      if (!conn || !conn.client.isConnected()) {
+        throw new Error('Electrum single-mode connection unavailable after reconnect');
       }
       return activateConnectionSingleMode(conn, startTime, this.network, this.stats);
     }
@@ -787,6 +792,9 @@ export class ElectrumPool extends EventEmitter {
    * Handle a connection error
    */
   private async handleConnectionError(conn: PooledConnection): Promise<void> {
+    if (conn.state === 'closed' || conn.state === 'reconnecting') {
+      return;
+    }
     if (conn.isDedicated) {
       await this.reconnectConnection(conn);
       return;
@@ -927,6 +935,34 @@ export class ElectrumPool extends EventEmitter {
   // Wrapper for testability and interval scheduling.
   private cleanupIdleConnections(): void {
     cleanupIdleConnections(this.connections, this.config.idleTimeoutMs, this.getEffectiveMinConnections());
+  }
+
+  private runScheduledHealthChecks(): void {
+    if (this.healthCheckInFlight) return;
+    this.healthCheckInFlight = true;
+    void this.performHealthChecks()
+      .catch((error) => {
+        log.error('Scheduled Electrum pool health check failed', {
+          error: getErrorMessage(error),
+        });
+      })
+      .finally(() => {
+        this.healthCheckInFlight = false;
+      });
+  }
+
+  private runScheduledKeepalives(): void {
+    if (this.keepaliveInFlight) return;
+    this.keepaliveInFlight = true;
+    void this.sendKeepalives()
+      .catch((error) => {
+        log.error('Scheduled Electrum pool keepalive failed', {
+          error: getErrorMessage(error),
+        });
+      })
+      .finally(() => {
+        this.keepaliveInFlight = false;
+      });
   }
 
   // Wrapper for testability and interval scheduling.

@@ -69,15 +69,15 @@ export function applyHealthCheckResults(
       stats.isHealthy = false;
       // Record failure for backoff (once per server per cycle, not per connection)
       recordServerFailure(serverId, 'error');
-      // Update database (fire and forget)
-      updateServerHealthInDb(serverId, false, stats.consecutiveFailures);
+      // Update database (fire and forget; updateServerHealthInDb handles DB errors)
+      void updateServerHealthInDb(serverId, false, stats.consecutiveFailures);
       log.warn(`Server ${serverId} marked unhealthy after all connections failed health check`);
     } else {
       // At least one success - mark healthy and record success
       stats.isHealthy = true;
       // Record success for backoff recovery (once per server per cycle, not per connection)
       recordServerSuccess(serverId);
-      updateServerHealthInDb(serverId, true, 0);
+      void updateServerHealthInDb(serverId, true, 0);
     }
   }
 }

@@ -52,8 +52,16 @@ export async function createProxiedSocket(
 export function createDirectSocket(host: string, port: number): Promise<net.Socket> {
   return new Promise((resolveSocket, rejectSocket) => {
     const socket = net.connect({ host, port });
-    socket.once('connect', () => resolveSocket(socket));
-    socket.once('error', rejectSocket);
+    const onConnect = (): void => {
+      socket.off('error', onError);
+      resolveSocket(socket);
+    };
+    const onError = (error: Error): void => {
+      socket.off('connect', onConnect);
+      rejectSocket(error);
+    };
+    socket.once('connect', onConnect);
+    socket.once('error', onError);
   });
 }
 
@@ -101,6 +109,11 @@ export function wrapSocketInTls(
     onHandshakeError = reject;
   });
 
+  const onTlsError = (err: Error): void => {
+    log.error(`TLS socket error`, { error: String(err) });
+    onHandshakeError(err);
+  };
+
   const tlsSocket = tls.connect(
     {
       socket: baseSocket,
@@ -112,6 +125,7 @@ export function wrapSocketInTls(
       session: undefined, // Let Node.js handle session caching
     },
     () => {
+      tlsSocket.off('error', onTlsError);
       // This callback fires on secureConnect
       log.info(`Connected to ${host}:${port} (ssl) - TLS handshake complete${isProxied ? ' via proxy' : ''}`);
 
@@ -125,10 +139,7 @@ export function wrapSocketInTls(
     }
   );
 
-  tlsSocket.on('error', (err) => {
-    log.error(`TLS socket error`, { error: String(err) });
-    onHandshakeError(err);
-  });
+  tlsSocket.once('error', onTlsError);
 
   return { tlsSocket, handshakePromise };
 }

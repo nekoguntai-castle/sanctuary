@@ -193,4 +193,22 @@ describe('loadPoolConfigFromDatabase proxy credentials', () => {
       loadFailed: true,
     });
   });
+
+  it('defaults to mainnet when network argument is omitted', async () => {
+    findDefaultWithServers.mockResolvedValue({
+      type: 'electrum',
+      poolEnabled: true,
+      poolMinConnections: 1,
+      poolMaxConnections: 5,
+      poolLoadBalancing: 'round_robin',
+      proxyEnabled: false,
+      proxyHost: null,
+      proxyPort: null,
+      servers: [{ ...baseServer, id: 'mainnet-1', network: 'mainnet', serverUsage: 'general' }],
+    });
+
+    const result = await loadPoolConfigFromDatabase();
+
+    expect(result.servers.map((s) => s.id)).toEqual(['mainnet-1']);
+  });
 });

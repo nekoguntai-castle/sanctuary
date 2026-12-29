@@ -10,6 +10,7 @@ import { mockPrismaClient } from '../../../../mocks/prisma';
 import { resetElectrumMocks } from '../../../../mocks/electrum';
 import { registerProcessTransactionBatchIoTests } from './phasesProcessTransactions/batch-io.contracts';
 import { registerProcessTransactionClassificationTests } from './phasesProcessTransactions/classification.contracts';
+import { registerProcessTransactionClassificationIndexTests } from './phasesProcessTransactions/classification.index.contracts';
 import { registerProcessTransactionLabelsDedupeEdgeTests } from './phasesProcessTransactions/labels-dedupe-edge.contracts';
 import { registerProcessTransactionNotificationsRbfTests } from './phasesProcessTransactions/notifications-rbf.contracts';
 import { registerProcessTransactionStoreIoEdgeTests } from './phasesProcessTransactions/store-io-edge.contracts';
@@ -38,6 +39,7 @@ describe('Sync Phases', () => {
     });
 
     registerProcessTransactionClassificationTests(walletId);
+    registerProcessTransactionClassificationIndexTests(walletId);
     registerProcessTransactionBatchIoTests(walletId);
     registerProcessTransactionNotificationsRbfTests(walletId);
     registerProcessTransactionStoreIoPrimaryTests(walletId);

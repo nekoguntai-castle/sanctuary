@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { WORKER_SHUTDOWN_TIMEOUT_MS } from '../../../src/worker/shutdownLifecycle';
-import { mocks } from './workerEntryTestHarness';
+import { deferred, mocks } from './workerEntryTestHarness';
 
 export function registerWorkerEntryLifecycleContracts() {
   it('treats unhandled rejections as fatal and shuts down with code 1', async () => {
@@ -351,5 +351,92 @@ export function registerWorkerEntryLifecycleContracts() {
       expect.objectContaining({ error: expect.any(String) })
     );
     expect(processExitSpy).toHaveBeenCalledWith(0);
+  });
+
+  it('awaits in-flight subscription checkpoint and status-refresh ticks before tearing down runtimes on shutdown', async () => {
+    const handlers: Record<string, Array<(...args: any[]) => any>> = {};
+    vi.spyOn(process, 'on').mockImplementation(((
+      event: string,
+      handler: (...args: any[]) => any,
+    ) => {
+      handlers[event] ??= [];
+      handlers[event].push(handler);
+      return process;
+    }) as any);
+    vi.spyOn(process, 'exit').mockImplementation((() => undefined) as any);
+
+    let checkpointCallback: (() => Promise<void> | void) | undefined;
+    let statusRefreshCallback: (() => Promise<void> | void) | undefined;
+    vi.spyOn(global, 'setInterval').mockImplementation(((
+      callback: () => Promise<void> | void,
+      interval: number,
+    ) => {
+      if (interval === 1_000) checkpointCallback = callback;
+      if (interval === 60_000 && statusRefreshCallback === undefined) {
+        statusRefreshCallback = callback;
+      }
+      return { unref: vi.fn() } as any;
+    }) as any);
+
+    const pendingEnroll = deferred<{
+      scanned: number;
+      subscribed: number;
+      unavailable: number;
+      syncIntents: unknown[];
+      dispatch: {
+        intents: number;
+        published: number;
+        publicationFailed: number;
+        woken: number;
+        wakeUnavailable: number;
+      };
+    }>();
+    const pendingRefresh = deferred<{ scanned: number; outcome: 'refreshed' }>();
+    mocks.subscriptionCheckpointRuntime.enrollPendingPage.mockReturnValueOnce(pendingEnroll.promise);
+    mocks.electrumInstance.refreshSubscriptionStatusPage.mockReturnValueOnce(pendingRefresh.promise);
+
+    await import('../../../src/worker.ts');
+    await vi.dynamicImportSettled();
+
+    checkpointCallback!();
+    statusRefreshCallback!();
+    await vi.waitFor(() => {
+      expect(mocks.subscriptionCheckpointRuntime.enrollPendingPage).toHaveBeenCalledOnce();
+      expect(mocks.electrumInstance.refreshSubscriptionStatusPage).toHaveBeenCalledOnce();
+    });
+
+    const shutdownPromise = handlers.SIGTERM![0]();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(mocks.electrumInstance.stop).not.toHaveBeenCalled();
+    expect(mocks.queueInstance.shutdown).not.toHaveBeenCalled();
+    expect(mocks.shutdownRedis).not.toHaveBeenCalled();
+    expect(mocks.disconnect).not.toHaveBeenCalled();
+
+    pendingEnroll.resolve({
+      scanned: 0,
+      subscribed: 0,
+      unavailable: 0,
+      syncIntents: [],
+      dispatch: {
+        intents: 0,
+        published: 0,
+        publicationFailed: 0,
+        woken: 0,
+        wakeUnavailable: 0,
+      },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(mocks.electrumInstance.stop).not.toHaveBeenCalled();
+
+    pendingRefresh.resolve({ scanned: 0, outcome: 'refreshed' });
+    await shutdownPromise;
+
+    expect(mocks.electrumInstance.stop).toHaveBeenCalledOnce();
+    expect(mocks.queueInstance.shutdown).toHaveBeenCalledOnce();
+    expect(mocks.shutdownRedis).toHaveBeenCalledOnce();
+    expect(mocks.disconnect).toHaveBeenCalledOnce();
   });
 }

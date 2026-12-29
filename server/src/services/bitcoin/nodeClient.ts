@@ -11,7 +11,6 @@ import {
   closeElectrumClientForNetwork,
   getElectrumClientForNetwork,
 } from './electrum';
-import { publishElectrumConfigChange } from './electrumConfigChanges';
 import {
   resetElectrumPool,
   getElectrumPoolForNetwork,
@@ -23,7 +22,6 @@ import { createLogger } from '../../utils/logger';
 import { getErrorMessage } from '../../utils/errors';
 import { getNetworkModeConfig } from './nodeClientConfig';
 import { verifyNodeClientNetwork } from './networkIdentity';
-import { getNodeNetworkDefaults } from '@sanctuary/shared/constants/nodeConfig';
 import {
   normalizeElectrumCapabilityProfile,
   type ElectrumCapabilityProfile,
@@ -121,10 +119,6 @@ export interface NodeClientInterface {
   ): Promise<Map<string, any>>;
 }
 
-// Cache for the active node configuration (legacy - for mainnet)
-let activeConfig: NodeConfig | null = null;
-let activeClient: NodeClientInterface | null = null;
-
 // Per-network client cache
 const networkClients = new Map<NetworkType, NodeClientInterface>();
 const networkResetPromises = new Map<NetworkType, Promise<void>>();
@@ -189,25 +183,6 @@ async function loadNodeConfig(): Promise<NodeConfig | null> {
   }
 
   return null;
-}
-
-/**
- * Save node configuration to database
- */
-export async function saveNodeConfig(config: NodeConfig): Promise<void> {
-  await nodeConfigRepository.saveAsDefault({
-    host: config.host,
-    port: config.port,
-    useSsl: config.protocol === 'ssl',
-  });
-
-  // Reset all cached network clients, singleton Electrum clients, and pools,
-  // then retain the newly saved active config and notify peer processes.
-  await resetNodeClient();
-  activeConfig = config;
-  await publishElectrumConfigChange({ scope: 'node-config', network: null });
-
-  log.info(`Saved node config: Electrum at ${config.host}:${config.port}`);
 }
 
 /**
@@ -383,21 +358,13 @@ function cacheNetworkClient(
   } else {
     poolFallbackRetryAt.delete(network);
   }
-
-  // Also set as the legacy active client if this is mainnet
-  if (network === 'mainnet') {
-    activeClient = client;
-  }
 }
 
 /**
  * Get the current node config
  */
 export async function getActiveNodeConfig(): Promise<NodeConfig> {
-  if (!activeConfig) {
-    activeConfig = await loadNodeConfig();
-  }
-  return activeConfig || getDefaultElectrumConfig();
+  return (await loadNodeConfig()) || getDefaultElectrumConfig();
 }
 
 /**
@@ -415,11 +382,6 @@ async function resetOneNetwork(network: NetworkType): Promise<void> {
   closeElectrumClientForNetwork(network);
   poolFallbackRetryAt.delete(network);
   await resetElectrumPoolForNetwork(network);
-
-  if (network === 'mainnet' && activeClient === client) {
-    activeClient = null;
-    activeConfig = null;
-  }
 
   // Again after the reset: a status probe that ran against the old pool
   // while it was being torn down must not be served from the cache.
@@ -449,8 +411,6 @@ function resetAllNodeClients(): Promise<void> {
       [...networkClients.keys()].map(net => resetNodeClientForNetwork(net)),
     );
 
-    activeClient = null;
-    activeConfig = null;
     poolFallbackRetryAt.clear();
     closeAllElectrumClients();
     await resetElectrumPool();
@@ -503,16 +463,6 @@ export async function getElectrumClientIfActive(
   const networkClient = networkClients.get(network);
   if (networkClient && !(networkClient instanceof PooledNodeClient)) {
     return networkClient as ElectrumClient;
-  }
-
-  // Preserve legacy mainnet fallback for callers that still rely on activeClient.
-  /* v8 ignore next -- legacy fallback is unreachable through public reset APIs because mainnet cache and activeClient are now mutated together. */
-  if (
-    network === 'mainnet'
-    && activeClient
-    && !(activeClient instanceof PooledNodeClient)
-  ) {
-    return activeClient as ElectrumClient;
   }
 
   return null;

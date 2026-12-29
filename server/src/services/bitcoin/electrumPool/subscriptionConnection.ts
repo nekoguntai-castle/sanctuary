@@ -47,7 +47,10 @@ export async function getSubscriptionConnection(
       } else {
         await deps.createConnection();
       }
-      conn = connections.values().next().value as PooledConnection;
+      conn = connections.values().next().value as PooledConnection | undefined;
+    }
+    if (!conn || !conn.client.isConnected()) {
+      throw new Error('Electrum single-mode subscription connection unavailable after reconnect');
     }
     return conn.client;
   }

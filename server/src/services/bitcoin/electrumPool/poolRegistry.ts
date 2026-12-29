@@ -1,9 +1,7 @@
 /**
  * Pool Registry
  *
- * Singleton pool instances and factory functions for managing
- * Electrum pools across networks. Provides backward-compatible
- * access patterns (sync and async) plus per-network pool management.
+ * Per-network and feature-scoped Electrum pool registry.
  */
 
 import { createLogger } from '../../../utils/logger';
@@ -20,20 +18,12 @@ import type {
   ElectrumServerUsage,
 } from '../electrum/capabilities';
 import type {
-  ElectrumPoolConfig,
   ElectrumPoolFeatureScope,
-  ServerConfig,
   NetworkType,
 } from './types';
-import type { ElectrumClient } from '../electrum';
 import { loadElectrumPoolEnvConfig } from '../../../config/electrumEnv';
 
 const log = createLogger('ELECTRUM_POOL:SVC_REGISTRY');
-
-// Singleton pool instance (legacy - for backward compatibility, uses mainnet)
-let poolInstance: ElectrumPool | null = null;
-// Lock to prevent concurrent initialization (race condition fix)
-let poolInitPromise: Promise<ElectrumPool> | null = null;
 
 // Per-network pool registry
 const networkPools = new Map<NetworkType, ElectrumPool>();
@@ -62,7 +52,7 @@ function bumpNetworkResetGeneration(network: NetworkType): void {
  * Read-only lookup for an already-created Electrum pool without instantiating one.
  */
 export function getExistingElectrumPool(network: NetworkType = 'mainnet'): ElectrumPool | null {
-  return networkPools.get(network) ?? (network === 'mainnet' ? poolInstance : null);
+  return networkPools.get(network) ?? null;
 }
 
 /**
@@ -177,7 +167,7 @@ async function trimFeaturePoolRegistry(maxPools: number): Promise<void> {
 
 async function createPool(
   network: NetworkType,
-  scope: ElectrumPoolFeatureScope = {},
+  scope: ElectrumPoolFeatureScope,
 ): Promise<{ pool: ElectrumPool; serverCount: number; configLoadFailed: boolean }> {
   const { config: dbConfig, servers, proxy, loadFailed } = await loadPoolConfigFromDatabase(
     network,
@@ -245,15 +235,6 @@ export async function getElectrumPoolForNetwork(network: NetworkType): Promise<E
     networkPools.set(network, pool);
     if (configLoadFailed) {
       markDegraded(network, { pool, network, scope: generalScope, recover: () => pool.reloadServers() });
-    }
-
-    // Always bind the legacy mainnet singleton to the real DB-backed mainnet pool.
-    if (network === 'mainnet') {
-      const previousPool = poolInstance;
-      poolInstance = pool;
-      if (previousPool && previousPool !== pool && !previousPool.isPoolInitialized()) {
-        await shutdownPoolSafely(previousPool, { network, scope: 'legacy-replaced' });
-      }
     }
 
     log.info(`Electrum pool for ${network} initialized with ${serverCount} servers`);
@@ -373,38 +354,16 @@ export async function getElectrumPoolForNetworkAndFeatures(
 }
 
 /**
- * Get a subscription connection from a feature-scoped pool.
- */
-export async function getSubscriptionConnectionForFeatures(
-  network: NetworkType,
-  requiredFeatures: ElectrumFeature[],
-  scope: Omit<ElectrumPoolFeatureScope, 'requiredFeatures'> = {},
-): Promise<ElectrumClient> {
-  const pool = await getElectrumPoolForNetworkAndFeatures(
-    network,
-    requiredFeatures,
-    scope,
-  );
-  return pool.getSubscriptionConnection();
-}
-
-/**
  * Reset the pool for a specific network (for testing or config changes)
  */
 export async function resetElectrumPoolForNetwork(network: NetworkType): Promise<void> {
   bumpNetworkResetGeneration(network);
   networkPoolInitPromises.delete(network);
-  if (network === 'mainnet') {
-    poolInitPromise = null;
-  }
   const pool = networkPools.get(network);
   if (pool) {
     await shutdownPoolSafely(pool, { network, scope: 'network' });
     if (networkPools.get(network) === pool) {
       networkPools.delete(network);
-    }
-    if (poolInstance === pool) {
-      poolInstance = null;
     }
     log.info(`Electrum pool for ${network} has been reset`);
   }
@@ -420,135 +379,14 @@ export async function resetElectrumPoolForNetwork(network: NetworkType): Promise
 }
 
 /**
- * Get the Electrum pool instance (sync version, uses env vars only)
- */
-export function getElectrumPool(config?: Partial<ElectrumPoolConfig>): ElectrumPool {
-  if (!poolInstance) {
-    // ELECTRUM_POOL_ENABLED defaults to true; set to 'false' for single-connection mode
-    const envConfig = loadElectrumPoolEnvConfig();
-
-    poolInstance = new ElectrumPool({
-      ...envConfig,
-      ...config,
-    });
-  }
-  return poolInstance;
-}
-
-/**
- * Get or create the Electrum pool with database config (async)
- * This loads settings from the database, falling back to environment variables
- */
-export async function getElectrumPoolAsync(): Promise<ElectrumPool> {
-  // Fast path: pool already exists
-  if (poolInstance) {
-    return poolInstance;
-  }
-
-  // Another caller is already initializing - wait for their result
-  if (poolInitPromise) {
-    return poolInitPromise;
-  }
-
-  // We're the first caller - create and store the init promise
-  const generation = getNetworkResetGeneration('mainnet');
-  const initPromise = (async () => {
-    // Load config and servers from database
-    const { config: dbConfig, servers, proxy } = await loadPoolConfigFromDatabase();
-
-    // Environment variables as fallback
-    const envConfig = loadElectrumPoolEnvConfig();
-
-    // Database config takes precedence over environment variables
-    const candidate = new ElectrumPool({
-      ...envConfig,
-      ...dbConfig,
-    });
-
-    // Set proxy config if loaded from database
-    if (proxy) {
-      candidate.setProxyConfig(proxy);
-      log.info('Electrum pool configured with Tor proxy', {
-        host: proxy.host,
-        port: proxy.port,
-      });
-    }
-
-    // Set servers if any were loaded from database
-    if (servers.length > 0) {
-      candidate.setServers(servers);
-      log.info('Electrum pool configured with servers from database', {
-        serverCount: servers.length,
-        servers: servers.map(s => `${s.label} (${s.host}:${s.port})`),
-      });
-    }
-
-    // Initialize the pool (creates minimum connections); clean up on failure
-    try {
-      await candidate.initialize();
-    } catch (error) {
-      await shutdownPoolSafely(candidate, { scope: 'global', reason: 'init-failed' });
-      throw error;
-    }
-
-    if (getNetworkResetGeneration('mainnet') !== generation) {
-      await shutdownPoolSafely(candidate, { scope: 'global', reason: 'invalidated-during-init' });
-      throw new Error('Electrum pool initialization was invalidated by a reset');
-    }
-
-    poolInstance = candidate;
-
-    log.info('Electrum pool initialized', {
-      enabled: candidate['config'].enabled,
-      minConnections: candidate['config'].minConnections,
-      maxConnections: candidate['config'].maxConnections,
-      loadBalancing: candidate['config'].loadBalancing,
-      proxyEnabled: proxy?.enabled ?? false,
-    });
-
-    return candidate;
-  })();
-
-  poolInitPromise = initPromise;
-
-  try {
-    return await initPromise;
-  } finally {
-    // Clear the promise after completion (success or failure)
-    // This allows retry on failure
-    if (poolInitPromise === initPromise) {
-      poolInitPromise = null;
-    }
-  }
-}
-
-/**
- * Initialize the Electrum pool (loads config from database)
- */
-export async function initializeElectrumPool(
-  config?: Partial<ElectrumPoolConfig>
-): Promise<ElectrumPool> {
-  // If config provided, use sync version; otherwise load from database
-  const pool = config ? getElectrumPool(config) : await getElectrumPoolAsync();
-  await pool.initialize();
-  return pool;
-}
-
-/**
- * Shutdown the Electrum pool
+ * Shutdown all Electrum pools
  */
 export async function shutdownElectrumPool(): Promise<void> {
   globalResetGeneration += 1;
-  // Clear init promise to prevent new initialization during shutdown
-  poolInitPromise = null;
   networkPoolInitPromises.clear();
   featurePoolInitPromises.clear();
   degradedPools.clear();
 
-  if (poolInstance) {
-    await shutdownPoolSafely(poolInstance, { scope: 'global' });
-    poolInstance = null;
-  }
   const networkEntries = [...networkPools.entries()];
   await Promise.all(networkEntries.map(async ([network, pool]) => {
     await shutdownPoolSafely(pool, { network, scope: 'network' });
@@ -560,26 +398,10 @@ export async function shutdownElectrumPool(): Promise<void> {
 }
 
 /**
- * Reset the Electrum pool (for testing or config changes)
+ * Reset all Electrum pools (for testing or config changes)
  */
 export async function resetElectrumPool(): Promise<void> {
   await shutdownElectrumPool();
-}
-
-/**
- * Get current pool configuration (for admin UI)
- */
-export function getPoolConfig(): ElectrumPoolConfig | null {
-  if (!poolInstance) return null;
-  return { ...poolInstance['config'] };
-}
-
-/**
- * Check if pool is currently enabled
- */
-export function isPoolEnabled(): boolean {
-  if (!poolInstance) return true; // Default is enabled
-  return poolInstance['config'].enabled;
 }
 
 /**
@@ -597,16 +419,4 @@ export async function reloadElectrumServers(network?: NetworkType): Promise<void
   }
 
   await shutdownFeaturePoolEntries([...featurePools.entries()]);
-
-  if (poolInstance && networks.length === 0) {
-    await poolInstance.reloadServers();
-  }
-}
-
-/**
- * Get the list of configured servers
- */
-export function getElectrumServers(): ServerConfig[] {
-  if (!poolInstance) return [];
-  return poolInstance.getServers();
 }

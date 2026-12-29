@@ -708,23 +708,23 @@ export class WorkerJobQueue {
 
     for (const [name, instance] of this.queues) {
       try {
-        const [waiting, active, completed, failed, delayed] = await Promise.all(
-          [
-            instance.queue.getWaitingCount(),
-            instance.queue.getActiveCount(),
-            instance.queue.getCompletedCount(),
-            instance.queue.getFailedCount(),
-            instance.queue.getDelayedCount(),
-          ],
-        );
-        const paused = await instance.queue.isPaused();
+        const [counts, paused] = await Promise.all([
+          instance.queue.getJobCounts(
+            "waiting",
+            "active",
+            "completed",
+            "failed",
+            "delayed",
+          ),
+          instance.queue.isPaused(),
+        ]);
 
         result.queues[name] = {
-          waiting,
-          active,
-          completed,
-          failed,
-          delayed,
+          waiting: counts.waiting ?? 0,
+          active: counts.active ?? 0,
+          completed: counts.completed ?? 0,
+          failed: counts.failed ?? 0,
+          delayed: counts.delayed ?? 0,
           paused,
         };
       } catch (error) {

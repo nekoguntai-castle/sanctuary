@@ -17,15 +17,39 @@ export const registerWorkerJobQueueHealthLifecycleContracts = (getQueue: WorkerJ
   });
 
   describe('getHealth', () => {
-    it('should return health status for all queues', async () => {
+    it('should return health status for all queues using a single getJobCounts call', async () => {
       await queue.initialize();
+      const syncQueue = (queue as any).queues.get('sync').queue;
+      syncQueue.getJobCounts.mockResolvedValueOnce({
+        waiting: 2,
+        active: 1,
+        completed: 5,
+        failed: 3,
+        delayed: 4,
+      });
 
       const health = await queue.getHealth();
 
       expect(health.healthy).toBe(true);
       expect(health.queues).toHaveProperty('sync');
       expect(health.queues).toHaveProperty('notifications');
+      expect(syncQueue.getJobCounts).toHaveBeenCalledWith(
+        'waiting',
+        'active',
+        'completed',
+        'failed',
+        'delayed',
+      );
+      expect(syncQueue.getWaitingCount).not.toHaveBeenCalled();
       expect(health.queues.sync).toEqual({
+        waiting: 2,
+        active: 1,
+        completed: 5,
+        failed: 3,
+        delayed: 4,
+        paused: false,
+      });
+      expect(health.queues.notifications).toEqual({
         waiting: 0,
         active: 0,
         completed: 0,

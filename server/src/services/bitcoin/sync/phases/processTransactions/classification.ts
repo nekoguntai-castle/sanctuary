@@ -86,6 +86,51 @@ const outputMatchesCanonicalAddress = (
     && canonicalScriptHex !== undefined
     && transactionOutputScriptHex(output)?.toLowerCase() === canonicalScriptHex.toLowerCase());
 
+interface IndexedHistoryEntry {
+  addressStr: string;
+  item: TxHistoryEntry;
+  order: number;
+}
+
+interface HistoryIndexCache {
+  historyResults: SyncContext['historyResults'];
+  size: number;
+  byTxid: Map<string, IndexedHistoryEntry[]>;
+}
+
+const historyIndexCache = new WeakMap<SyncContext, HistoryIndexCache>();
+
+const getHistoryIndex = (ctx: SyncContext): Map<string, IndexedHistoryEntry[]> => {
+  const cached = historyIndexCache.get(ctx);
+  if (
+    cached
+    && cached.historyResults === ctx.historyResults
+    && cached.size === ctx.historyResults.size
+  ) {
+    return cached.byTxid;
+  }
+
+  const byTxid = new Map<string, IndexedHistoryEntry[]>();
+  let order = 0;
+  for (const [addressStr, history] of ctx.historyResults) {
+    for (const item of history) {
+      let entries = byTxid.get(item.tx_hash);
+      if (!entries) {
+        entries = [];
+        byTxid.set(item.tx_hash, entries);
+      }
+      entries.push({ addressStr, item, order: order++ });
+    }
+  }
+
+  historyIndexCache.set(ctx, {
+    historyResults: ctx.historyResults,
+    size: ctx.historyResults.size,
+    byTxid,
+  });
+  return byTxid;
+};
+
 /**
  * Classify and create transaction records from a batch of fetched transactions.
  *
@@ -100,27 +145,31 @@ export async function classifyTransactions(
 ): Promise<TransactionCreateData[]> {
   const transactionsToCreate: TransactionCreateData[] = [];
   const classifiedTxids = new Set<string>();
+  const historyIndex = getHistoryIndex(ctx);
+  const candidates: IndexedHistoryEntry[] = [];
 
-  for (const [addressStr, history] of ctx.historyResults) {
+  for (const txid of batchTxidSet) {
+    const entries = historyIndex.get(txid);
+    if (entries) candidates.push(...entries);
+  }
+  candidates.sort((a, b) => a.order - b.order);
+
+  for (const { addressStr, item } of candidates) {
     options?.signal?.throwIfAborted();
+    if (classifiedTxids.has(item.tx_hash)) continue;
     const addressRecord = ctx.addressMap.get(addressStr)!;
+    const transaction = await classifyHistoryItem(
+      ctx,
+      addressStr,
+      addressRecord.id,
+      item,
+      options,
+      blockTimestamps,
+    );
 
-    for (const item of history) {
-      if (classifiedTxids.has(item.tx_hash)) continue;
-      const transaction = await classifyHistoryItem(
-        ctx,
-        batchTxidSet,
-        addressStr,
-        addressRecord.id,
-        item,
-        options,
-        blockTimestamps,
-      );
-
-      if (transaction) {
-        transactionsToCreate.push(transaction);
-        classifiedTxids.add(transaction.txid);
-      }
+    if (transaction) {
+      transactionsToCreate.push(transaction);
+      classifiedTxids.add(transaction.txid);
     }
   }
 
@@ -153,27 +202,16 @@ export function locallyClassifiableTransactionIds(
 const findFirstHistoryItem = (
   ctx: SyncContext,
   txid: string,
-): TxHistoryEntry | undefined => {
-  for (const history of ctx.historyResults.values()) {
-    const item = history.find(candidate => candidate.tx_hash === txid);
-    if (item) return item;
-  }
-  return undefined;
-};
+): TxHistoryEntry | undefined => getHistoryIndex(ctx).get(txid)?.[0]?.item;
 
 const classifyHistoryItem = async (
   ctx: SyncContext,
-  batchTxidSet: Set<string>,
   addressStr: string,
   addressId: string,
   item: TxHistoryEntry,
   options?: NodeRequestOptions,
   blockTimestamps?: ReadonlyMap<number, Date | null>,
 ): Promise<TransactionCreateData | null> => {
-  if (!batchTxidSet.has(item.tx_hash)) {
-    return null;
-  }
-
   const txDetails = ctx.txDetailsCache.get(item.tx_hash);
   if (!txDetails) {
     return null;

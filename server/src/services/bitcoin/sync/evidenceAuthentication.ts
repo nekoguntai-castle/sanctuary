@@ -68,7 +68,13 @@ const recordFailClosed = (ctx: SyncContext, reason: string): void => {
 };
 
 interface EvidenceComplexity extends TransactionEvidenceComplexity {}
+interface AttemptProjectorEntry {
+  projector: CompactTransactionEvidenceProjector;
+  scriptsKey: string;
+  detachAbortListener?: () => void;
+}
 const evidenceComplexity = new WeakMap<SyncContext, EvidenceComplexity>();
+const attemptProjectors = new WeakMap<SyncContext, AttemptProjectorEntry>();
 const outpointFetchTails = new WeakMap<SyncContext, Promise<void>>();
 const attemptOnlySignals = new WeakMap<AbortSignal, AbortSignal>();
 const capacityLoggedAttempts = new WeakSet<SyncContext>();
@@ -76,6 +82,49 @@ const capacityLoggedAttempts = new WeakSet<SyncContext>();
 export interface EvidenceRequestOptions extends NodeRequestOptions {
   evidenceRole?: EvidenceProjectionRole;
 }
+
+const closeAttemptProjector = (projector: CompactTransactionEvidenceProjector): void => {
+  void projector.close().catch((error) => {
+    log.debug('[SYNC] Failed to close transaction evidence projector', {
+      error: getErrorMessage(error),
+    });
+  });
+};
+
+const disposeAttemptProjector = (ctx: SyncContext): void => {
+  const existing = attemptProjectors.get(ctx);
+  if (!existing) return;
+  attemptProjectors.delete(ctx);
+  existing.detachAbortListener?.();
+  closeAttemptProjector(existing.projector);
+};
+
+const walletScriptsKey = (ctx: SyncContext): string => (
+  [...ctx.walletScriptToAddress.keys()].join(',')
+);
+
+const acquireAttemptProjector = (
+  ctx: SyncContext,
+  scriptsKey: string,
+): CompactTransactionEvidenceProjector => {
+  const existing = attemptProjectors.get(ctx);
+  if (existing) {
+    if (existing.scriptsKey === scriptsKey) return existing.projector;
+    disposeAttemptProjector(ctx);
+  }
+  const projector = createCompactTransactionEvidenceProjector(
+    [...ctx.walletScriptToAddress.keys()],
+  );
+  const attemptSignal = ctx.attemptRuntime?.signal;
+  let detachAbortListener: (() => void) | undefined;
+  if (attemptSignal) {
+    const onAttemptAbort = (): void => disposeAttemptProjector(ctx);
+    attemptSignal.addEventListener('abort', onAttemptAbort, { once: true });
+    detachAbortListener = () => attemptSignal.removeEventListener('abort', onAttemptAbort);
+  }
+  attemptProjectors.set(ctx, { projector, scriptsKey, detachAbortListener });
+  return projector;
+};
 
 export const clearAuthenticatedEvidenceComplexity = (ctx: SyncContext): void => {
   evidenceComplexity.delete(ctx);
@@ -85,6 +134,7 @@ export const releaseAuthenticatedEvidence = (
   ctx: SyncContext,
   scope: 'attempt' | 'rollback',
 ): void => {
+  disposeAttemptProjector(ctx);
   releaseAuthenticatedTransactionDetails(ctx, { scope });
   ctx.authenticatedTransactionEvidence.clear();
   ctx.authenticatedOutpointEvidence.clear();
@@ -253,11 +303,12 @@ const cacheCompactResult = async (
   ctx: SyncContext,
   expectedTxid: string,
   details: RawTransaction | undefined,
-  projector: CompactTransactionEvidenceProjector,
+  scriptsKey: string,
   signal?: AbortSignal,
   retainOnBudgetExpiry = false,
 ): Promise<boolean> => {
   let rawHexRefused = false;
+  let projectorInvoked = false;
   try {
     signal?.throwIfAborted();
     if (!details) throw new Error(MISSING_RESULT);
@@ -266,6 +317,8 @@ const cacheCompactResult = async (
       rawHexRefused = true;
       throw new RawTransactionEvidenceError(TRANSACTION_COMPLEXITY_EXCEEDED);
     }
+    const projector = acquireAttemptProjector(ctx, scriptsKey);
+    projectorInvoked = true;
     const envelope = await projector.projectCompact({
       expectedTxid,
       details,
@@ -285,6 +338,9 @@ const cacheCompactResult = async (
     return true;
   } catch (error) {
     ctx.authenticatedTransactionEvidence.delete(expectedTxid);
+    if (projectorInvoked && !(error instanceof RawTransactionEvidenceError)) {
+      disposeAttemptProjector(ctx);
+    }
     if (shouldRethrow(error, signal)) throw error;
     recordCompactRefusal(
       ctx,
@@ -301,7 +357,7 @@ const cacheCompactResult = async (
 const fetchFallback = async (
   ctx: SyncContext,
   txid: string,
-  projector: CompactTransactionEvidenceProjector,
+  scriptsKey: string,
   options?: EvidenceRequestOptions,
 ): Promise<boolean> => {
   try {
@@ -311,7 +367,7 @@ const fetchFallback = async (
       : options
         ? await ctx.client.getTransaction(txid, false, options)
         : await ctx.client.getTransaction(txid, false);
-    return await cacheCompactResult(ctx, txid, details, projector, options?.signal, true);
+    return await cacheCompactResult(ctx, txid, details, scriptsKey, options?.signal, true);
   } catch (error) {
     if (shouldRethrow(error, options?.signal)) throw error;
     recordFailClosed(ctx,
@@ -325,7 +381,7 @@ const fetchFallback = async (
 const fetchCompactWithProjector = async (
   ctx: SyncContext,
   txids: readonly string[],
-  projector: CompactTransactionEvidenceProjector,
+  scriptsKey: string,
   options?: EvidenceRequestOptions,
 ): Promise<Set<string>> => {
   const signal = options?.signal;
@@ -382,8 +438,8 @@ const fetchCompactWithProjector = async (
 
     for (const txid of batchTxids) {
       const didAccept = results
-        ? await cacheCompactResult(ctx, txid, results.get(txid), projector, signal)
-        : await fetchFallback(ctx, txid, projector, options);
+        ? await cacheCompactResult(ctx, txid, results.get(txid), scriptsKey, signal)
+        : await fetchFallback(ctx, txid, scriptsKey, options);
       results?.delete(txid);
       if (didAccept) accepted.add(txid);
       settled.add(txid);
@@ -402,12 +458,7 @@ export async function fetchCompactAuthenticatedTransactions(
   txids: readonly string[],
   options?: EvidenceRequestOptions,
 ): Promise<Set<string>> {
-  const projector = createCompactTransactionEvidenceProjector([...ctx.walletScriptToAddress.keys()]);
-  try {
-    return await fetchCompactWithProjector(ctx, txids, projector, options);
-  } finally {
-    await projector.close();
-  }
+  return fetchCompactWithProjector(ctx, txids, walletScriptsKey(ctx), options);
 }
 
 export async function fetchAuthenticatedTransactions(
@@ -424,33 +475,33 @@ export async function fetchAuthenticatedTransactions(
     }
     return accepted;
   }
-  const projector = createCompactTransactionEvidenceProjector([...ctx.walletScriptToAddress.keys()]);
-  try {
-    const compact = await fetchCompactWithProjector(ctx, pending, projector, options);
-    for (const txid of pending) {
-      const envelope = ctx.authenticatedTransactionEvidence.get(txid);
-      if (!compact.has(txid) || !envelope) continue;
-      try {
-        throwIfAttemptCancelled(ctx, options?.signal);
-        const projected = await projector.projectFull(
-          envelope,
-          localProjectionSignal(ctx, options?.signal),
-        );
-        throwIfAttemptCancelled(ctx, options?.signal);
-        ctx.txDetailsCache.set(txid, projected.value);
-        const role = options?.evidenceRole ?? 'current';
-        recordFullProjection(ctx, txid, projected, role);
-        accepted.add(txid);
-      } catch (error) {
-        ctx.txDetailsCache.delete(txid);
-        if (shouldRethrow(error, options?.signal)) throw error;
-        recordFailClosed(ctx, reasonCode(error));
+  const scriptsKey = walletScriptsKey(ctx);
+  const compact = await fetchCompactWithProjector(ctx, pending, scriptsKey, options);
+  for (const txid of pending) {
+    const envelope = ctx.authenticatedTransactionEvidence.get(txid);
+    if (!compact.has(txid) || !envelope) continue;
+    throwIfAttemptCancelled(ctx, options?.signal);
+    const projector = acquireAttemptProjector(ctx, scriptsKey);
+    try {
+      const projected = await projector.projectFull(
+        envelope,
+        localProjectionSignal(ctx, options?.signal),
+      );
+      throwIfAttemptCancelled(ctx, options?.signal);
+      ctx.txDetailsCache.set(txid, projected.value);
+      const role = options?.evidenceRole ?? 'current';
+      recordFullProjection(ctx, txid, projected, role);
+      accepted.add(txid);
+    } catch (error) {
+      ctx.txDetailsCache.delete(txid);
+      if (!(error instanceof RawTransactionEvidenceError)) {
+        disposeAttemptProjector(ctx);
       }
+      if (shouldRethrow(error, options?.signal)) throw error;
+      recordFailClosed(ctx, reasonCode(error));
     }
-    return accepted;
-  } finally {
-    await projector.close();
   }
+  return accepted;
 }
 
 const withOutpointFetchLock = async (
@@ -531,7 +582,7 @@ const fetchTransactionOutpoints = async (
   ctx: SyncContext,
   txid: string,
   vouts: ReadonlySet<number>,
-  projector: CompactTransactionEvidenceProjector,
+  scriptsKey: string,
   options?: EvidenceRequestOptions,
 ): Promise<void> => {
   const envelope = ctx.authenticatedTransactionEvidence.get(txid);
@@ -539,8 +590,9 @@ const fetchTransactionOutpoints = async (
   const coverage = ctx.authenticatedOutpointCoverage.get(txid) ?? new Set<number>();
   const pendingVouts = [...vouts].filter(vout => !coverage.has(vout));
   if (pendingVouts.length === 0) return;
+  throwIfAttemptCancelled(ctx, options?.signal);
+  const projector = acquireAttemptProjector(ctx, scriptsKey);
   try {
-    throwIfAttemptCancelled(ctx, options?.signal);
     const result = await projector.extractOutputs(
       envelope,
       pendingVouts,
@@ -557,9 +609,25 @@ const fetchTransactionOutpoints = async (
     );
   } catch (error) {
     removePendingOutpointEvidence(ctx, txid, pendingVouts);
+    if (!(error instanceof RawTransactionEvidenceError)) {
+      disposeAttemptProjector(ctx);
+    }
     if (shouldRethrow(error, options?.signal)) throw error;
     recordFailClosed(ctx, reasonCode(error));
   }
+};
+
+const hasPendingOutpoints = (
+  ctx: SyncContext,
+  requests: ReadonlyMap<string, ReadonlySet<number>>,
+): boolean => {
+  for (const [txid, vouts] of requests) {
+    const coverage = ctx.authenticatedOutpointCoverage.get(txid);
+    for (const vout of vouts) {
+      if (!coverage?.has(vout)) return true;
+    }
+  }
+  return false;
 };
 
 const fetchAuthenticatedOutpointsLocked = async (
@@ -567,16 +635,13 @@ const fetchAuthenticatedOutpointsLocked = async (
   requests: ReadonlyMap<string, ReadonlySet<number>>,
   options?: EvidenceRequestOptions,
 ): Promise<void> => {
-  const projector = createCompactTransactionEvidenceProjector([...ctx.walletScriptToAddress.keys()]);
-  try {
-    await fetchCompactWithProjector(ctx, [...requests.keys()], projector, options);
-    for (const [txid, vouts] of requests) {
-      await fetchTransactionOutpoints(ctx, txid, vouts, projector, options);
-    }
-  } finally {
-    await projector.close();
+  if (!hasPendingOutpoints(ctx, requests)) return;
+  const scriptsKey = walletScriptsKey(ctx);
+  await fetchCompactWithProjector(ctx, [...requests.keys()], scriptsKey, options);
+  for (const [txid, vouts] of requests) {
+    await fetchTransactionOutpoints(ctx, txid, vouts, scriptsKey, options);
   }
-}
+};
 
 export async function fetchAuthenticatedOutpoints(
   ctx: SyncContext,

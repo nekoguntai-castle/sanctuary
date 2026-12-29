@@ -297,6 +297,7 @@ export class WalletSyncExecutionRegistry {
       while (!expired && nextIndex < entries.length) {
         const [executionId, entry] = entries[nextIndex++];
         const value = await reader.get(redisLockKey(entry.ownedLock.key));
+        if (this.active.get(executionId) !== entry) continue;
         if (value === null) {
           counts.missing++;
           this.recordLockLoss(executionId);

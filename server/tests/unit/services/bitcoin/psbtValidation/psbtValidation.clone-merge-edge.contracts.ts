@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import * as bitcoin from 'bitcoinjs-lib';
-import { clonePsbt, getPsbtInputs, getPsbtOutputs, mergeSignedInputs, validatePsbtStructure } from '../../../../../src/services/bitcoin/psbtValidation';
+import { clonePsbt, getPsbtInputs, getPsbtOutputs, validatePsbtStructure } from '../../../../../src/services/bitcoin/psbtValidation';
 import { createTestPsbt, TESTNET } from './psbtValidationTestHarness';
 
 export const registerPsbtCloneMergeEdgeContracts = () => {
@@ -36,72 +36,6 @@ export const registerPsbtCloneMergeEdgeContracts = () => {
       expect(clone.inputCount).toBe(original.inputCount);
       expect(clone.txOutputs.length).toBe(original.txOutputs.length);
       expect(clone.toBase64()).toBe(original.toBase64());
-    });
-  });
-
-  describe('mergeSignedInputs', () => {
-    it('should copy signature data from receiver to sender PSBT', () => {
-      const sender = createTestPsbt({ inputCount: 2, outputCount: 2 });
-      const receiver = createTestPsbt({ inputCount: 2, outputCount: 2 });
-
-      // Simulate receiver signing input 1
-      const mockPartialSig = [{
-        pubkey: Buffer.alloc(33, 0x02),
-        signature: Buffer.alloc(72, 0xff),
-      }];
-      receiver.data.inputs[1].partialSig = mockPartialSig;
-
-      const merged = mergeSignedInputs(sender, receiver, [1]);
-
-      expect(merged.data.inputs[1].partialSig).toEqual(mockPartialSig);
-    });
-
-    it('should not modify original sender PSBT', () => {
-      const sender = createTestPsbt({ inputCount: 2, outputCount: 2 });
-      const receiver = createTestPsbt({ inputCount: 2, outputCount: 2 });
-
-      receiver.data.inputs[1].partialSig = [{
-        pubkey: Buffer.alloc(33, 0x02),
-        signature: Buffer.alloc(72, 0xff),
-      }];
-
-      mergeSignedInputs(sender, receiver, [1]);
-
-      // Original sender should not have the signature
-      expect(sender.data.inputs[1].partialSig).toBeUndefined();
-    });
-
-    it('should handle out-of-range indices gracefully', () => {
-      const sender = createTestPsbt({ inputCount: 2, outputCount: 2 });
-      const receiver = createTestPsbt({ inputCount: 2, outputCount: 2 });
-
-      // This should not throw
-      const merged = mergeSignedInputs(sender, receiver, [5, 10]);
-
-      expect(merged.inputCount).toBe(2);
-    });
-
-    it('should copy finalScriptWitness if present', () => {
-      const sender = createTestPsbt({ inputCount: 2, outputCount: 2 });
-      const receiver = createTestPsbt({ inputCount: 2, outputCount: 2 });
-
-      const mockWitness = Buffer.from([0x00, 0x01, 0x02]);
-      receiver.data.inputs[1].finalScriptWitness = mockWitness;
-
-      const merged = mergeSignedInputs(sender, receiver, [1]);
-
-      expect(merged.data.inputs[1].finalScriptWitness).toEqual(mockWitness);
-    });
-
-    it('should copy finalScriptSig if present', () => {
-      const sender = createTestPsbt({ inputCount: 2, outputCount: 2 });
-      const receiver = createTestPsbt({ inputCount: 2, outputCount: 2 });
-
-      const mockFinalScriptSig = Buffer.from([0x51]);
-      receiver.data.inputs[0].finalScriptSig = mockFinalScriptSig;
-
-      const merged = mergeSignedInputs(sender, receiver, [0]);
-      expect(merged.data.inputs[0].finalScriptSig).toEqual(mockFinalScriptSig);
     });
   });
 

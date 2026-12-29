@@ -6,7 +6,6 @@
  */
 
 import { BITCOIN_NON_REGTEST_NETWORKS } from '@sanctuary/shared/constants/bitcoin';
-import { singleFlight } from '../../utils/async';
 import { createLogger } from '../../utils/logger';
 import { getErrorMessage } from '../../utils/errors';
 import * as mempool from './mempool';
@@ -31,34 +30,43 @@ export interface CachedMempoolStatusResult {
   fromCache: boolean;
 }
 
+interface InFlightMempoolFetch {
+  promise: Promise<CachedMempoolStatusResult>;
+  controller?: AbortController;
+  waiters: number;
+}
+
 const mempoolStatusCache = new Map<MempoolNetwork, MempoolCacheEntry>();
-const inFlightMempoolRequests = new Map<MempoolNetwork, Promise<CachedMempoolStatusResult>>();
+const inFlightMempoolRequests = new Map<MempoolNetwork, InFlightMempoolFetch>();
 
 export function resetMempoolStatusCacheForTests(): void {
   mempoolStatusCache.clear();
   inFlightMempoolRequests.clear();
 }
 
-export async function getCachedMempoolStatus(
-  network: MempoolNetwork,
-  options?: { signal?: AbortSignal },
-): Promise<CachedMempoolStatusResult> {
-  const now = Date.now();
-  const cached = mempoolStatusCache.get(network);
-
-  if (cached && now - cached.timestamp < MEMPOOL_CACHE_TTL_MS) {
-    return {
-      data: cached.data,
-      timestamp: cached.timestamp,
-      stale: false,
-      fromCache: true,
-    };
+function clearInFlight(network: MempoolNetwork, flight: InFlightMempoolFetch): void {
+  if (inFlightMempoolRequests.get(network) === flight) {
+    inFlightMempoolRequests.delete(network);
   }
+}
 
-  return singleFlight(inFlightMempoolRequests, network, async () => {
+function startSharedMempoolFetch(
+  network: MempoolNetwork,
+  cached: MempoolCacheEntry | undefined,
+  now: number,
+  abortable: boolean,
+): InFlightMempoolFetch {
+  const controller = abortable ? new AbortController() : undefined;
+  const flight: InFlightMempoolFetch = {
+    controller,
+    waiters: 0,
+    promise: undefined as unknown as Promise<CachedMempoolStatusResult>,
+  };
+
+  flight.promise = (async (): Promise<CachedMempoolStatusResult> => {
     try {
-      const data = options?.signal
-        ? await mempool.getBlocksAndMempool(network, { signal: options.signal })
+      const data = controller
+        ? await mempool.getBlocksAndMempool(network, { signal: controller.signal })
         : await mempool.getBlocksAndMempool(network);
       mempoolStatusCache.set(network, { data, timestamp: now });
       return {
@@ -81,6 +89,77 @@ export async function getCachedMempoolStatus(
         };
       }
       throw error;
+    } finally {
+      clearInFlight(network, flight);
     }
+  })();
+
+  // Prevent unhandled rejection if all waiters abort before the upstream promise settles.
+  flight.promise.catch((error) => {
+    log.debug('Shared mempool fetch settled with error', {
+      network,
+      error: getErrorMessage(error),
+    });
   });
+
+  inFlightMempoolRequests.set(network, flight);
+  return flight;
+}
+
+function awaitWithAbortSignal(
+  flight: InFlightMempoolFetch,
+  network: MempoolNetwork,
+  signal?: AbortSignal,
+): Promise<CachedMempoolStatusResult> {
+  flight.waiters += 1;
+  if (!signal) return flight.promise;
+
+  return new Promise<CachedMempoolStatusResult>((resolve, reject) => {
+    const onAbort = (): void => {
+      flight.waiters -= 1;
+      if (flight.waiters === 0) {
+        clearInFlight(network, flight);
+        flight.controller!.abort(signal.reason);
+      }
+      reject(signal.reason);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    flight.promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+export async function getCachedMempoolStatus(
+  network: MempoolNetwork,
+  options?: { signal?: AbortSignal },
+): Promise<CachedMempoolStatusResult> {
+  if (options?.signal?.aborted) {
+    return Promise.reject(options.signal.reason);
+  }
+
+  const now = Date.now();
+  const cached = mempoolStatusCache.get(network);
+
+  if (cached && now - cached.timestamp < MEMPOOL_CACHE_TTL_MS) {
+    return {
+      data: cached.data,
+      timestamp: cached.timestamp,
+      stale: false,
+      fromCache: true,
+    };
+  }
+
+  const flight =
+    inFlightMempoolRequests.get(network) ??
+    startSharedMempoolFetch(network, cached, now, Boolean(options?.signal));
+
+  return awaitWithAbortSignal(flight, network, options?.signal);
 }

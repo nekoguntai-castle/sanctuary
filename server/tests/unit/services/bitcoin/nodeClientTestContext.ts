@@ -3,7 +3,6 @@ import type {
   getElectrumClientIfActive,
   getNodeClient,
   resetNodeClient,
-  saveNodeConfig,
   testNodeConfig,
 } from "../../../../src/services/bitcoin/nodeClient";
 
@@ -24,6 +23,5 @@ export type NodeClientTestContext = {
   getActiveNodeConfig: typeof getActiveNodeConfig;
   getElectrumClientIfActive: typeof getElectrumClientIfActive;
   resetNodeClient: typeof resetNodeClient;
-  saveNodeConfig: typeof saveNodeConfig;
   testNodeConfig: typeof testNodeConfig;
 };

@@ -135,6 +135,8 @@ let subscriptionCheckpointTimer: NodeJS.Timeout | null = null;
 let subscriptionStatusRefreshTimer: NodeJS.Timeout | null = null;
 let subscriptionCheckpointInFlight = false;
 let subscriptionStatusRefreshInFlight = false;
+let subscriptionCheckpointPromise: Promise<void> | null = null;
+let subscriptionStatusRefreshPromise: Promise<void> | null = null;
 let networkHeaderReconciliationRuntime: NetworkHeaderReconciliationRuntime | null = null;
 let networkHeaderReconciliationTimer: NodeJS.Timeout | null = null;
 let subscriptionCheckpointNetworkIndex = 0;
@@ -647,21 +649,21 @@ function startSubscriptionStatusRefreshTimer(): void {
     if (!network) return;
     subscriptionStatusRefreshInFlight = true;
     const cursor = subscriptionStatusRefreshTracker.cursorFor(network);
-    return electrumManager.refreshSubscriptionStatusPage(network, {
+    const run = electrumManager.refreshSubscriptionStatusPage(network, {
       ...(cursor !== undefined ? { cursor } : {}),
       limit: SUBSCRIPTION_CHECKPOINT_PAGE_SIZE,
     }).then((result) => {
       subscriptionStatusRefreshTracker.recordPage(network, result);
     }).catch((error) => {
       subscriptionStatusRefreshTracker.recordFailure(network);
-      log.error('Subscription status refresh failed', {
-        error: getErrorMessage(error),
-        network,
-      });
+      log.error('Subscription status refresh failed', { error: getErrorMessage(error), network });
     }).finally(() => {
       subscriptionStatusRefreshInFlight = false;
+      subscriptionStatusRefreshPromise = null;
       subscriptionStatusRefreshNetworkIndex += 1;
     });
+    subscriptionStatusRefreshPromise = run;
+    return run;
   }, SUBSCRIPTION_STATUS_REFRESH_INTERVAL_MS);
   subscriptionStatusRefreshTimer.unref?.();
 }
@@ -677,17 +679,17 @@ function startSubscriptionCheckpointTimer(): void {
     const network = networks[subscriptionCheckpointNetworkIndex % networks.length];
     if (!network) return;
     subscriptionCheckpointInFlight = true;
-    return enrollPendingSubscriptionPage(network)
+    const run = enrollPendingSubscriptionPage(network)
       .catch((error) => {
-        log.error('Subscription checkpoint recovery failed', {
-          error: getErrorMessage(error),
-          network,
-        });
+        log.error('Subscription checkpoint recovery failed', { error: getErrorMessage(error), network });
       })
       .finally(() => {
         subscriptionCheckpointInFlight = false;
+        subscriptionCheckpointPromise = null;
         subscriptionCheckpointNetworkIndex += 1;
       });
+    subscriptionCheckpointPromise = run;
+    return run;
   }, SUBSCRIPTION_CHECKPOINT_INTERVAL_MS);
   subscriptionCheckpointTimer.unref?.();
 }
@@ -857,6 +859,8 @@ async function shutdown(signal: string, exitCode: 0 | 1 = 0): Promise<void> {
   // keeps its dependencies alive until the complete predecessor chain settles.
   await drainSubscriptionStatusTails(subscriptionStatusTails);
 
+  // Wait for in-flight periodic checkpoint/status-refresh ticks before tearing down dependencies.
+  await Promise.allSettled([subscriptionCheckpointPromise, subscriptionStatusRefreshPromise]);
   subscriptionCheckpointCursors.clear();
   subscriptionStatusRefreshTracker.clear();
   subscriptionCheckpointInFlight = false;

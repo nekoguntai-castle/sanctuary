@@ -136,13 +136,9 @@ const handlePersistentRequest = (
   project(request.input);
 };
 
-if ((workerData as PersistentWorkerMarker | undefined)?.persistent === true) {
-  const scripts = Object.freeze(
-    ((workerData as PersistentWorkerMarker).walletScripts ?? []).map(script => script.toLowerCase()),
-  );
-  workerParentPort.on('message', (request: PersistentProjectionRequest) => {
-    handlePersistentRequest(request, scripts);
-  });
-} else {
-  project(workerData as TransactionEvidenceProjectionInput);
-}
+const scripts = Object.freeze(
+  ((workerData as PersistentWorkerMarker | undefined)?.walletScripts ?? []).map(script => script.toLowerCase()),
+);
+workerParentPort.on('message', (request: PersistentProjectionRequest) => {
+  handlePersistentRequest(request, scripts);
+});

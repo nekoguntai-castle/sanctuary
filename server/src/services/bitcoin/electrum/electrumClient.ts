@@ -80,6 +80,7 @@ class ElectrumClient extends EventEmitter {
   private pendingConnectAbort: ((error: Error) => void) | null = null;
   private requestId = 0;
   private pendingRequests = new Map<number, PendingRequest>();
+  private pendingHistoryCount = 0;
   private readonly frameDecoder = new ElectrumFrameDecoder();
   private connected = false;
   private serverVersion: { server: string; protocol: string } | null = null;
@@ -442,17 +443,16 @@ class ElectrumClient extends EventEmitter {
   }
 
   private responseFrameLimit(frame: Buffer): number | undefined {
+    if (frame.length <= ELECTRUM_MAX_HISTORY_FRAME_BYTES || this.pendingHistoryCount === 0) {
+      return undefined;
+    }
     const responseId = readElectrumResponseId(frame);
     if (typeof responseId === 'number') {
       return isHistoryMethod(this.pendingRequests.get(responseId)?.method)
         ? ELECTRUM_MAX_HISTORY_FRAME_BYTES
         : undefined;
     }
-    if (responseId === null) return undefined;
-    for (const request of this.pendingRequests.values()) {
-      if (isHistoryMethod(request.method)) return ELECTRUM_MAX_HISTORY_FRAME_BYTES;
-    }
-    return undefined;
+    return responseId === null ? undefined : ELECTRUM_MAX_HISTORY_FRAME_BYTES;
   }
 
   private failClosedConnection(error: Error): void {
@@ -488,8 +488,11 @@ class ElectrumClient extends EventEmitter {
 
     return new Promise((resolve, reject) => {
       const id = ++this.requestId;
+      const isHistory = isHistoryMethod(method);
+      if (isHistory) this.pendingHistoryCount++;
 
       const cleanup = (): void => {
+        if (isHistory) this.pendingHistoryCount--;
         options?.signal?.removeEventListener('abort', onAbort);
       };
       const onAbort = (): void => {
@@ -562,7 +565,8 @@ class ElectrumClient extends EventEmitter {
     const { message, ids } = createBatchMessage(requests, startId);
     this.requestId += requests.length;
 
-    const cleanupBatchEntry = (id: number): void => {
+    const cleanupBatchEntry = (id: number, entryIsHistory: boolean): void => {
+      if (entryIsHistory) this.pendingHistoryCount--;
       activeIds.delete(id);
       if (activeIds.size === 0) {
         options?.signal?.removeEventListener('abort', onAbort);
@@ -595,8 +599,10 @@ class ElectrumClient extends EventEmitter {
 
     for (let i = 0; i < requests.length; i++) {
       const id = ids[i];
+      const entryIsHistory = isHistoryMethod(requests[i].method);
+      if (entryIsHistory) this.pendingHistoryCount++;
       const promise = new Promise<unknown>((resolve, reject) => {
-        const cleanup = (): void => cleanupBatchEntry(id);
+        const cleanup = (): void => cleanupBatchEntry(id, entryIsHistory);
         const timeoutId = setTimeout(() => {
           const error = new Error(
             `Batch request timeout after ${this.batchRequestTimeoutMs}ms for id ${id}`,

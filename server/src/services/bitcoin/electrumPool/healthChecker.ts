@@ -59,12 +59,20 @@ export async function updateServerHealthInDb(
   failCount?: number,
   errorMessage?: string,
 ): Promise<void> {
-  await nodeConfigRepository.electrumServer.updateHealth(serverId, {
-    isHealthy,
-    lastHealthCheck: new Date(),
-    lastHealthCheckError: isHealthy ? null : (errorMessage || null),
-    healthCheckFails: failCount,
-  });
+  try {
+    await nodeConfigRepository.electrumServer.updateHealth(serverId, {
+      isHealthy,
+      lastHealthCheck: new Date(),
+      lastHealthCheckError: isHealthy ? null : (errorMessage || null),
+      healthCheckFails: failCount,
+    });
+  } catch (error) {
+    log.warn(`Failed to persist health status for server ${serverId}`, {
+      error: getErrorMessage(error),
+      isHealthy,
+    });
+    return;
+  }
 }
 
 /**

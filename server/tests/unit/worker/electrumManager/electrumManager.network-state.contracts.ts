@@ -18,12 +18,14 @@ import {
   mockElectrumClientCtor,
 } from './electrumManagerTestHarness';
 import prisma from '../../../../src/models/prisma';
-import { acquireLock } from '../../../../src/infrastructure';
+import { acquireLock, extendLock } from '../../../../src/infrastructure';
 import { getElectrumClientForNetwork } from '../../../../src/services/bitcoin/electrum';
 import { walletRepository } from '../../../../src/repositories';
 import { checkHealth } from '../../../../src/worker/electrumManager/healthMonitoring';
+import { connectNetwork } from '../../../../src/worker/electrumManager/networkConnection';
 import { scheduleReconnect } from '../../../../src/worker/electrumManager/reconnection';
 import {
+  HEALTH_CHECK_INTERVAL_MS,
   RECONNECT_BASE_DELAY_MS,
   type BitcoinNetwork,
   type NetworkState,
@@ -280,6 +282,70 @@ export function registerElectrumManagerNetworkStateContracts() {
         // resolves it late.)
         expect(mainnetMetrics()).toMatchObject({ connected: false, subscribedToHeaders: true });
         expect(mockClient.disconnect).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('preserves reconnectAttempts backoff when subscribeHeaders fails after TCP connect and clears pending reconnectTimer', async () => {
+      vi.useFakeTimers();
+      try {
+        const networks = new Map<BitcoinNetwork, NetworkState>();
+        const clearTimeoutSpy = vi.spyOn(global, 'clearTimeout');
+        const pendingTimer = setTimeout(() => undefined, 60_000);
+        networks.set('mainnet', {
+          network: 'mainnet',
+          client: new MockElectrumClient() as any,
+          connected: false,
+          subscribedToHeaders: false,
+          subscribedAddresses: new Set(),
+          lastBlockHeight: 0,
+          reconnectTimer: pendingTimer,
+          reconnectAttempts: 3,
+        });
+
+        const failingClient = new MockElectrumClient();
+        failingClient.subscribeHeaders.mockRejectedValueOnce(new Error('header subscribe failed'));
+        mockElectrumClientCtor.mockImplementationOnce(() => failingClient);
+
+        const scheduleSpy = vi.fn();
+        await connectNetwork('mainnet', networks, new Map(), mockCallbacks, () => true, scheduleSpy);
+
+        expect(clearTimeoutSpy).toHaveBeenCalledWith(pendingTimer);
+        expect(scheduleSpy).toHaveBeenCalledWith('mainnet');
+        // Backoff attempt count must be preserved instead of reset to 0.
+        expect(networks.get('mainnet')?.reconnectAttempts).toBe(3);
+        expect(networks.get('mainnet')?.connected).toBe(false);
+        clearTimeoutSpy.mockRestore();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('guards overlapping healthCheckTimer ticks and logs rejected health checks', async () => {
+      vi.useFakeTimers();
+      try {
+        vi.mocked(extendLock).mockResolvedValue({ key: 'lock', token: 'token' } as any);
+        await startOwnerWithOneAddress();
+        let resolveFirst!: () => void;
+        const doCheckSpy = vi.spyOn(manager as any, 'doCheckHealth')
+          .mockImplementationOnce(() => new Promise<void>((resolve) => { resolveFirst = resolve; }))
+          .mockRejectedValueOnce(new Error('health check exploded'));
+
+        await vi.advanceTimersByTimeAsync(HEALTH_CHECK_INTERVAL_MS);
+        expect(doCheckSpy).toHaveBeenCalledTimes(1);
+
+        // Second interval while first is still in flight must be skipped.
+        await vi.advanceTimersByTimeAsync(HEALTH_CHECK_INTERVAL_MS);
+        expect(doCheckSpy).toHaveBeenCalledTimes(1);
+
+        resolveFirst();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        // Next interval runs and catches rejection cleanly without unhandled rejection.
+        await vi.advanceTimersByTimeAsync(HEALTH_CHECK_INTERVAL_MS);
+        expect(doCheckSpy).toHaveBeenCalledTimes(2);
       } finally {
         vi.useRealTimers();
       }

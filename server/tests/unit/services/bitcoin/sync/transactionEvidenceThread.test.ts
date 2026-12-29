@@ -79,10 +79,7 @@ vi.mock('node:worker_threads', () => ({
 
 import {
   createCompactTransactionEvidenceProjector,
-  createTransactionEvidenceProjector,
   DetachedTransactionEvidenceError,
-  projectTransactionEvidenceOffThread,
-  projectedTransactionEvidenceComplexity,
   resolveTransactionEvidenceWorkerEntrypoint,
 } from '../../../../../src/services/bitcoin/sync/transactionEvidenceThread';
 import type { CompactTransactionEvidenceEnvelope } from '../../../../../src/services/bitcoin/sync/transactionEvidenceProjection';
@@ -108,17 +105,6 @@ const compactEnvelope = (): CompactTransactionEvidenceEnvelope => ({
 });
 
 describe('transaction evidence worker-thread transport', () => {
-  it('rejects protocol responses on the legacy one-shot transport', async () => {
-    workerMock.dispatch = worker => worker.emit('message', {
-      operation: 'compact',
-      ok: false,
-      reason: 'txid_mismatch',
-    });
-
-    await expect(projectTransactionEvidenceOffThread(input))
-      .rejects.toThrow('Unexpected transaction evidence response');
-  });
-
   it('initializes immutable lowercase wallet scripts and transfers one compact byte buffer', async () => {
     workerMock.created.length = 0;
     workerMock.posted.length = 0;
@@ -295,15 +281,17 @@ describe('transaction evidence worker-thread transport', () => {
   it('reuses one queue-depth-one worker and awaits its final teardown', async () => {
     workerMock.created.length = 0;
     workerMock.dispatch = worker => worker.emit('message', { ok: true, value: projected });
-    const projector = createTransactionEvidenceProjector();
+    const projector = createCompactTransactionEvidenceProjector([]);
 
     await expect(projector.project(input)).resolves.toBe(projected);
     await expect(projector.project(input)).resolves.toBe(projected);
 
     expect(workerMock.created).toHaveLength(1);
+    expect(workerMock.created[0].filename).toMatch(/transactionEvidenceWorker\.ts$/);
     expect(workerMock.created[0].options).toMatchObject({
-      workerData: { persistent: true },
+      workerData: { persistent: true, walletScripts: [] },
       resourceLimits: { maxOldGenerationSizeMb: 32 },
+      execArgv: process.execArgv,
     });
     const worker = workerMock.created[0].worker as { terminate: ReturnType<typeof vi.fn> };
     expect(worker.terminate).not.toHaveBeenCalled();
@@ -314,7 +302,7 @@ describe('transaction evidence worker-thread transport', () => {
   it('rejects concurrent work instead of growing an evidence queue', async () => {
     workerMock.created.length = 0;
     workerMock.dispatch = () => undefined;
-    const projector = createTransactionEvidenceProjector();
+    const projector = createCompactTransactionEvidenceProjector([]);
     const first = projector.project(input);
 
     await expect(projector.project(input)).rejects.toThrow('queue is full');
@@ -324,43 +312,26 @@ describe('transaction evidence worker-thread transport', () => {
     await projector.close();
   });
 
-  it('retains worker-provided complexity without rescanning the result', async () => {
-    const complexity = { rawHexChars: 2, inputs: 0, outputs: 0, scriptHexChars: 0 };
-    workerMock.dispatch = worker => worker.emit('message', {
-      ok: true,
-      value: projected,
-      complexity,
-    });
-    const projector = createTransactionEvidenceProjector();
-
-    await expect(projector.project(input)).resolves.toBe(projected);
-    expect(projectedTransactionEvidenceComplexity(projected)).toEqual(complexity);
-    await projector.close();
-  });
-
-  it('retains worker-provided complexity on the legacy one-shot transport', async () => {
-    const complexity = { rawHexChars: 2, inputs: 0, outputs: 0, scriptHexChars: 0 };
-    workerMock.dispatch = worker => worker.emit('message', {
-      ok: true,
-      value: projected,
-      complexity,
-    });
-
-    await expect(projectTransactionEvidenceOffThread(input)).resolves.toBe(projected);
-    expect(projectedTransactionEvidenceComplexity(projected)).toEqual(complexity);
-  });
-
   it('rejects classified failures returned by the persistent worker', async () => {
     workerMock.dispatch = worker => worker.emit('message', {
       ok: false,
       reason: 'txid_mismatch',
     });
-    const projector = createTransactionEvidenceProjector();
+    const projector = createCompactTransactionEvidenceProjector([]);
 
     await expect(projector.project(input)).rejects.toMatchObject({
       name: 'RawTransactionEvidenceError',
       reason: 'txid_mismatch',
     } satisfies Partial<RawTransactionEvidenceError>);
+    await projector.close();
+  });
+
+  it('uses a stable error when the worker cannot classify its failure', async () => {
+    workerMock.dispatch = worker => worker.emit('message', { ok: false });
+    const projector = createCompactTransactionEvidenceProjector([]);
+
+    await expect(projector.project(input))
+      .rejects.toThrow('worker rejected the transaction');
     await projector.close();
   });
 
@@ -370,7 +341,7 @@ describe('transaction evidence worker-thread transport', () => {
       ok: false,
       reason: 'txid_mismatch',
     });
-    const projector = createTransactionEvidenceProjector();
+    const projector = createCompactTransactionEvidenceProjector([]);
 
     await expect(projector.project(input))
       .rejects.toThrow('Unexpected transaction evidence response');
@@ -486,7 +457,7 @@ describe('transaction evidence worker-thread transport', () => {
       { ok: true, value: projected },
       new Error('late persistent worker error'),
     );
-    const projector = createTransactionEvidenceProjector();
+    const projector = createCompactTransactionEvidenceProjector([]);
 
     await expect(projector.project(input)).resolves.toBe(projected);
     await projector.close();
@@ -499,7 +470,7 @@ describe('transaction evidence worker-thread transport', () => {
       off: vi.fn().mockReturnThis(),
       terminate: vi.fn(async () => 0),
     };
-    const projector = createTransactionEvidenceProjector(() => worker as never);
+    const projector = createCompactTransactionEvidenceProjector([], () => worker as never);
 
     await expect(projector.project(input)).rejects.toThrow('cannot accept work');
     await projector.close();
@@ -507,7 +478,7 @@ describe('transaction evidence worker-thread transport', () => {
 
   it('rejects work after an explicit projector close', async () => {
     workerMock.dispatch = () => undefined;
-    const projector = createTransactionEvidenceProjector();
+    const projector = createCompactTransactionEvidenceProjector([]);
 
     await projector.close();
 
@@ -528,7 +499,7 @@ describe('transaction evidence worker-thread transport', () => {
         postMessage: vi.fn(() => { throw thrown; }),
         terminate: vi.fn(async () => 0),
       };
-      const projector = createTransactionEvidenceProjector(() => worker as never);
+      const projector = createCompactTransactionEvidenceProjector([], () => worker as never);
 
       await expect(projector.project(input)).rejects.toThrow(String(
         thrown instanceof Error ? thrown.message : thrown,
@@ -540,7 +511,7 @@ describe('transaction evidence worker-thread transport', () => {
 
   it('surfaces teardown failure without leaving an unhandled rejection', async () => {
     workerMock.dispatch = () => undefined;
-    const projector = createTransactionEvidenceProjector();
+    const projector = createCompactTransactionEvidenceProjector([]);
     const worker = workerMock.created.at(-1)?.worker as {
       terminate: ReturnType<typeof vi.fn>;
     };
@@ -552,7 +523,7 @@ describe('transaction evidence worker-thread transport', () => {
   it('keeps cancellation primary when teardown also fails', async () => {
     workerMock.dispatch = () => undefined;
     const controller = new AbortController();
-    const projector = createTransactionEvidenceProjector();
+    const projector = createCompactTransactionEvidenceProjector([]);
     const worker = workerMock.created.at(-1)?.worker as {
       terminate: ReturnType<typeof vi.fn>;
     };
@@ -567,7 +538,7 @@ describe('transaction evidence worker-thread transport', () => {
 
   it('contains teardown rejection after an active worker failure', async () => {
     workerMock.dispatch = worker => worker.emit('error', new Error('worker failed'));
-    const projector = createTransactionEvidenceProjector();
+    const projector = createCompactTransactionEvidenceProjector([]);
     const worker = workerMock.created.at(-1)?.worker as {
       terminate: ReturnType<typeof vi.fn>;
     };
@@ -579,7 +550,7 @@ describe('transaction evidence worker-thread transport', () => {
 
   it('closes after a worker failure and keeps teardown idempotent', async () => {
     workerMock.dispatch = worker => worker.emit('error', new Error('persistent failure'));
-    const projector = createTransactionEvidenceProjector();
+    const projector = createCompactTransactionEvidenceProjector([]);
 
     await expect(projector.project(input)).rejects.toThrow('persistent failure');
     await expect(projector.project(input)).rejects.toThrow('persistent failure');
@@ -592,7 +563,7 @@ describe('transaction evidence worker-thread transport', () => {
 
   it('closes after a persistent worker exits before replying', async () => {
     workerMock.dispatch = worker => worker.emit('exit', 7);
-    const projector = createTransactionEvidenceProjector();
+    const projector = createCompactTransactionEvidenceProjector([]);
 
     await expect(projector.project(input)).rejects.toThrow('before reply (7)');
     await expect(projector.project(input)).rejects.toThrow('before reply (7)');
@@ -601,7 +572,7 @@ describe('transaction evidence worker-thread transport', () => {
 
   it('captures worker startup failure before the first projection', async () => {
     workerMock.dispatch = () => undefined;
-    const projector = createTransactionEvidenceProjector();
+    const projector = createCompactTransactionEvidenceProjector([]);
     const worker = workerMock.created.at(-1)?.worker as {
       emit: (event: string, value: unknown) => void;
     };
@@ -614,7 +585,7 @@ describe('transaction evidence worker-thread transport', () => {
 
   it('captures an idle worker exit between projections', async () => {
     workerMock.dispatch = worker => worker.emit('message', { ok: true, value: projected });
-    const projector = createTransactionEvidenceProjector();
+    const projector = createCompactTransactionEvidenceProjector([]);
     await expect(projector.project(input)).resolves.toBe(projected);
     const worker = workerMock.created.at(-1)?.worker as {
       emit: (event: string, value: unknown) => void;
@@ -630,7 +601,7 @@ describe('transaction evidence worker-thread transport', () => {
     workerMock.dispatch = () => undefined;
     const controller = new AbortController();
     const reason = new Error('stage budget expired');
-    const projector = createTransactionEvidenceProjector();
+    const projector = createCompactTransactionEvidenceProjector([]);
     const pending = projector.project(input, controller.signal);
 
     controller.abort(reason);
@@ -643,7 +614,7 @@ describe('transaction evidence worker-thread transport', () => {
 
   it('handles worker exit after close has already begun', async () => {
     workerMock.dispatch = () => undefined;
-    const projector = createTransactionEvidenceProjector();
+    const projector = createCompactTransactionEvidenceProjector([]);
     const pending = projector.project(input);
     const worker = workerMock.created.at(-1)?.worker as {
       emit: (event: string, value: unknown) => void;
@@ -668,26 +639,11 @@ describe('transaction evidence worker-thread transport', () => {
       removeEventListener: vi.fn(),
     } as unknown as AbortSignal;
     workerMock.dispatch = () => abortListener();
-    const projector = createTransactionEvidenceProjector();
+    const projector = createCompactTransactionEvidenceProjector([]);
 
     await expect(projector.project(input, signal))
       .rejects.toThrow('Transaction evidence projection cancelled');
     await projector.close();
-  });
-
-  it('uses the bounded source-runtime worker and resolves its authenticated projection', async () => {
-    workerMock.created.length = 0;
-    workerMock.dispatch = worker => worker.emit('message', { ok: true, value: projected });
-
-    await expect(projectTransactionEvidenceOffThread(input)).resolves.toBe(projected);
-
-    expect(workerMock.created).toHaveLength(1);
-    expect(workerMock.created[0].filename).toMatch(/transactionEvidenceWorker\.ts$/);
-    expect(workerMock.created[0].options).toMatchObject({
-      workerData: input,
-      resourceLimits: { maxOldGenerationSizeMb: 32 },
-      execArgv: process.execArgv,
-    });
   });
 
   it('resolves source and compiled worker entrypoints without filesystem I/O', () => {
@@ -698,97 +654,5 @@ describe('transaction evidence worker-thread transport', () => {
     expect(resolveTransactionEvidenceWorkerEntrypoint('/app/dist/transport.js')).toEqual({
       filename: '/app/dist/transactionEvidenceWorker.js',
     });
-  });
-
-  it('restores a fail-closed evidence reason returned by the worker', async () => {
-    workerMock.dispatch = worker => worker.emit('message', {
-      ok: false,
-      reason: 'txid_mismatch',
-    });
-
-    await expect(projectTransactionEvidenceOffThread(input)).rejects.toMatchObject({
-      name: 'RawTransactionEvidenceError',
-      reason: 'txid_mismatch',
-    } satisfies Partial<RawTransactionEvidenceError>);
-  });
-
-  it('uses a stable error when the worker cannot classify its failure', async () => {
-    workerMock.dispatch = worker => worker.emit('message', { ok: false });
-
-    await expect(projectTransactionEvidenceOffThread(input))
-      .rejects.toThrow('worker rejected the transaction');
-  });
-
-  it('propagates worker errors and premature exits', async () => {
-    const workerError = new Error('worker failed');
-    workerMock.dispatch = worker => worker.emit('error', workerError);
-    await expect(projectTransactionEvidenceOffThread(input)).rejects.toBe(workerError);
-
-    workerMock.dispatch = worker => worker.emit('exit', 9);
-    await expect(projectTransactionEvidenceOffThread(input))
-      .rejects.toThrow('exited before reply (9)');
-  });
-
-  it('ignores a second terminal worker event after the first reply settles', async () => {
-    workerMock.dispatch = worker => worker.emitPair(
-      { ok: true, value: projected },
-      new Error('late worker error'),
-    );
-
-    await expect(projectTransactionEvidenceOffThread(input)).resolves.toBe(projected);
-  });
-
-  it('rejects before spawning when terminal cancellation already exists', async () => {
-    const controller = new AbortController();
-    const reason = new Error('lease lost');
-    controller.abort(reason);
-    workerMock.created.length = 0;
-
-    await expect(projectTransactionEvidenceOffThread(input, controller.signal))
-      .rejects.toBe(reason);
-    expect(workerMock.created).toHaveLength(0);
-  });
-
-  it('terminates an active worker on terminal cancellation', async () => {
-    const controller = new AbortController();
-    const reason = new Error('lease lost');
-    workerMock.dispatch = () => undefined;
-    const pending = projectTransactionEvidenceOffThread(input, controller.signal);
-    await vi.waitFor(() => expect(workerMock.created.length).toBeGreaterThan(0));
-
-    controller.abort(reason);
-
-    await expect(pending).rejects.toBe(reason);
-  });
-
-  it('uses a stable cancellation error for a legacy signal without a reason', async () => {
-    let abortListener!: () => void;
-    const signal = {
-      aborted: false,
-      reason: undefined,
-      throwIfAborted: vi.fn(),
-      addEventListener: (_event: string, listener: () => void) => { abortListener = listener; },
-      removeEventListener: vi.fn(),
-    } as unknown as AbortSignal;
-    workerMock.dispatch = () => abortListener();
-
-    await expect(projectTransactionEvidenceOffThread(input, signal))
-      .rejects.toThrow('Transaction evidence projection cancelled');
-  });
-
-  it('finishes local evidence when a non-terminal budget signal aborts', async () => {
-    const controller = new AbortController();
-    const budget = new Error('budget expired');
-    workerMock.dispatch = worker => {
-      controller.abort(budget);
-      worker.emit('message', { ok: true, value: projected });
-    };
-
-    await expect(projectTransactionEvidenceOffThread(
-      input,
-      controller.signal,
-      undefined,
-      () => false,
-    )).resolves.toBe(projected);
   });
 });
