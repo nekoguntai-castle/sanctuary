@@ -199,29 +199,92 @@ describe('RedisEventBus', () => {
       event: '__resync', data: { failedAt }, instanceId: 'other-instance', timestamp: Date.now(),
     });
 
-    it('skips an announcement that a resync started after the failure already covers', async () => {
+    it('deduplicates repeated peer resync sequences without suppressing skewed remote clocks', async () => {
       const handler = vi.fn();
       bus.onResync(handler);
-      const now = vi.spyOn(Date, 'now').mockReturnValue(10_000);
+      const now = vi.spyOn(Date, 'now').mockReturnValue(100_000);
       try {
         subscriber.emit('close');
         subscriber.emit('ready');
-        subscriber.triggerPsubscribe(null); // resync starts at 10_000
+        subscriber.triggerPsubscribe(null); // local resync starts at 100_000
         await flushTimers();
         expect(handler).toHaveBeenCalledTimes(1);
 
-        // The peer failed during the outage, before this resync began.
-        subscriber.emit('pmessage', '*', 'sanctuary:events:__resync', announcement(9_000));
-        await flushTimers();
-        expect(handler).toHaveBeenCalledTimes(1);
-
-        // A failure after it is not covered.
-        subscriber.emit('pmessage', '*', 'sanctuary:events:__resync', announcement(11_000));
+        // Peer clock is behind local clock (failedAt < 100_000) — must NOT be suppressed.
+        subscriber.emit('pmessage', '*', 'sanctuary:events:__resync', JSON.stringify({
+          event: '__resync', data: { failedAt: 9_000, seq: 1 }, instanceId: 'other-instance', timestamp: 9_000,
+        }));
         await flushTimers();
         expect(handler).toHaveBeenCalledTimes(2);
+
+        // Replayed / already-seen sequence from the same peer IS suppressed.
+        subscriber.emit('pmessage', '*', 'sanctuary:events:__resync', JSON.stringify({
+          event: '__resync', data: { failedAt: 9_000, seq: 1 }, instanceId: 'other-instance', timestamp: 9_000,
+        }));
+        await flushTimers();
+        expect(handler).toHaveBeenCalledTimes(2);
+
+        // Higher sequence from the same peer triggers another resync.
+        subscriber.emit('pmessage', '*', 'sanctuary:events:__resync', JSON.stringify({
+          event: '__resync', data: { failedAt: 11_000, seq: 2 }, instanceId: 'other-instance', timestamp: 11_000,
+        }));
+        await flushTimers();
+        expect(handler).toHaveBeenCalledTimes(3);
       } finally {
         now.mockRestore();
       }
+    });
+
+    it('retries initial psubscribe failure automatically and resyncs when it recovers', async () => {
+      vi.useFakeTimers();
+      try {
+        const sub = new MockRedis();
+        const pub = new MockRedis();
+        const retryBus = new RedisEventBus(pub as any, sub as any);
+        const handler = vi.fn();
+        retryBus.onResync(handler);
+
+        sub.triggerPsubscribe(new Error('initial subscribe failed'));
+        await vi.advanceTimersByTimeAsync(1_000);
+        sub.triggerPsubscribe(null);
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(handler).toHaveBeenCalledTimes(1);
+        await retryBus.shutdown();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('invokes once handlers only once under emitAsync and drains active handlers on shutdown', async () => {
+      const onceHandler = vi.fn();
+      bus.once('wallet:synced' as any, onceHandler);
+      await bus.emitAsync('wallet:synced' as any, { walletId: 'w1' } as any);
+      await bus.emitAsync('wallet:synced' as any, { walletId: 'w2' } as any);
+      expect(onceHandler).toHaveBeenCalledTimes(1);
+
+      let releaseHandler!: () => void;
+      let releaseResync!: () => void;
+      bus.on('wallet:created' as any, () => new Promise<void>((resolve) => { releaseHandler = resolve; }));
+      bus.onResync(() => new Promise<void>((resolve) => { releaseResync = resolve; }));
+      bus.emit('wallet:created' as any, { walletId: 'w3' } as any);
+      subscriber.emit('pmessage', '*', 'sanctuary:events:__resync', JSON.stringify({
+        event: '__resync', data: { seq: 1 }, instanceId: 'peer-drain', timestamp: Date.now(),
+      }));
+      await flushTimers();
+
+      let shutdownDone = false;
+      const stopPromise = bus.shutdown().then(() => { shutdownDone = true; });
+      await flushTimers();
+      expect(shutdownDone).toBe(false);
+
+      releaseHandler();
+      await flushTimers();
+      expect(shutdownDone).toBe(false);
+
+      releaseResync();
+      await stopPromise;
+      expect(shutdownDone).toBe(true);
     });
 
     it('announces a later failure separately, carrying its own failure time', async () => {
@@ -475,7 +538,7 @@ describe('RedisEventBus', () => {
     });
 
     bus.emit('wallet:deleted' as any, { walletId: 'w3' } as any);
-    await Promise.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
 
     expect(bus.getMetrics().errors['wallet:deleted']).toBe(2);
     expect(mockLogError).toHaveBeenCalled();
@@ -488,7 +551,7 @@ describe('RedisEventBus', () => {
     });
 
     bus.emit('wallet:archived' as any, { walletId: 'w4' } as any);
-    await Promise.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
 
     expect(bus.getMetrics().errors['wallet:archived']).toBe(4);
   });
@@ -499,7 +562,7 @@ describe('RedisEventBus', () => {
     });
 
     bus.emit('wallet:restored' as any, { walletId: 'w5' } as any);
-    await Promise.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
 
     expect(bus.getMetrics().errors['wallet:restored']).toBe(1);
   });

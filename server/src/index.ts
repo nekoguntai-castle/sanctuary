@@ -82,6 +82,7 @@ import {
 } from './services/notifications/telemetry';
 import { shutdownNotificationDeadLetterAggregateWriter } from './services/notifications/deadLetterAggregates';
 import { createHttpServerDrain } from './utils/httpServerDrain';
+import { markServerDraining } from './services/health';
 import {
   createGracefulShutdownHandler,
   registerGracefulShutdownHandlers,
@@ -247,6 +248,9 @@ httpServer.on('upgrade', (request, socket, head) => {
 registerServerBackgroundServices();
 log.info('Worker-owned architecture: in-process maintenance fallback disabled');
 
+const startupAbortController = new AbortController();
+const isStartupAborted = () => startupAbortController.signal.aborted;
+
 // Run database connection and migrations before starting server
 (async () => {
   try {
@@ -262,16 +266,20 @@ log.info('Worker-owned architecture: in-process maintenance fallback disabled');
       });
       exitNow(1);
     }
+    if (isStartupAborted()) return;
 
     // Wait for OpenTelemetry initialization (if enabled)
     await otelPromise;
+    if (isStartupAborted()) return;
 
     // Connect to database with retry logic (required first)
     await connectWithRetry();
+    if (isStartupAborted()) return;
 
     // Refuse to serve a database that was encrypted under a different
     // ENCRYPTION_KEY/ENCRYPTION_SALT (stores the check value on first boot).
     await verifyEncryptionKeyBinding();
+    if (isStartupAborted()) return;
 
     // Phase 1: Initialize services that only need database (parallel)
     log.info('Initializing core services...');
@@ -281,6 +289,7 @@ log.info('Worker-owned architecture: in-process maintenance fallback disabled');
       (async () => { metricsService.initialize(); })(),
       initializeRedis(), // Redis init
     ]);
+    if (isStartupAborted()) return;
     initializeDistributedLock('redis-required');
     initializeNotificationTelemetry('api');
 
@@ -297,6 +306,7 @@ log.info('Worker-owned architecture: in-process maintenance fallback disabled');
     log.info('Worker-owned architecture: skipping local job queue initialization');
 
     await Promise.all(redisDependentTasks);
+    if (isStartupAborted()) return;
 
     // Phase 3: Schedule jobs + initialize remaining services (parallel)
     log.info('Scheduling jobs and finalizing services...');
@@ -307,16 +317,19 @@ log.info('Worker-owned architecture: in-process maintenance fallback disabled');
       // that fail validation and are therefore not read as stored.
       warnInvalidStoredSettings(),
     ]);
+    if (isStartupAborted()) return;
 
     log.info(`Service initialization completed in ${Date.now() - startupTimer}ms`);
 
     // Warm caches after all services are initialized (reduces cold-start latency)
     // This runs before server starts accepting requests
     await warmCaches();
+    if (isStartupAborted()) return;
 
     // Start background services before accepting requests so health reflects
     // the real startup state and critical dependencies fail before bind.
     const startupResults = await startRegisteredServices();
+    if (isStartupAborted()) return;
     const startupStatus = getStartupStatus();
 
     for (const result of startupResults) {
@@ -339,6 +352,7 @@ log.info('Worker-owned architecture: in-process maintenance fallback disabled');
 
     // Start listening
     httpServer.listen(config.port, async () => {
+      if (isStartupAborted()) return;
       log.info('Sanctuary Wallet API Server starting');
       log.info(`Environment: ${config.nodeEnv}`);
       log.info(`Server: ${config.apiUrl}`);
@@ -360,6 +374,7 @@ log.info('Worker-owned architecture: in-process maintenance fallback disabled');
 
     });
   } catch (error) {
+    if (isStartupAborted()) return;
     log.error('Failed to start server', {
       error: getErrorMessage(error),
     });
@@ -373,6 +388,10 @@ let activeStatsTimer: NodeJS.Timeout | null = null;
 const handleShutdown = createGracefulShutdownHandler({
   log,
   httpServerDrain,
+  onShutdownStart: () => {
+    markServerDraining();
+    startupAbortController.abort();
+  },
   stopActiveStatsTimer: () => {
     if (activeStatsTimer) clearInterval(activeStatsTimer);
     activeStatsTimer = null;

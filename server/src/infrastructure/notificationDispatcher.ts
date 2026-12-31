@@ -37,12 +37,14 @@ const QUEUE_PREFIX = "sanctuary:worker";
 
 let notificationQueue: Queue | null = null;
 let notificationQueueConnectionKey: string | null = null;
+let shuttingDown = false;
 
 /**
  * Get or lazily create the BullMQ notifications queue.
- * Returns null if Redis is unavailable.
+ * Returns null if Redis is unavailable or the process is shutting down.
  */
 function getQueue(): Queue | null {
+  if (shuttingDown) return null;
   const redis = getRedisClient();
   if (!redis || !isRedisConnected()) return null;
 
@@ -364,9 +366,17 @@ async function webhookJobNeedsRevival(job: WebhookQueueJob): Promise<boolean> {
  * Shut down the notification dispatch queue (for graceful shutdown).
  */
 export async function shutdownNotificationDispatcher(): Promise<void> {
+  shuttingDown = true;
   if (notificationQueue) {
     await notificationQueue.close();
     notificationQueue = null;
   }
   notificationQueueConnectionKey = null;
+}
+
+/**
+ * Reset shutdown state between unit tests.
+ */
+export function resetNotificationDispatcherForTests(): void {
+  shuttingDown = false;
 }

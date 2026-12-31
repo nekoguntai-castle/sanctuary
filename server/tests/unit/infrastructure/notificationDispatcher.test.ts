@@ -52,6 +52,7 @@ import {
   queueDraftNotification,
   queueWebhookDeliveryNotification,
   queueTransactionNotification,
+  resetNotificationDispatcherForTests,
   shutdownNotificationDispatcher,
 } from "../../../src/infrastructure/notificationDispatcher";
 import { toBullMqJobId } from "../../../src/jobs/bullMqJobIds";
@@ -94,7 +95,9 @@ describe("notificationDispatcher", () => {
       remove: mockJobRemove,
     });
     // Reset the module-level queue by shutting down between tests
-    return shutdownNotificationDispatcher();
+    return shutdownNotificationDispatcher().then(() => {
+      resetNotificationDispatcherForTests();
+    });
   });
 
   it("queues a transaction notification and returns a safe resolved outcome", async () => {
@@ -579,5 +582,22 @@ describe("notificationDispatcher", () => {
     expect(mockQueueClose).toHaveBeenCalledTimes(1);
     expect(replacement.outcome).toBe("resolved");
     expect(mockWarn).toHaveBeenCalledWith("Failed to close replaced notification dispatch queue", { error: "stale connection" });
+  });
+
+  it("refuses to recreate a BullMQ queue after shutdownNotificationDispatcher is called", async () => {
+    const { Queue } = await import("bullmq");
+    await shutdownNotificationDispatcher();
+    vi.mocked(Queue).mockClear();
+
+    const result = await queueTransactionNotification({
+      walletId: "w1",
+      txid: "tx-after-shutdown",
+      type: "received",
+      amount: "100",
+    });
+
+    expect(result.outcome).toBe("failed");
+    expect(result.failureClass).toBe("redis_unavailable");
+    expect(Queue).not.toHaveBeenCalled();
   });
 });

@@ -1,5 +1,5 @@
 import { getErrorMessage } from './errors';
-import { createShutdownState, type HttpServerDrain } from './httpServerDrain';
+import { createShutdownState, type HttpServerDrain, type ShutdownState } from './httpServerDrain';
 
 type ExitCode = 0 | 1;
 type Logger = {
@@ -13,6 +13,7 @@ export type ShutdownHandler = (signal: string, exitCode?: ExitCode) => Promise<v
 export interface GracefulShutdownDependencies {
   log: Logger;
   httpServerDrain: HttpServerDrain;
+  onShutdownStart?: () => void;
   stopActiveStatsTimer: () => void;
   stopDatabaseHealthCheck: () => Promise<unknown>;
   stopRegisteredServices: () => Promise<void>;
@@ -27,28 +28,35 @@ export interface GracefulShutdownDependencies {
   timeoutMs?: number;
 }
 
-async function closeElectrum(
-  shutdownElectrumPool: () => Promise<void>,
+function runSyncShutdownStep(
+  errorMessage: string,
+  step: () => unknown,
   log: Logger,
-): Promise<void> {
+  shutdownState: ShutdownState,
+): void {
   try {
-    await shutdownElectrumPool();
-    log.info('Electrum pool closed');
+    step();
   } catch (error) {
-    log.error('Error closing Electrum pool', { error: getErrorMessage(error) });
+    shutdownState.fail();
+    log.error(errorMessage, { error: getErrorMessage(error) });
   }
 }
 
-async function disconnectDatabase(
-  databaseHealthStop: Promise<unknown>,
-  disconnect: () => Promise<void>,
+async function runShutdownStep(
+  errorMessage: string,
+  step: () => unknown | Promise<unknown>,
   log: Logger,
+  shutdownState: ShutdownState,
+  successMessage?: string,
 ): Promise<void> {
   try {
-    await databaseHealthStop;
-    await disconnect();
+    await step();
+    if (successMessage) {
+      log.info(successMessage);
+    }
   } catch (error) {
-    log.error('Error disconnecting from database', { error: getErrorMessage(error) });
+    shutdownState.fail();
+    log.error(errorMessage, { error: getErrorMessage(error) });
   }
 }
 
@@ -72,7 +80,19 @@ export function createGracefulShutdownHandler(
       dependencies.exitNow(1);
     }, timeoutMs);
     forceExitTimeout.unref();
-    dependencies.stopActiveStatsTimer();
+
+    runSyncShutdownStep(
+      'Error running shutdown start hook',
+      () => dependencies.onShutdownStart?.(),
+      dependencies.log,
+      shutdownState,
+    );
+    runSyncShutdownStep(
+      'Error stopping active stats timer',
+      () => dependencies.stopActiveStatsTimer(),
+      dependencies.log,
+      shutdownState,
+    );
 
     const httpCloseErrors = await dependencies.httpServerDrain.begin();
     for (const error of httpCloseErrors) {
@@ -80,16 +100,71 @@ export function createGracefulShutdownHandler(
       dependencies.log.error('Error closing API listener', { error: getErrorMessage(error) });
     }
 
-    const databaseHealthStop = dependencies.stopDatabaseHealthCheck();
-    await dependencies.stopRegisteredServices();
-    dependencies.stopSynchronousServices();
-    await closeElectrum(dependencies.shutdownElectrumPool, dependencies.log);
-    await dependencies.shutdownJobQueue();
-    await dependencies.shutdownRedisDependencies();
-    await dependencies.shutdownRedis();
-    await disconnectDatabase(databaseHealthStop, dependencies.disconnect, dependencies.log);
+    let databaseHealthStop: Promise<unknown> | undefined;
+    await runShutdownStep(
+      'Error initiating database health check stop',
+      () => {
+        databaseHealthStop = dependencies.stopDatabaseHealthCheck();
+      },
+      dependencies.log,
+      shutdownState,
+    );
+
+    await runShutdownStep(
+      'Error stopping registered services',
+      () => dependencies.stopRegisteredServices(),
+      dependencies.log,
+      shutdownState,
+    );
+    await runShutdownStep(
+      'Error stopping synchronous services',
+      () => dependencies.stopSynchronousServices(),
+      dependencies.log,
+      shutdownState,
+    );
+    await runShutdownStep(
+      'Error closing Electrum pool',
+      () => dependencies.shutdownElectrumPool(),
+      dependencies.log,
+      shutdownState,
+      'Electrum pool closed',
+    );
+    await runShutdownStep(
+      'Error shutting down job queue',
+      () => dependencies.shutdownJobQueue(),
+      dependencies.log,
+      shutdownState,
+    );
+    await runShutdownStep(
+      'Error shutting down Redis dependencies',
+      () => dependencies.shutdownRedisDependencies(),
+      dependencies.log,
+      shutdownState,
+    );
+    await runShutdownStep(
+      'Error shutting down Redis',
+      () => dependencies.shutdownRedis(),
+      dependencies.log,
+      shutdownState,
+    );
+    await runShutdownStep(
+      'Error disconnecting from database',
+      async () => {
+        if (databaseHealthStop) {
+          await databaseHealthStop;
+        }
+        await dependencies.disconnect();
+      },
+      dependencies.log,
+      shutdownState,
+    );
     if (dependencies.shutdownOpenTelemetry) {
-      await dependencies.shutdownOpenTelemetry();
+      await runShutdownStep(
+        'Error shutting down OpenTelemetry',
+        () => dependencies.shutdownOpenTelemetry!(),
+        dependencies.log,
+        shutdownState,
+      );
     }
 
     clearTimeout(forceExitTimeout);

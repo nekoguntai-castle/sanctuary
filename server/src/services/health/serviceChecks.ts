@@ -6,6 +6,7 @@
 
 import { circuitBreakerRegistry } from '../circuitBreaker';
 import { getSyncService } from '../syncService';
+import { getWorkerHealthStatus } from '../workerHealth';
 import { getWebSocketServer } from '../../websocket/server';
 import { createLogger } from '../../utils/logger';
 import { getErrorMessage } from '../../utils/errors';
@@ -94,6 +95,7 @@ export function checkWebSocket(): ComponentHealth {
     return {
       status: 'healthy',
       details: {
+        scope: API_PROCESS_SCOPE,
         connections: stats.clients,
         maxConnections: stats.maxClients,
         subscriptions: stats.subscriptions,
@@ -120,12 +122,14 @@ export function checkSync(): ComponentHealth {
       return {
         status: 'degraded',
         message: 'Sync service not running',
+        details: { scope: API_PROCESS_SCOPE },
       };
     }
 
     return {
       status: 'healthy',
       details: {
+        scope: API_PROCESS_SCOPE,
         subscribedAddresses: metrics.subscribedAddresses,
         subscriptionsEnabled: metrics.subscriptionsEnabled,
         subscriptionOwnership: metrics.subscriptionOwnership,
@@ -138,6 +142,38 @@ export function checkSync(): ComponentHealth {
       message: 'Sync stats unavailable',
     };
   }
+}
+
+/**
+ * Check background worker health as monitored by the API process.
+ */
+export function checkWorker(): ComponentHealth {
+  const worker = getWorkerHealthStatus();
+  const latency = worker.responseTimeMs ?? undefined;
+
+  if (worker.healthy) {
+    return {
+      status: 'healthy',
+      latency,
+      details: { ...worker },
+    };
+  }
+
+  if (worker.status === 'degraded') {
+    return {
+      status: 'degraded',
+      message: worker.error || 'Worker degraded',
+      latency,
+      details: { ...worker },
+    };
+  }
+
+  return {
+    status: 'unhealthy',
+    message: worker.error || 'Worker unavailable',
+    latency,
+    details: { ...worker },
+  };
 }
 
 /**

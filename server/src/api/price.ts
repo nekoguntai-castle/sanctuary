@@ -8,6 +8,7 @@ import { Router, Request, Response } from "express";
 import expressRateLimit from "express-rate-limit";
 import { z } from "zod";
 import { getPriceService } from "../services/price";
+import { API_PROCESS_SCOPE } from "../constants/processScope";
 import { normalizeCurrencyCode } from "../services/price/historicalLookup";
 import { createLogger } from "../utils/logger";
 import {
@@ -350,7 +351,7 @@ router.get(
   requireAdmin,
   (_req: Request, res: Response) => {
     const stats = priceService.getCacheStats();
-    res.json(stats);
+    res.json({ scope: API_PROCESS_SCOPE, ...stats });
   },
 );
 

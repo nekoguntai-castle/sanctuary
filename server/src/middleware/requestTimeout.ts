@@ -75,6 +75,79 @@ function getTimeoutForPath(path: string): { timeout: number; reason?: string } {
 }
 
 /**
+ * Track the active timeout cleanup per request so a route-level `withTimeout()`
+ * cleanly replaces any earlier global `requestTimeout` timer instead of leaving
+ * both timers active.
+ */
+const activeRequestTimeouts = new WeakMap<Request, () => void>();
+
+function attachRequestTimeout(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+  timeoutMs: number,
+  logTitle: string,
+  getExtraLogContext?: () => Record<string, unknown>,
+): void {
+  // Replace any previously registered timeout on this request before arming the new one.
+  activeRequestTimeouts.get(req)?.();
+
+  let timedOut = false;
+  let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+  ensureRequestAbortController(req);
+
+  const onFinish = () => {
+    cleanup();
+  };
+
+  const onClose = () => {
+    cleanup();
+    abortRequest(req, 'client_closed');
+  };
+
+  const cleanup = () => {
+    if (timeoutHandle !== undefined) {
+      clearTimeout(timeoutHandle);
+    }
+    res.off('finish', onFinish);
+    res.off('close', onClose);
+    activeRequestTimeouts.delete(req);
+  };
+
+  timeoutHandle = setTimeout(() => {
+    timedOut = true;
+    cleanup();
+    abortRequest(req, 'timeout');
+
+    const requestId = requestContext.getRequestId();
+    log.error(logTitle, {
+      requestId,
+      method: req.method,
+      path: req.path,
+      timeout: `${timeoutMs}ms`,
+      ...getExtraLogContext?.(),
+    });
+
+    // Don't send response if headers already sent
+    if (!res.headersSent) {
+      res.status(408).json({
+        error: 'Request Timeout',
+        message: 'The request took too long to process',
+        timeout: `${timeoutMs}ms`,
+      });
+    }
+  }, timeoutMs);
+
+  activeRequestTimeouts.set(req, cleanup);
+  res.on('finish', onFinish);
+  res.on('close', onClose);
+
+  if (!timedOut) {
+    next();
+  }
+}
+
+/**
  * Request timeout middleware
  *
  * Wraps requests with a timeout handler that responds with 408
@@ -88,62 +161,16 @@ export function requestTimeout(req: Request, res: Response, next: NextFunction):
     return next();
   }
 
-  let timedOut = false;
-  let completed = false;
-  ensureRequestAbortController(req);
-
-  // Set up the timeout
-  const timeoutHandle = setTimeout(() => {
-    timedOut = true;
-    abortRequest(req, 'timeout');
-
-    const requestId = requestContext.getRequestId();
-    const duration = requestContext.getDuration();
-
-    log.error('Request timeout', {
-      requestId,
-      method: req.method,
-      path: req.path,
-      timeout: `${timeout}ms`,
-      duration: `${duration}ms`,
-      reason: reason || 'default timeout',
-    });
-
-    // Don't send response if headers already sent
-    if (!res.headersSent) {
-      res.status(408).json({
-        error: 'Request Timeout',
-        message: 'The request took too long to process',
-        timeout: `${timeout}ms`,
-      });
-    }
-  }, timeout);
-
-  // Clean up timeout when response finishes
-  res.on('finish', () => {
-    completed = true;
-    clearTimeout(timeoutHandle);
-  });
-
-  res.on('close', () => {
-    clearTimeout(timeoutHandle);
-    if (!completed && !timedOut) {
-      abortRequest(req, 'client_closed');
-    }
-  });
-
-  // Wrap next to prevent further processing after timeout
-  const wrappedNext: NextFunction = (err?: unknown) => {
-    if (!timedOut) {
-      next(err);
-    }
-  };
-
-  wrappedNext();
+  attachRequestTimeout(req, res, next, timeout, 'Request timeout', () => ({
+    duration: `${requestContext.getDuration()}ms`,
+    reason: reason || 'default timeout',
+  }));
 }
 
 /**
  * Create a custom timeout middleware for specific routes
+ *
+ * Replaces any earlier global `requestTimeout` timer on the same request.
  *
  * @param timeoutMs - Timeout in milliseconds
  * @returns Express middleware function
@@ -153,45 +180,7 @@ export function requestTimeout(req: Request, res: Response, next: NextFunction):
  */
 export function withTimeout(timeoutMs: number) {
   return (req: Request, res: Response, next: NextFunction): void => {
-    let timedOut = false;
-    let completed = false;
-    ensureRequestAbortController(req);
-
-    const timeoutHandle = setTimeout(() => {
-      timedOut = true;
-      abortRequest(req, 'timeout');
-
-      const requestId = requestContext.getRequestId();
-      log.error('Custom route timeout', {
-        requestId,
-        method: req.method,
-        path: req.path,
-        timeout: `${timeoutMs}ms`,
-      });
-
-      if (!res.headersSent) {
-        res.status(408).json({
-          error: 'Request Timeout',
-          message: 'The request took too long to process',
-          timeout: `${timeoutMs}ms`,
-        });
-      }
-    }, timeoutMs);
-
-    res.on('finish', () => {
-      completed = true;
-      clearTimeout(timeoutHandle);
-    });
-    res.on('close', () => {
-      clearTimeout(timeoutHandle);
-      if (!completed && !timedOut) {
-        abortRequest(req, 'client_closed');
-      }
-    });
-
-    if (!timedOut) {
-      next();
-    }
+    attachRequestTimeout(req, res, next, timeoutMs, 'Custom route timeout');
   };
 }
 

@@ -123,6 +123,7 @@ router.get('/websocket/stats', authenticate, requireAdmin, asyncHandler(async (_
   const stats = wsServer.getStats();
 
   res.json({
+    scope: API_PROCESS_SCOPE,
     connections: {
       current: stats.clients,
       max: stats.maxClients,

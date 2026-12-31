@@ -40,6 +40,7 @@ import type Redis from 'ioredis';
 import { EventEmitter } from 'events';
 import { createLogger } from '../utils/logger';
 import { getErrorMessage } from '../utils/errors';
+import { Semaphore } from './semaphore';
 import type { EventName, EventTypes, EventHandler } from './eventBus';
 import type { ResyncHandler } from './types';
 
@@ -92,6 +93,7 @@ function parseEventEnvelope(message: string): EventEnvelope | null {
 const RESYNC_CHANNEL = `${CHANNEL_PREFIX}__resync`;
 const RESYNC_ANNOUNCE_RETRY_MS = 5_000;
 const RESUBSCRIBE_RETRY_MS = 1_000;
+const DEFAULT_MAX_CONCURRENT_HANDLERS = 10;
 
 /**
  * Serializable event envelope for Redis transport
@@ -116,14 +118,21 @@ export class RedisEventBus {
   private resyncHandlers = new Set<ResyncHandler>();
   private resyncRunning = false;
   private resyncRequested = false;
-  /** When the most recent resync run started (0 = never). */
-  private lastResyncStartedAt = 0;
+  private resyncPromise: Promise<void> | null = null;
   private subscriberDropped = false;
-  /** Earliest failed publish not yet covered by a sent announcement. */
+  /** Monotonic per-instance failure counter sent on __resync announcements. */
+  private publishFailureSeq = 0;
+  /** Earliest failed publish timestamp not yet covered by a sent announcement. */
   private unannouncedFailureAt: number | null = null;
+  /** Latest failure sequence number not yet covered by a sent announcement. */
+  private unannouncedFailureSeq: number | null = null;
+  /** Highest __resync sequence already processed per remote peer instanceId. */
+  private peerResyncSeq = new Map<string, number>();
   private resyncAnnounceTimer: ReturnType<typeof setTimeout> | null = null;
   private resubscribeTimer: ReturnType<typeof setTimeout> | null = null;
   private shuttingDown = false;
+  private semaphore = new Semaphore(DEFAULT_MAX_CONCURRENT_HANDLERS);
+  private activeHandlers = new Set<Promise<void>>();
   private metrics = {
     emitted: new Map<string, number>(),
     received: new Map<string, number>(),
@@ -147,6 +156,7 @@ export class RedisEventBus {
     this.subscriber.psubscribe(CHANNEL_PATTERN, (err) => {
       if (err) {
         log.error('Failed to subscribe to event channels', { error: err.message });
+        this.scheduleResubscribe();
       } else {
         log.info('Subscribed to distributed event channels', { instanceId: this.instanceId });
       }
@@ -165,10 +175,14 @@ export class RedisEventBus {
         }
 
         if (channel === RESYNC_CHANNEL) {
-          // After an outage every peer that failed a publish announces; a
-          // resync that started after the peer's first failure already covers it.
-          const failedAt = (envelope.data as { failedAt?: unknown } | null)?.failedAt;
-          if (typeof failedAt === 'number' && this.lastResyncStartedAt >= failedAt) return;
+          // Track per-peer monotonic sequence numbers rather than comparing
+          // cross-host wall clocks, which can suppress resyncs under clock skew.
+          const seq = (envelope.data as { seq?: unknown } | null)?.seq;
+          if (typeof seq === 'number') {
+            const seenSeq = this.peerResyncSeq.get(envelope.instanceId) ?? 0;
+            if (seq <= seenSeq) return;
+            this.peerResyncSeq.set(envelope.instanceId, seq);
+          }
           log.warn('Peer could not publish an event; resyncing', { fromInstance: envelope.instanceId });
           void this.runResync();
           return;
@@ -207,6 +221,15 @@ export class RedisEventBus {
     });
   }
 
+  private scheduleResubscribe(): void {
+    if (this.shuttingDown || this.resubscribeTimer) return;
+    this.resubscribeTimer = setTimeout(() => {
+      this.resubscribeTimer = null;
+      this.resubscribeThenResync();
+    }, RESUBSCRIBE_RETRY_MS);
+    this.resubscribeTimer.unref?.();
+  }
+
   /**
    * ioredis already re-subscribes on reconnect; this repeat (a no-op for
    * Redis) is queued behind it, so its ack confirms the subscription is back.
@@ -215,12 +238,7 @@ export class RedisEventBus {
     this.subscriber.psubscribe(CHANNEL_PATTERN, (err) => {
       if (err) {
         log.error('Failed to resubscribe to event channels; retrying', { error: err.message });
-        if (this.shuttingDown || this.resubscribeTimer) return;
-        this.resubscribeTimer = setTimeout(() => {
-          this.resubscribeTimer = null;
-          this.resubscribeThenResync();
-        }, RESUBSCRIBE_RETRY_MS);
-        this.resubscribeTimer.unref?.();
+        this.scheduleResubscribe();
         return;
       }
       log.warn('Event subscriber reconnected; resyncing', { instanceId: this.instanceId });
@@ -247,21 +265,25 @@ export class RedisEventBus {
       return;
     }
     this.resyncRunning = true;
-    try {
-      do {
-        this.resyncRequested = false;
-        this.lastResyncStartedAt = Date.now();
-        await Promise.all([...this.resyncHandlers].map(async (handler) => {
-          try {
-            await handler();
-          } catch (error) {
-            log.error('Error in event resync handler', { error: getErrorMessage(error) });
-          }
-        }));
-      } while (this.resyncRequested);
-    } finally {
-      this.resyncRunning = false;
-    }
+    const run = (async () => {
+      try {
+        do {
+          this.resyncRequested = false;
+          await Promise.all([...this.resyncHandlers].map(async (handler) => {
+            try {
+              await handler();
+            } catch (error) {
+              log.error('Error in event resync handler', { error: getErrorMessage(error) });
+            }
+          }));
+        } while (this.resyncRequested && !this.shuttingDown);
+      } finally {
+        this.resyncRunning = false;
+        this.resyncPromise = null;
+      }
+    })();
+    this.resyncPromise = run;
+    await run;
   }
 
   /**
@@ -271,7 +293,9 @@ export class RedisEventBus {
    */
   private announceResyncAfterPublishFailure(): void {
     if (this.shuttingDown) return;
+    this.publishFailureSeq += 1;
     this.unannouncedFailureAt ??= Date.now();
+    this.unannouncedFailureSeq = this.publishFailureSeq;
     this.scheduleResyncAnnouncement();
   }
 
@@ -280,10 +304,12 @@ export class RedisEventBus {
     if (this.resyncAnnounceTimer || this.shuttingDown) return;
     this.resyncAnnounceTimer = setTimeout(() => {
       const failedAt = this.unannouncedFailureAt as number;
+      const seq = this.unannouncedFailureSeq as number;
       this.unannouncedFailureAt = null;
+      this.unannouncedFailureSeq = null;
       const envelope: EventEnvelope = {
         event: '__resync',
-        data: { failedAt },
+        data: { failedAt, seq },
         instanceId: this.instanceId,
         timestamp: Date.now(),
       };
@@ -296,6 +322,7 @@ export class RedisEventBus {
           log.warn('Could not announce a resync; retrying', { error: getErrorMessage(error) });
           this.resyncAnnounceTimer = null;
           this.unannouncedFailureAt = Math.min(failedAt, this.unannouncedFailureAt ?? failedAt);
+          this.unannouncedFailureSeq = Math.max(seq, this.unannouncedFailureSeq ?? seq);
           this.scheduleResyncAnnouncement();
         },
       );
@@ -344,13 +371,19 @@ export class RedisEventBus {
     handler: EventHandler<E>,
     kind: string,
   ): (data: EventTypes[E]) => Promise<void> {
-    return async (data: EventTypes[E]) => {
-      try {
-        await handler(data);
-      } catch (error) {
-        log.error(`Error in ${kind} for ${event}`, { error: getErrorMessage(error) });
-        this.metrics.errors.set(event, (this.metrics.errors.get(event) || 0) + 1);
-      }
+    return (data: EventTypes[E]) => {
+      const task = this.semaphore.run(async () => {
+        try {
+          await handler(data);
+        } catch (error) {
+          log.error(`Error in ${kind} for ${event}`, { error: getErrorMessage(error) });
+          this.metrics.errors.set(event, (this.metrics.errors.get(event) || 0) + 1);
+        }
+      });
+      this.activeHandlers.add(task);
+      return task.finally(() => {
+        this.activeHandlers.delete(task);
+      });
     };
   }
 
@@ -386,8 +419,8 @@ export class RedisEventBus {
   async emitAsync<E extends EventName>(event: E, data: EventTypes[E]): Promise<void> {
     this.metrics.emitted.set(event, (this.metrics.emitted.get(event) || 0) + 1);
 
-    // Execute local handlers
-    const listeners = this.localEmitter.listeners(event) as Array<(data: EventTypes[E]) => Promise<void>>;
+    // Execute local handlers (rawListeners ensures once() wrappers detach on invocation)
+    const listeners = this.localEmitter.rawListeners(event) as Array<(data: EventTypes[E]) => Promise<void>>;
     const results = await Promise.allSettled(listeners.map((listener) => listener(data)));
     for (const result of results) {
       if (result.status === 'rejected') {
@@ -483,6 +516,10 @@ export class RedisEventBus {
     this.resyncHandlers.clear();
 
     await this.subscriber.punsubscribe();
+    await Promise.allSettled([
+      ...this.activeHandlers,
+      ...(this.resyncPromise ? [this.resyncPromise] : []),
+    ]);
     await this.subscriber.quit();
     await this.publisher.quit();
 

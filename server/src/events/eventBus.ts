@@ -166,7 +166,8 @@ class TypedEventBus {
     log.debug(`Async event emitted: ${event}`, { data });
     this.metrics.emitted.set(event, (this.metrics.emitted.get(event) || 0) + 1);
 
-    const listeners = this.emitter.listeners(event) as Array<(data: EventTypes[E]) => Promise<void>>;
+    // Use rawListeners so EventEmitter once() wrappers detach on invocation.
+    const listeners = this.emitter.rawListeners(event) as Array<(data: EventTypes[E]) => Promise<void>>;
     const results = await Promise.allSettled(listeners.map(listener => listener(data)));
     for (const result of results) {
       if (result.status === 'rejected') {

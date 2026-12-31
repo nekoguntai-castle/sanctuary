@@ -183,6 +183,27 @@ describe('EventBus', () => {
       const metrics = testBus.getMetrics();
       expect(metrics.errors['transaction:confirmed']).toBe(1);
     });
+
+    it('should invoke once listeners only once under emitAsync', async () => {
+      const handler = vi.fn();
+      testBus.once('transaction:confirmed', handler);
+
+      await testBus.emitAsync('transaction:confirmed', {
+        walletId: 'wallet-1',
+        txid: 'tx-1',
+        confirmations: 1,
+        blockHeight: 100,
+      });
+      await testBus.emitAsync('transaction:confirmed', {
+        walletId: 'wallet-1',
+        txid: 'tx-2',
+        confirmations: 2,
+        blockHeight: 101,
+      });
+
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(handler).toHaveBeenCalledWith(expect.objectContaining({ txid: 'tx-1' }));
+    });
   });
 
   describe('error handling', () => {

@@ -22,6 +22,7 @@ export interface HealthResponse {
     electrum: ComponentHealth;
     websocket: ComponentHealth;
     sync: ComponentHealth;
+    worker: ComponentHealth;
     jobQueue: ComponentHealth;
     cacheInvalidation: ComponentHealth;
     startup: ComponentHealth;

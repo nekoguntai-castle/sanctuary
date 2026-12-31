@@ -528,6 +528,23 @@ describe('Request Timeout Middleware', () => {
       expect(res.status).toHaveBeenCalledWith(408);
       setTimeoutSpy.mockRestore();
     });
+
+    it('replaces an earlier global requestTimeout timer so the shorter default does not fire', () => {
+      req.path = '/api/v1/wallets';
+      const extended = withTimeout(120000);
+
+      requestTimeout(req, res, next);
+      extended(req, res, next);
+
+      // Advance well past the 30s default timeout — must NOT fire 408.
+      vi.advanceTimersByTime(60000);
+      expect(res.status).not.toHaveBeenCalled();
+
+      // Fires at the custom 120s timeout.
+      vi.advanceTimersByTime(61000);
+      expect(res.status).toHaveBeenCalledWith(408);
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ timeout: '120000ms' }));
+    });
   });
 
   describe('request abort utility', () => {

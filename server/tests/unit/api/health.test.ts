@@ -35,6 +35,10 @@ vi.mock('../../../src/services/syncService', () => ({
   getSyncService: vi.fn(),
 }));
 
+vi.mock('../../../src/services/workerHealth', () => ({
+  getWorkerHealthStatus: vi.fn(),
+}));
+
 vi.mock('../../../src/websocket/server', () => ({
   getWebSocketServer: vi.fn(),
 }));
@@ -83,6 +87,8 @@ vi.mock('../../../src/utils/logger', () => ({
 import prisma from '../../../src/models/prisma';
 import { circuitBreakerRegistry } from '../../../src/services/circuitBreaker';
 import { getSyncService } from '../../../src/services/syncService';
+import { getWorkerHealthStatus } from '../../../src/services/workerHealth';
+import { markServerDraining, resetServerDraining } from '../../../src/services/health';
 import { getWebSocketServer } from '../../../src/websocket/server';
 import { checkRedisHealth } from '../../../src/infrastructure/redis';
 import { jobQueue } from '../../../src/jobs';
@@ -106,6 +112,7 @@ describe('Health API', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    resetServerDraining();
 
     // Mock process.memoryUsage to return low memory values (under 500MB threshold)
     process.memoryUsage = vi.fn().mockReturnValue({
@@ -128,6 +135,15 @@ describe('Health API', () => {
         subscriptionOwnership: 'self',
         pollingMode: 'in-process',
       }),
+    });
+    (getWorkerHealthStatus as Mock).mockReturnValue({
+      healthy: true,
+      running: true,
+      status: 'healthy',
+      failures: 0,
+      lastCheckedAt: '2026-12-30T00:00:00.000Z',
+      lastHealthyAt: '2026-12-30T00:00:00.000Z',
+      responseTimeMs: 5,
     });
     (getWebSocketServer as Mock).mockReturnValue({
       getStats: () => ({
@@ -233,11 +249,59 @@ describe('Health API', () => {
 
       expect(response.body.components.websocket.status).toBe('healthy');
       expect(response.body.components.websocket.details).toEqual({
+        scope: 'api-process',
         connections: 5,
         maxConnections: 100,
         subscriptions: 20,
         uniqueUsers: 3,
       });
+      expect(response.body.components.sync.details.scope).toBe('api-process');
+      expect(response.body.components.worker.status).toBe('healthy');
+    });
+
+    it('should report degraded or unhealthy worker component in /api/v1/health', async () => {
+      (getWorkerHealthStatus as Mock).mockReturnValueOnce({
+        healthy: false,
+        running: true,
+        status: 'degraded',
+        failures: 1,
+        lastCheckedAt: '2026-12-30T00:00:00.000Z',
+        lastHealthyAt: null,
+        responseTimeMs: 12,
+        error: 'Worker slow',
+      });
+      const degradedResp = await request(app).get('/api/v1/health');
+      expect(degradedResp.status).toBe(200);
+      expect(degradedResp.body.status).toBe('degraded');
+      expect(degradedResp.body.components.worker.status).toBe('degraded');
+      expect(degradedResp.body.components.worker.message).toBe('Worker slow');
+
+      (getWorkerHealthStatus as Mock).mockReturnValueOnce({
+        healthy: false,
+        running: true,
+        status: 'degraded',
+        failures: 1,
+        lastCheckedAt: null,
+        lastHealthyAt: null,
+        responseTimeMs: null,
+      });
+      const degradedNoMsg = await request(app).get('/api/v1/health');
+      expect(degradedNoMsg.body.components.worker.message).toBe('Worker degraded');
+
+      (getWorkerHealthStatus as Mock).mockReturnValueOnce({
+        healthy: false,
+        running: true,
+        status: 'unreachable',
+        failures: 3,
+        lastCheckedAt: null,
+        lastHealthyAt: null,
+        responseTimeMs: null,
+      });
+      const downResp = await request(app).get('/api/v1/health');
+      expect(downResp.status).toBe(200);
+      expect(downResp.body.status).toBe('degraded');
+      expect(downResp.body.components.worker.status).toBe('unhealthy');
+      expect(downResp.body.components.worker.message).toBe('Worker unavailable');
     });
 
     it('should handle WebSocket stats error gracefully', async () => {
@@ -588,6 +652,38 @@ describe('Health API', () => {
       expect(response.status).toBe(503);
       expect(response.body.status).toBe('not ready');
       expect(response.body.reason).toBe('Database unavailable');
+    });
+
+    it('should return not ready when Redis is unhealthy', async () => {
+      (checkRedisHealth as Mock).mockResolvedValue({ status: 'unhealthy', error: 'Redis down' });
+
+      const response = await request(app).get('/api/v1/health/ready');
+
+      expect(response.status).toBe(503);
+      expect(response.body.status).toBe('not ready');
+      expect(response.body.reason).toBe('Redis unavailable');
+    });
+
+    it('should return not ready while startup is incomplete or failed', async () => {
+      (getStartupStatus as Mock).mockReturnValueOnce({ started: false, overallSuccess: false, services: [] });
+      const starting = await request(app).get('/api/v1/health/ready');
+      expect(starting.status).toBe(503);
+      expect(starting.body.reason).toBe('Server startup in progress');
+
+      (getStartupStatus as Mock).mockReturnValueOnce({ started: true, overallSuccess: false, services: [] });
+      const failed = await request(app).get('/api/v1/health/ready');
+      expect(failed.status).toBe(503);
+      expect(failed.body.reason).toBe('Server startup failed');
+    });
+
+    it('should return not ready when server is draining', async () => {
+      markServerDraining();
+
+      const response = await request(app).get('/api/v1/health/ready');
+
+      expect(response.status).toBe(503);
+      expect(response.body.status).toBe('not ready');
+      expect(response.body.reason).toBe('Server is shutting down');
     });
   });
 

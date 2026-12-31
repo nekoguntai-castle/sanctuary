@@ -146,7 +146,36 @@ describe('graceful shutdown orchestration', () => {
     expect(log.error).toHaveBeenCalledWith('Error disconnecting from database', {
       error: 'database failed',
     });
-    expect(dependencies.exitNow).toHaveBeenCalledWith(0);
+    expect(dependencies.exitNow).toHaveBeenCalledWith(1);
+  });
+
+  it('continues to Redis, database disconnect, and exitNow(1) when intermediate teardown steps throw', async () => {
+    const onShutdownStart = vi.fn(() => {
+      throw new Error('shutdown start failed');
+    });
+    const { dependencies, events, log } = createHarness({
+      onShutdownStart,
+      stopDatabaseHealthCheck: vi.fn(() => {
+        throw new Error('db health stop failed');
+      }),
+      stopRegisteredServices: vi.fn().mockRejectedValue(new Error('services failed')),
+      stopSynchronousServices: vi.fn(() => {
+        throw new Error('sync services failed');
+      }),
+      shutdownJobQueue: vi.fn().mockRejectedValue(new Error('job queue failed')),
+      shutdownRedisDependencies: vi.fn().mockRejectedValue(new Error('redis deps failed')),
+      shutdownRedis: vi.fn().mockRejectedValue(new Error('redis failed')),
+      shutdownOpenTelemetry: vi.fn().mockRejectedValue(new Error('otel failed')),
+    });
+
+    await createGracefulShutdownHandler(dependencies)('SIGTERM');
+
+    expect(onShutdownStart).toHaveBeenCalledOnce();
+    expect(events).toContain('database-disconnected');
+    expect(events.at(-1)).toBe('exit:1');
+    expect(log.error).toHaveBeenCalledWith('Error stopping registered services', { error: 'services failed' });
+    expect(log.error).toHaveBeenCalledWith('Error shutting down Redis', { error: 'redis failed' });
+    expect(log.error).toHaveBeenCalledWith('Error shutting down OpenTelemetry', { error: 'otel failed' });
   });
 
   it('registers SIGINT independently of SIGTERM', async () => {

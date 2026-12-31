@@ -16,6 +16,7 @@ import { CreateMcpApiKeySchema, McpApiKeyIdParamSchema } from '../schemas/admin'
 import { parseAdminRequestBody } from './requestValidation';
 import { toMcpApiKeyMetadata } from '../../mcp/dto';
 import { getConfig } from '../../config';
+import { API_PROCESS_SCOPE } from '../../constants/processScope';
 import { version as serverVersion } from '../../../package.json';
 
 const router = Router();
@@ -48,6 +49,7 @@ router.get(
   asyncHandler(async (_req, res) => {
     const { mcp } = getConfig();
     res.json({
+      scope: API_PROCESS_SCOPE,
       enabled: mcp.enabled,
       host: mcp.host,
       port: mcp.port,
