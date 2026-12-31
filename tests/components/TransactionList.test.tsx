@@ -352,6 +352,7 @@ describe('TransactionList - Confirmations Display', () => {
   });
 
   it('should show deeply confirmed status for transactions above threshold', async () => {
+    const user = userEvent.setup();
     const { TransactionList } = await import('../../src/components/TransactionList');
     const transactions = [createMockTransaction({ confirmations: 10 })];
 
@@ -364,6 +365,12 @@ describe('TransactionList - Confirmations Display', () => {
     );
 
     expect(screen.getByTestId('shield-check-icon')).toBeInTheDocument();
+
+    const row = screen.getByTestId('transaction-row');
+    await user.click(row.querySelectorAll('td')[0]);
+
+    expect(await screen.findByText('Transaction Details')).toBeInTheDocument();
+    expect(screen.getAllByTestId('shield-check-icon').length).toBeGreaterThanOrEqual(2);
   });
 });
 
