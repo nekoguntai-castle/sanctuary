@@ -1,3 +1,4 @@
+import type { ApprovalStatus, DraftLifecycleStatus } from '@sanctuary/shared/constants/drafts';
 import type { PsbtSigningContext } from '@sanctuary/shared/schemas/psbtSigningContext';
 import type { BlockData, QueuedBlocksSummary } from '../../../api/bitcoin';
 import type { DraftTransaction } from '../../../api/drafts';
@@ -19,6 +20,8 @@ export interface DraftTransactionData {
   inputPaths?: string[];
   decoyOutputs?: Array<{ address: string; amount: number }>;
   signingContext?: PsbtSigningContext;
+  draftStatus?: DraftLifecycleStatus;
+  approvalStatus?: ApprovalStatus;
 }
 
 export interface LoadedSendTransactionPageData {

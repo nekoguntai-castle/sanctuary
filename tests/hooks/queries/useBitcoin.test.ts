@@ -195,6 +195,46 @@ describe('useBitcoin hooks', () => {
       expect(result.current.data).toEqual(mockMempoolData);
       expect(bitcoinApi.getMempoolData).toHaveBeenCalledWith('testnet3');
     });
+
+    it('does not leak mainnet status, fees, or mempool data when switching to another network', async () => {
+      vi.mocked(bitcoinApi.getStatus)
+        .mockResolvedValueOnce({ connected: true, blockHeight: 880000, network: 'mainnet' } as any)
+        .mockReturnValueOnce(new Promise(() => undefined));
+      vi.mocked(bitcoinApi.getFeeEstimates)
+        .mockResolvedValueOnce({ fastest: 50, halfHour: 30, hour: 20, economy: 10, network: 'mainnet' } as any)
+        .mockReturnValueOnce(new Promise(() => undefined));
+      vi.mocked(bitcoinApi.getMempoolData)
+        .mockResolvedValueOnce({ mempool: [{ height: 'Pending', medianFee: 40, size: 1 }], blocks: [], network: 'mainnet' } as any)
+        .mockReturnValueOnce(new Promise(() => undefined));
+
+      const wrapper = createWrapper();
+      const statusHook = renderHook(
+        ({ network }: { network: 'mainnet' | 'testnet3' }) => useBitcoinStatus(network),
+        { wrapper, initialProps: { network: 'mainnet' as 'mainnet' | 'testnet3' } },
+      );
+      const feeHook = renderHook(
+        ({ network }: { network: 'mainnet' | 'testnet3' }) => useFeeEstimates(network),
+        { wrapper, initialProps: { network: 'mainnet' as 'mainnet' | 'testnet3' } },
+      );
+      const mempoolHook = renderHook(
+        ({ network }: { network: 'mainnet' | 'testnet3' }) => useMempoolData(network),
+        { wrapper, initialProps: { network: 'mainnet' as 'mainnet' | 'testnet3' } },
+      );
+
+      await waitFor(() => {
+        expect(statusHook.result.current.data?.blockHeight).toBe(880000);
+        expect(feeHook.result.current.data?.halfHour).toBe(30);
+        expect(mempoolHook.result.current.data?.mempool).toHaveLength(1);
+      });
+
+      statusHook.rerender({ network: 'testnet3' });
+      feeHook.rerender({ network: 'testnet3' });
+      mempoolHook.rerender({ network: 'testnet3' });
+
+      expect(statusHook.result.current.data).toBeUndefined();
+      expect(feeHook.result.current.data).toBeUndefined();
+      expect(mempoolHook.result.current.data).toBeUndefined();
+    });
   });
 });
 

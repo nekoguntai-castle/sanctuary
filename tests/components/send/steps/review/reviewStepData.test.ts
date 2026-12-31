@@ -250,6 +250,45 @@ describe('review signature sufficiency', () => {
     expect(hasEnoughReviewSignatures(true, signers('device-1', 'device-2', UNATTRIBUTED_SIGNATURE_ID), 2)).toBe(true);
   });
 
+  it('trusts server-derived signed draft status for unattributed multisig drafts', () => {
+    expect(hasEnoughReviewSignatures(true, signers(), 2, 'signed')).toBe(true);
+    expect(hasEnoughReviewSignatures(true, signers(UNATTRIBUTED_SIGNATURE_ID), 2, 'signed')).toBe(true);
+    expect(hasEnoughReviewSignatures(true, signers('device-1'), 2, 'partial')).toBe(false);
+  });
+
+  it('blocks broadcast when server approval status is pending, rejected, or expired', () => {
+    expect(canBroadcastReviewTransaction({ ...txData, approvalStatus: 'pending' }, true)).toBe(false);
+    expect(canBroadcastReviewTransaction({ ...txData, approvalStatus: 'rejected' }, true)).toBe(false);
+    expect(canBroadcastReviewTransaction({ ...txData, approvalStatus: 'expired' }, true)).toBe(false);
+    expect(canBroadcastReviewTransaction({ ...txData, approvalStatus: 'approved' }, true)).toBe(true);
+    expect(canBroadcastReviewTransaction({ ...txData, approvalStatus: 'not_required' }, true)).toBe(true);
+  });
+
+  it('ignores hidden selectedUTXOs in buildReviewFlowData when showCoinControl is false', () => {
+    const utxo1 = { txid: 'a'.repeat(64), vout: 0, address: 'bc1q1', amount: 1000, confirmations: 6 };
+    const utxo2 = { txid: 'b'.repeat(64), vout: 1, address: 'bc1q2', amount: 2000, confirmations: 6 };
+    const flow = buildReviewFlowData({
+      state: {
+        outputs: [{ address: 'bc1qdest', amount: '500', sendMax: false }],
+        showCoinControl: false,
+        selectedUTXOs: new Set([`${utxo1.txid}:${utxo1.vout}`]),
+      } as unknown as TransactionState,
+      utxos: [utxo1, utxo2],
+      spendableUtxos: [utxo1, utxo2],
+      txData: null,
+      selectedTotal: 3000,
+      totalOutputAmount: 500,
+      estimatedFee: 100,
+      changeAmount: 2400,
+      getAddressLabel: () => undefined,
+      payjoinStatus: 'idle',
+      payjoinOriginalTxData: null,
+      network: 'mainnet',
+    });
+
+    expect(flow.inputs).toHaveLength(2);
+  });
+
   it('enables Broadcast only for a built transaction with enough signatures', () => {
     expect(canBroadcastReviewTransaction(txData, true)).toBe(true);
     expect(canBroadcastReviewTransaction(txData, false)).toBe(false);

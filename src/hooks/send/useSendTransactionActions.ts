@@ -69,7 +69,9 @@ function getOutputValidationError(outputs: OutputEntry[], walletNetwork: Wallet[
 }
 
 function getSelectedUtxoIds(state: TransactionState): string[] | undefined {
-  return state.selectedUTXOs.size > 0 ? Array.from(state.selectedUTXOs) : undefined;
+  return state.showCoinControl && state.selectedUTXOs.size > 0
+    ? Array.from(state.selectedUTXOs)
+    : undefined;
 }
 
 function toApiOutput(output: OutputEntry): { address: string; amount: number; sendMax?: boolean } {
@@ -172,7 +174,7 @@ const getSendIdentity = (walletId: string, wallet: Wallet, state: TransactionSta
   network: wallet.network,
   outputs: state.outputs,
   feeRate: state.feeRate,
-  selectedUTXOs: Array.from(state.selectedUTXOs).sort(),
+  selectedUTXOs: state.showCoinControl ? Array.from(state.selectedUTXOs).sort() : [],
   rbfEnabled: state.rbfEnabled,
   subtractFees: state.subtractFees,
   useDecoys: state.useDecoys,

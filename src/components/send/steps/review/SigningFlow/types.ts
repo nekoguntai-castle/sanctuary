@@ -5,6 +5,7 @@ export interface SigningFlowProps {
   devices: Device[];
   signedDevices: Set<string>;
   requiredSignatures: number;
+  isDraftSigned?: boolean;
   unsignedPsbt?: string | null;
   signingDeviceId: string | null;
   uploadingDeviceId: string | null;

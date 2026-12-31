@@ -787,5 +787,50 @@ describe('useDraftManagement', () => {
 
       expect(mocks.updateDraft).toHaveBeenCalledTimes(1);
     });
+
+    it('blocks synchronous double-click saveDraft calls so only one API request fires', async () => {
+      let resolveCreate!: (value: { id: string }) => void;
+      mocks.createDraft.mockReturnValueOnce(new Promise(resolve => { resolveCreate = resolve; }));
+      const deps = createDeps();
+      const { result } = renderHook(() => useDraftManagement(deps));
+
+      let p1!: Promise<string | null>;
+      let p2!: Promise<string | null>;
+      act(() => {
+        p1 = result.current.saveDraft('first');
+        p2 = result.current.saveDraft('second');
+      });
+
+      expect(await p2).toBeNull();
+      expect(mocks.createDraft).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        resolveCreate({ id: 'draft-1' });
+        expect(await p1).toBe('draft-1');
+      });
+    });
+
+    it('uses the freshly created PSBT instead of stale null unsignedPsbt when createTransaction runs on save', async () => {
+      const createdTx = { ...baseTxData, psbtBase64: 'freshly-built-psbt' };
+      const deps = createDeps({
+        state: createState({ draftId: 'draft-existing' }),
+        txData: null,
+        unsignedPsbt: null,
+        signedDevices: new Set(['dev-1']),
+        createTransaction: vi.fn().mockResolvedValue(createdTx),
+      });
+      const { result } = renderHook(() => useDraftManagement(deps));
+
+      await act(async () => {
+        expect(await result.current.saveDraft()).toBe('draft-existing');
+      });
+
+      expect(mocks.updateDraft).toHaveBeenCalledWith(
+        'wallet-1',
+        'draft-existing',
+        { signedPsbtBase64: 'freshly-built-psbt', signedDeviceId: undefined },
+        expect.any(AbortSignal),
+      );
+    });
   });
 });

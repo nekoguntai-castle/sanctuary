@@ -718,6 +718,89 @@ describe('ReviewStep', () => {
       render(<ReviewStep txData={{} as any} approvalAction="recreate" onSaveDraft={vi.fn()} />);
 
       expect(screen.queryByText('Submit for approval')).not.toBeInTheDocument();
+      expect(screen.getByText(/cannot be broadcast without an approval/i)).toBeInTheDocument();
+    });
+
+    it('blocks broadcast and shows awaiting-approval notice when resumed draft has pending approvalStatus', () => {
+      withDraft('draft-1');
+      render(
+        <ReviewStep
+          isDraftMode={true}
+          txData={{ draftStatus: 'signed', approvalStatus: 'pending' } as any}
+          signedDevices={new Set(['device-1'])}
+          onBroadcast={vi.fn()}
+          onBroadcastSigned={vi.fn()}
+        />
+      );
+
+      expect(screen.getByText(/awaiting approval/i)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Broadcast/i })).toBeDisabled();
+    });
+
+    it('enables broadcast on a resumed multisig draft with server status signed even when signedDevices is empty', () => {
+      vi.mocked(SendContext.useSendTransaction).mockReturnValue({
+        ...defaultContext,
+        wallet: { id: 'wallet-1', name: 'Test Wallet', type: 'multi_sig', quorum: { m: 2, n: 3 } },
+        state: { ...defaultContext.state, isDraftMode: true, draftId: 'draft-ms' },
+      } as any);
+      render(
+        <ReviewStep
+          isDraftMode={true}
+          txData={{ draftStatus: 'signed', approvalStatus: 'not_required' } as any}
+          signedDevices={new Set()}
+          onBroadcastSigned={vi.fn()}
+        />
+      );
+
+      const broadcastBtn = screen.getByRole('button', { name: /Broadcast Transaction/i });
+      expect(broadcastBtn).toBeEnabled();
+    });
+
+    it('blocks multisig broadcast and disables primary action when resumed draft approvalStatus is pending', () => {
+      vi.mocked(SendContext.useSendTransaction).mockReturnValue({
+        ...defaultContext,
+        wallet: { id: 'wallet-1', name: 'Test Wallet', type: 'multi_sig', quorum: { m: 2, n: 3 } },
+        state: { ...defaultContext.state, isDraftMode: true, draftId: 'draft-ms-pending' },
+      } as any);
+      render(
+        <ReviewStep
+          isDraftMode={true}
+          txData={{ draftStatus: 'signed', approvalStatus: 'pending' } as any}
+          signedDevices={new Set(['device-1', 'device-2'])}
+          onBroadcastSigned={vi.fn()}
+          onSign={vi.fn()}
+        />
+      );
+
+      expect(screen.getByText(/awaiting approval/i)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Broadcast Transaction/i })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Sign Transaction/i })).toBeDisabled();
+    });
+
+    it('blocks broadcast and shows recreate notice when resumed draft approvalStatus is rejected or expired', () => {
+      withDraft('draft-2');
+      const { rerender } = render(
+        <ReviewStep
+          isDraftMode={true}
+          txData={{ draftStatus: 'signed', approvalStatus: 'rejected' } as any}
+          signedDevices={new Set(['device-1'])}
+          onBroadcast={vi.fn()}
+        />
+      );
+
+      expect(screen.getByText(/cannot be broadcast without an approval/i)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Broadcast/i })).toBeDisabled();
+
+      rerender(
+        <ReviewStep
+          isDraftMode={true}
+          txData={{ draftStatus: 'signed', approvalStatus: 'expired' } as any}
+          signedDevices={new Set(['device-1'])}
+          onBroadcast={vi.fn()}
+        />
+      );
+      expect(screen.getByText(/cannot be broadcast without an approval/i)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Broadcast/i })).toBeDisabled();
     });
   });
 

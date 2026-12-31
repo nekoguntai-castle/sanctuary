@@ -5,7 +5,7 @@
  * Eliminates prop drilling by using React Context.
  */
 
-import React, { createContext, useContext, useReducer, useMemo, useCallback } from 'react';
+import React, { createContext, useContext, useEffect, useReducer, useMemo, useCallback, useRef } from 'react';
 import { transactionReducer, createInitialState } from './reducer';
 import { isStepValid, canProceedToNextStep, getStepErrors, isReadyToSign } from './stepValidation';
 import { canJumpToStep, serializeState, WIZARD_STEPS } from './types';
@@ -133,6 +133,7 @@ function SendTransactionProviderState({
   initialState,
   calculateFee: calculateFeeProp,
 }: SendTransactionProviderProps) {
+  const resolvedDefaultFeeRate = usableFeeRate(fees?.halfHourFee);
   // Initialize state (with optional draft data)
   const [state, dispatch] = useReducer(
     transactionReducer,
@@ -141,7 +142,7 @@ function SendTransactionProviderState({
     // usable rate either, but `stepValidation` already refuses to advance on it
     // with "Fee rate must be greater than 0", which puts the choice in front of
     // the user instead of guessing on their behalf.
-    usableFeeRate(fees?.halfHourFee) ?? 0,
+    resolvedDefaultFeeRate ?? 0,
     (defaultFeeRate) => {
       const initial = createInitialState(defaultFeeRate);
       if (initialState) {
@@ -150,6 +151,17 @@ function SendTransactionProviderState({
       return initial;
     }
   );
+
+  // If fee estimates arrive after mount (before the user enters a rate), seed feeRate once.
+  const feeRateSeededRef = useRef(
+    resolvedDefaultFeeRate !== null || initialState?.feeRate !== undefined
+  );
+  useEffect(() => {
+    if (feeRateSeededRef.current || state.isDraftMode || state.feeRate > 0) return;
+    if (resolvedDefaultFeeRate === null) return;
+    feeRateSeededRef.current = true;
+    dispatch({ type: 'SET_FEE_RATE', rate: resolvedDefaultFeeRate });
+  }, [resolvedDefaultFeeRate, state.isDraftMode, state.feeRate]);
 
   // ========================================================================
   // COMPUTED VALUES
@@ -462,7 +474,8 @@ function SendTransactionProviderState({
 }
 
 export function SendTransactionProvider(props: SendTransactionProviderProps) {
-  return <SendTransactionProviderState key={props.wallet.id} {...props} />;
+  const providerKey = `${props.wallet.id}:${props.initialState?.draftId ?? 'new'}`;
+  return <SendTransactionProviderState key={providerKey} {...props} />;
 }
 
 // ============================================================================

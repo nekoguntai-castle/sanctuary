@@ -6,11 +6,20 @@ export function reduceCoinControl(
   action: TransactionAction
 ): ReducerResult {
   if (action.type === 'TOGGLE_COIN_CONTROL') {
-    return { ...state, showCoinControl: !state.showCoinControl };
+    const nextShow = !state.showCoinControl;
+    return {
+      ...state,
+      showCoinControl: nextShow,
+      selectedUTXOs: nextShow ? state.selectedUTXOs : new Set<string>(),
+    };
   }
 
   if (action.type === 'SET_SHOW_COIN_CONTROL') {
-    return { ...state, showCoinControl: action.show };
+    return {
+      ...state,
+      showCoinControl: action.show,
+      selectedUTXOs: action.show ? state.selectedUTXOs : new Set<string>(),
+    };
   }
 
   if (action.type === 'SELECT_UTXO') {

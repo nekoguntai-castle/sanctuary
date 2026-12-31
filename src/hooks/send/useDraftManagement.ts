@@ -6,7 +6,7 @@
  * including persisting signature state for multisig flows.
  */
 
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import * as draftsApi from '../../api/drafts';
 import { ApiError } from '../../api/client';
@@ -284,24 +284,31 @@ export function useDraftManagement({
 }: UseDraftManagementDeps): UseDraftManagementResult {
   const navigate = useNavigate();
   const { showSuccess } = useErrorHandler();
+  const activeSaveRef = useRef(false);
 
   // Save as draft
   const saveDraft = useCallback(async (label?: string): Promise<string | null> => {
-    const currentTxData = await resolveCurrentTxData(txData, createTransaction);
-    if (!currentTxData) {
+    if (activeSaveRef.current) {
       return null;
     }
-
-    const lease = beginDraftSave();
-    if (!lease) return null;
-    const stateSnapshot = structuredClone(state) as TransactionState;
-    const unsignedPsbtSnapshot = unsignedPsbt;
-    const signedDevicesSnapshot = new Set(signedDevices);
-
-    setIsSavingDraft(true);
-    setError(null);
+    activeSaveRef.current = true;
+    let lease: SendOperationLease | null = null;
 
     try {
+      const currentTxData = await resolveCurrentTxData(txData, createTransaction);
+      if (!currentTxData) {
+        return null;
+      }
+
+      lease = beginDraftSave();
+      if (!lease) return null;
+      const stateSnapshot = structuredClone(state) as TransactionState;
+      const unsignedPsbtSnapshot = txData ? unsignedPsbt : currentTxData.psbtBase64;
+      const signedDevicesSnapshot = new Set(signedDevices);
+
+      setIsSavingDraft(true);
+      setError(null);
+
       let draftId: string;
       const apiOutputs = stateSnapshot.outputs.map(toDraftApiOutput);
 
@@ -336,12 +343,13 @@ export function useDraftManagement({
       navigate(`/wallets/${walletId}`);
       return draftId;
     } catch (err) {
-      if (!lease.isCurrent() || isAbortError(err)) return null;
+      if (!lease || !lease.isCurrent() || isAbortError(err)) return null;
       log.error('Failed to save draft', { error: err });
       setError(getSaveDraftError(err));
       return null;
     } finally {
-      if (lease.isCurrent()) setIsSavingDraft(false);
+      activeSaveRef.current = false;
+      if (lease?.isCurrent()) setIsSavingDraft(false);
     }
   }, [walletId, txData, unsignedPsbt, signedDevices, state, createTransaction, beginDraftSave, showSuccess, navigate, setIsSavingDraft, setError, setDraftId]);
 

@@ -171,6 +171,46 @@ export const registerUseSendTransactionActionsCreationContracts = () => {
       expect(mocks.createBatchTransaction).not.toHaveBeenCalled();
     });
 
+    it('ignores hidden selectedUTXOs when showCoinControl is false and resets txData when coin control toggles off', async () => {
+      const initialState = createState({
+        outputs: [{ address: 'bc1qrecipient', amount: '10000', sendMax: false }],
+        feeRate: 5,
+        showCoinControl: true,
+        selectedUTXOs: new Set(['utxo-1']),
+      });
+      const view = renderRerenderableSendTransactionActions(initialState);
+
+      await act(async () => {
+        await view.result.current.createTransaction();
+      });
+      expect(mocks.createTransaction).toHaveBeenLastCalledWith(
+        'wallet-1',
+        expect.objectContaining({ selectedUtxoIds: ['utxo-1'] }),
+        expect.any(AbortSignal),
+      );
+      expect(view.result.current.txData).not.toBeNull();
+
+      // Turning coin control off while selectedUTXOs still holds entries must change identity and omit selectedUtxoIds
+      view.rerender({
+        state: createState({
+          outputs: [{ address: 'bc1qrecipient', amount: '10000', sendMax: false }],
+          feeRate: 5,
+          showCoinControl: false,
+          selectedUTXOs: new Set(['utxo-1']),
+        }),
+      });
+      expect(view.result.current.txData).toBeNull();
+
+      await act(async () => {
+        await view.result.current.createTransaction();
+      });
+      expect(mocks.createTransaction).toHaveBeenLastCalledWith(
+        'wallet-1',
+        expect.objectContaining({ selectedUtxoIds: undefined }),
+        expect.any(AbortSignal),
+      );
+    });
+
     it('creates a single-output transaction and stores tx state', async () => {
       const state = createState({
         outputs: [{ address: 'bc1qrecipient', amount: '10000', sendMax: false }],
@@ -179,6 +219,7 @@ export const registerUseSendTransactionActionsCreationContracts = () => {
         subtractFees: true,
         useDecoys: true,
         decoyCount: 2,
+        showCoinControl: true,
         selectedUTXOs: new Set(['utxo-1']),
       });
 
@@ -236,6 +277,7 @@ export const registerUseSendTransactionActionsCreationContracts = () => {
           { address: 'bc1qmax', amount: '', sendMax: true },
           { address: 'bc1qfixed', amount: '2500', sendMax: false },
         ],
+        showCoinControl: true,
         selectedUTXOs: new Set(['u1', 'u2']),
         feeRate: 3,
         rbfEnabled: true,

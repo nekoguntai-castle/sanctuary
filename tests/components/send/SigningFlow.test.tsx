@@ -107,6 +107,28 @@ describe('SigningFlow', () => {
     expect(screen.getByText('Coldcard')).toBeInTheDocument();
   });
 
+  it('excludes the unattributed signature sentinel from the header count and reflects server-signed drafts', () => {
+    const d1 = createDevice({ id: 'ledger-1', label: 'Ledger', type: 'ledger' });
+    const d2 = createDevice({ id: 'coldcard-1', label: 'Coldcard', type: 'coldcard' });
+
+    const { rerender, props } = renderSigningFlow({
+      devices: [d1, d2],
+      signedDevices: new Set<string>(['ledger-1', 'psbt-signed']),
+      requiredSignatures: 2,
+    });
+
+    expect(screen.getByText('1 of 2')).toBeInTheDocument();
+
+    rerender(
+      <SigningFlow
+        {...props}
+        signedDevices={new Set<string>()}
+        isDraftSigned={true}
+      />
+    );
+    expect(screen.getByText('2 of 2')).toBeInTheDocument();
+  });
+
   it('uses USB signing callback when available and clears signing id', async () => {
     const user = userEvent.setup();
     const device = createDevice({ id: 'ledger-1', type: 'ledger' });

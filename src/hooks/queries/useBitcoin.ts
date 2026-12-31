@@ -1,4 +1,4 @@
-import { useQuery, keepPreviousData } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import * as bitcoinApi from '../../api/bitcoin';
 import { createQueryKeys } from './factory';
 
@@ -19,7 +19,6 @@ export function useBitcoinStatus(network: bitcoinApi.BitcoinStatusNetwork = 'mai
     queryFn: () => bitcoinApi.getStatus(network),
     // Refetch status every 60 seconds
     refetchInterval: 60_000,
-    placeholderData: keepPreviousData,
   });
 }
 
@@ -34,7 +33,6 @@ export function useFeeEstimates(network: bitcoinApi.BitcoinFeeNetwork = 'mainnet
     refetchInterval: 30_000,
     // Keep stale time short for fees
     staleTime: 15_000,
-    placeholderData: keepPreviousData,
   });
 }
 
@@ -48,6 +46,5 @@ export function useMempoolData(network: bitcoinApi.BitcoinDashboardNetwork = 'ma
     // Mempool changes frequently, refetch every 30 seconds
     refetchInterval: 30_000,
     staleTime: 15_000,
-    placeholderData: keepPreviousData,
   });
 }

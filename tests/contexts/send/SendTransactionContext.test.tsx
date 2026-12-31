@@ -408,7 +408,7 @@ describe('SendTransactionContext', () => {
       expect(screen.getByTestId('selected-utxos-count')).toHaveTextContent('0');
     });
 
-    it('toggles coin control visibility', async () => {
+    it('toggles coin control visibility and clears selected UTXOs when disabled', async () => {
       const user = userEvent.setup();
       renderWithProvider(<TestConsumer />);
 
@@ -416,6 +416,93 @@ describe('SendTransactionContext', () => {
 
       await user.click(screen.getByTestId('toggle-coin-control'));
       expect(screen.getByTestId('show-coin-control')).toHaveTextContent('true');
+
+      await user.click(screen.getByTestId('toggle-utxo'));
+      expect(screen.getByTestId('selected-utxos-count')).toHaveTextContent('1');
+
+      await user.click(screen.getByTestId('toggle-coin-control'));
+      expect(screen.getByTestId('show-coin-control')).toHaveTextContent('false');
+      expect(screen.getByTestId('selected-utxos-count')).toHaveTextContent('0');
+    });
+
+    it('remounts provider state when switching between drafts on the same wallet', () => {
+      const view = renderWithProvider(<TestConsumer />, {
+        initialState: {
+          currentStep: 'review',
+          completedSteps: ['type', 'outputs'],
+          transactionType: 'standard',
+          outputs: [{ address: 'bc1qdraft1', amount: '11111', sendMax: false }],
+          outputsValid: [true],
+          feeRate: 11,
+          draftId: 'draft-1',
+          isDraftMode: true,
+        },
+      });
+
+      expect(screen.getByTestId('first-output-address')).toHaveTextContent('bc1qdraft1');
+      expect(screen.getByTestId('fee-rate')).toHaveTextContent('11');
+
+      view.rerender(
+        <SendTransactionProvider
+          wallet={mockWallet}
+          devices={mockDevices}
+          utxos={mockUtxos}
+          walletAddresses={mockWalletAddresses}
+          fees={mockFees}
+          initialState={{
+            currentStep: 'review',
+            completedSteps: ['type', 'outputs'],
+            transactionType: 'standard',
+            outputs: [{ address: 'bc1qdraft2', amount: '22222', sendMax: false }],
+            outputsValid: [true],
+            feeRate: 22,
+            draftId: 'draft-2',
+            isDraftMode: true,
+          }}
+        >
+          <TestConsumer />
+        </SendTransactionProvider>,
+      );
+
+      expect(screen.getByTestId('first-output-address')).toHaveTextContent('bc1qdraft2');
+      expect(screen.getByTestId('fee-rate')).toHaveTextContent('22');
+    });
+
+    it('seeds feeRate once late-arriving fee estimates resolve without overwriting user edits', async () => {
+      const user = userEvent.setup();
+      const view = renderWithProvider(<TestConsumer />, { fees: null });
+      expect(screen.getByTestId('fee-rate')).toHaveTextContent('0');
+
+      view.rerender(
+        <SendTransactionProvider
+          wallet={mockWallet}
+          devices={mockDevices}
+          utxos={mockUtxos}
+          walletAddresses={mockWalletAddresses}
+          fees={{ ...mockFees, halfHourFee: 19 }}
+        >
+          <TestConsumer />
+        </SendTransactionProvider>,
+      );
+
+      expect(screen.getByTestId('fee-rate')).toHaveTextContent('19');
+
+      await user.click(screen.getByTestId('set-fee-rate'));
+      expect(screen.getByTestId('fee-rate')).toHaveTextContent('42');
+
+      view.rerender(
+        <SendTransactionProvider
+          wallet={mockWallet}
+          devices={mockDevices}
+          utxos={mockUtxos}
+          walletAddresses={mockWalletAddresses}
+          fees={{ ...mockFees, halfHourFee: 33 }}
+        >
+          <TestConsumer />
+        </SendTransactionProvider>,
+      );
+
+      expect(screen.getByTestId('fee-rate')).toHaveTextContent('42');
     });
     });
   }

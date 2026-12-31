@@ -921,5 +921,65 @@ describe('useBroadcast', () => {
       expect(mocks.broadcastTransaction).toHaveBeenCalledTimes(1);
       expect(onFailure).not.toHaveBeenCalled();
     });
+
+    it('blocks synchronous double-click broadcasts so only one POST fires', async () => {
+      let resolveFirst!: (value: unknown) => void;
+      mocks.broadcastTransaction.mockReturnValueOnce(new Promise(resolve => { resolveFirst = resolve; }));
+      const deps = createDeps();
+      const { result } = renderHook(() => useBroadcast(deps));
+
+      let p1!: Promise<boolean>;
+      let p2!: Promise<boolean>;
+      act(() => {
+        p1 = result.current.broadcastTransaction();
+        p2 = result.current.broadcastTransaction();
+      });
+
+      expect(mocks.broadcastTransaction).toHaveBeenCalledTimes(1);
+      expect(await p2).toBe(false);
+
+      await act(async () => {
+        resolveFirst({ txid: 'f'.repeat(64), broadcasted: true, persistenceStatus: 'complete' });
+        expect(await p1).toBe(true);
+      });
+    });
+
+    it('does not clear isBroadcasting from an older superseded broadcast while a newer broadcast runs', async () => {
+      let resolveFirst!: (value: unknown) => void;
+      let resolveSecond!: (value: unknown) => void;
+      mocks.broadcastTransaction
+        .mockReturnValueOnce(new Promise(resolve => { resolveFirst = resolve; }))
+        .mockReturnValueOnce(new Promise(resolve => { resolveSecond = resolve; }));
+
+      let firstCurrent = true;
+      const beginBroadcast = vi.fn()
+        .mockImplementationOnce(() => ({ signal: new AbortController().signal, isCurrent: () => firstCurrent }))
+        .mockImplementationOnce(() => ({ signal: new AbortController().signal, isCurrent: () => true }));
+      const deps = createDeps({ beginBroadcast });
+      const { result } = renderHook(() => useBroadcast(deps));
+
+      let p1!: Promise<boolean>;
+      let p2!: Promise<boolean>;
+      act(() => {
+        p1 = result.current.broadcastTransaction();
+      });
+      // First broadcast is invalidated (e.g. reset/edit), then a second broadcast begins before the first resolves.
+      firstCurrent = false;
+      act(() => {
+        p2 = result.current.broadcastTransaction();
+      });
+
+      await act(async () => {
+        resolveFirst({ txid: 'a'.repeat(64), broadcasted: true, persistenceStatus: 'complete' });
+        await p1;
+      });
+      expect(deps.setIsBroadcasting).not.toHaveBeenCalledWith(false);
+
+      await act(async () => {
+        resolveSecond({ txid: 'b'.repeat(64), broadcasted: true, persistenceStatus: 'complete' });
+        expect(await p2).toBe(true);
+      });
+      expect(deps.setIsBroadcasting).toHaveBeenLastCalledWith(false);
+    });
   });
 });

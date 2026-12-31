@@ -71,5 +71,7 @@ export function createDraftInitialTxData({
     inputPaths: draftTxData.inputPaths,
     decoyOutputs: draftTxData.decoyOutputs,
     signingContext: draftTxData.signingContext,
+    draftStatus: draftTxData.draftStatus,
+    approvalStatus: draftTxData.approvalStatus,
   };
 }

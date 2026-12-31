@@ -8,6 +8,7 @@
 import type { Wallet, Device } from '../../types';
 import type { PayjoinAttemptStatus, TransactionState } from '../../contexts/send/types';
 import type { DeviceType } from '../../services/hardwareWallet/types';
+import type { ApprovalStatus, DraftLifecycleStatus } from '@sanctuary/shared/constants/drafts';
 import type { PsbtSigningContext } from '@sanctuary/shared/schemas/psbtSigningContext';
 import type { PolicyEvaluationSummary } from '../../api/transactions/types';
 import { canonicalSegwitAddressCase } from '@sanctuary/shared/utils/bitcoin';
@@ -42,6 +43,10 @@ export interface TransactionData {
   inputPaths?: string[];
   decoyOutputs?: Array<{ address: string; amount: number }>;
   policyEvaluation?: PolicyEvaluationSummary;
+  /** Server-derived lifecycle status for a resumed draft ('unsigned' | 'partial' | 'signed'). */
+  draftStatus?: DraftLifecycleStatus;
+  /** Server-derived vault-policy approval status for a resumed draft. */
+  approvalStatus?: ApprovalStatus;
 }
 
 /**
@@ -53,7 +58,7 @@ export function getReportedRecipient(txData: Pick<TransactionData, 'recipient'>,
 }
 
 /** Why the review step offers (or withholds) the approval workflow instead of signing. */
-export type ApprovalAction = 'submit' | 'recreate' | null;
+export type ApprovalAction = 'submit' | 'pending' | 'recreate' | null;
 
 /** True when an enforce-mode approval_required policy holds this spend (monitor mode does not). */
 export function requiresApproval(policyEvaluation: PolicyEvaluationSummary | undefined): boolean {

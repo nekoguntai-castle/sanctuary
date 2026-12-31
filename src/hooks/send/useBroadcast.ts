@@ -5,7 +5,7 @@
  * (query cache refresh and navigation).
  */
 
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import * as bitcoin from 'bitcoinjs-lib';
 import * as transactionsApi from '../../api/transactions';
@@ -335,6 +335,7 @@ export function useBroadcast({
   const { format } = usePriceFreeFormatter();
   const { showSuccess, showWarning } = useErrorHandler();
   const { playEventSound } = useNotificationSound();
+  const activeBroadcastLeaseRef = useRef<SendOperationLease | null>(null);
 
   // Broadcast signed transaction
   const broadcastTransaction = useCallback(async (
@@ -342,6 +343,10 @@ export function useBroadcast({
     rawTxHex?: string,
     overrides?: BroadcastOverrides,
   ): Promise<boolean> => {
+    if (activeBroadcastLeaseRef.current?.isCurrent()) {
+      return false;
+    }
+
     const transaction = overrides?.transaction ?? txData;
     if (!transaction) {
       setError('No transaction to broadcast');
@@ -360,6 +365,7 @@ export function useBroadcast({
       setError('Transaction changed; review it again before broadcasting');
       return false;
     }
+    activeBroadcastLeaseRef.current = lease;
 
     logBroadcastStart(payload);
     logMultisigPsbtSignatures(payload.psbtToUse, payload.isMultisig);
@@ -416,11 +422,13 @@ export function useBroadcast({
       overrides?.onFailure?.(readApiErrorFailure(err));
       return false;
     } finally {
-      // Unlike the success/navigation branches above, this reset must run even when the
-      // lease has been superseded: `isBroadcasting` drives the wizard's spinner and the
-      // Cancel/Back lock (navigationLocked in SendTransactionWizard.tsx), so a lost lease
-      // must still clear it or the wizard wedges with a permanent spinner.
-      setIsBroadcasting(false);
+      // Clear `isBroadcasting` only if this broadcast is still the most recent attempt.
+      // A lost lease without a replacement still clears so navigation never wedges, while
+      // an older superseded attempt settling late never clears a newer broadcast's spinner.
+      if (activeBroadcastLeaseRef.current === lease) {
+        activeBroadcastLeaseRef.current = null;
+        setIsBroadcasting(false);
+      }
     }
   }, [walletId, txData, unsignedPsbt, signedRawTx, state, format, showSuccess, showWarning, playEventSound, navigate, wallet.type, setIsBroadcasting, setError, setApprovalAction, beginBroadcast]);
 

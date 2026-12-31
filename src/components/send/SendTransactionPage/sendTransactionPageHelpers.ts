@@ -158,6 +158,8 @@ export function buildDraftTxData(draftData: DraftTransaction): DraftTransactionD
     inputPaths: draftData.inputPaths,
     decoyOutputs: draftData.decoyOutputs,
     signingContext: draftData.signingContext ?? undefined,
+    draftStatus: draftData.status,
+    approvalStatus: draftData.approvalStatus,
   };
 }
 

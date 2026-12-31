@@ -1,3 +1,4 @@
+import { getAttributedSignerCount } from './reviewStepData';
 import { SigningDeviceRow } from './SigningFlow/SigningDeviceRow';
 import { SigningFlowHeader } from './SigningFlow/SigningFlowHeader';
 import type { SigningFlowProps } from './SigningFlow/types';
@@ -6,6 +7,7 @@ export function SigningFlow({
   devices,
   signedDevices,
   requiredSignatures,
+  isDraftSigned = false,
   unsignedPsbt,
   signingDeviceId,
   uploadingDeviceId,
@@ -18,11 +20,16 @@ export function SigningFlow({
   setQrSigningDevice,
   deviceFileInputRefs,
 }: SigningFlowProps) {
+  const attributedCount = getAttributedSignerCount(signedDevices);
+  const displayedSignedCount = isDraftSigned
+    ? Math.max(attributedCount, requiredSignatures)
+    : attributedCount;
+
   return (
     <div className="space-y-3">
       <SigningFlowHeader
         requiredSignatures={requiredSignatures}
-        signedCount={signedDevices.size}
+        signedCount={displayedSignedCount}
       />
 
       {devices.map(device => (

@@ -144,7 +144,7 @@ export function ReviewStep({
       payjoinOriginalTxData,
       network: wallet.network,
     });
-  }, [state.outputs, state.selectedUTXOs, utxos, spendableUtxos, txData, selectedTotal, totalOutputAmount, estimatedFee, changeAmount, getAddressLabel, payjoinStatus, payjoinOriginalTxData, wallet.network]);
+  }, [state.outputs, state.showCoinControl, state.selectedUTXOs, utxos, spendableUtxos, txData, selectedTotal, totalOutputAmount, estimatedFee, changeAmount, getAddressLabel, payjoinStatus, payjoinOriginalTxData, wallet.network]);
 
   // Transaction type label
   const txTypeLabel = useMemo(() => {
@@ -175,11 +175,12 @@ export function ReviewStep({
     setUploadingDeviceId,
   });
 
-  // Check if we have enough signatures for multi-sig
+  // Check if we have enough signatures for multi-sig (honoring server-verified signed drafts)
   const hasEnoughSignatures = hasEnoughReviewSignatures(
     isMultiSig,
     signedDevices,
-    requiredSignatures
+    requiredSignatures,
+    txData?.draftStatus
   );
 
   // Can broadcast?
@@ -230,6 +231,7 @@ export function ReviewStep({
           devices={devices}
           signedDevices={signedDevices}
           requiredSignatures={requiredSignatures}
+          isDraftSigned={txData?.draftStatus === 'signed'}
           unsignedPsbt={unsignedPsbt}
           signingDeviceId={signingDeviceId}
           uploadingDeviceId={uploadingDeviceId}

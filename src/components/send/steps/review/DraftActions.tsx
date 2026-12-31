@@ -33,7 +33,9 @@ type PrimaryActionProps = Pick<
   DraftActionsProps,
   | 'isMultiSig' | 'isReadyToSign' | 'canBroadcast' | 'txData' | 'signing' | 'broadcasting'
   | 'savingDraft' | 'onSign' | 'onBroadcast' | 'onBroadcastSigned' | 'onSaveDraft'
->;
+> & {
+  approvalBlocked: boolean;
+};
 
 function SubmitForApprovalButton({
   txData,
@@ -59,6 +61,7 @@ function SubmitForApprovalButton({
 function MultiSigPrimaryButton({
   isReadyToSign,
   canBroadcast,
+  approvalBlocked,
   txData,
   signing,
   broadcasting,
@@ -86,7 +89,7 @@ function MultiSigPrimaryButton({
     <Button
       variant="primary"
       onClick={onSign}
-      disabled={!isReadyToSign || !txData || savingDraft}
+      disabled={!isReadyToSign || !txData || savingDraft || approvalBlocked}
       isLoading={signing || broadcasting}
       className="flex-1"
     >
@@ -108,6 +111,7 @@ function MultiSigPrimaryButton({
 function SingleSigPrimaryButton({
   isReadyToSign,
   canBroadcast,
+  approvalBlocked,
   signing,
   broadcasting,
   savingDraft,
@@ -118,7 +122,7 @@ function SingleSigPrimaryButton({
     <Button
       variant="primary"
       onClick={onBroadcast}
-      disabled={!isReadyToSign || savingDraft}
+      disabled={!isReadyToSign || savingDraft || approvalBlocked}
       isLoading={signing || broadcasting}
       className="flex-1"
     >
@@ -142,6 +146,19 @@ function PrimaryAction(props: PrimaryActionProps & { submitForApproval: boolean 
   return props.isMultiSig ? <MultiSigPrimaryButton {...props} /> : <SingleSigPrimaryButton {...props} />;
 }
 
+function getApprovalNoticeMessage(approvalMode: ApprovalAction): string | null {
+  if (approvalMode === 'submit') {
+    return 'A vault policy requires approval before this transaction can be broadcast. Submit it for approval; it can be broadcast once approved.';
+  }
+  if (approvalMode === 'pending') {
+    return 'This transaction is awaiting approval. It can be broadcast once it is approved.';
+  }
+  if (approvalMode === 'recreate') {
+    return 'This draft cannot be broadcast without an approval. Delete the draft and create the transaction again.';
+  }
+  return null;
+}
+
 export function DraftActions({
   isMultiSig,
   isDraftMode,
@@ -160,6 +177,8 @@ export function DraftActions({
   prevStep,
 }: DraftActionsProps) {
   const submitForApproval = approvalMode === 'submit';
+  const approvalBlocked = approvalMode === 'pending' || approvalMode === 'recreate';
+  const approvalNotice = getApprovalNoticeMessage(approvalMode);
   return (
     <>
       {/* Validation Warnings */}
@@ -172,12 +191,11 @@ export function DraftActions({
         </div>
       )}
 
-      {submitForApproval && (
+      {approvalNotice && (
         <div className="flex items-start gap-3 p-4 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800">
           <ShieldCheck className="w-5 h-5 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" />
           <div className="text-sm text-amber-800 dark:text-amber-200">
-            A vault policy requires approval before this transaction can be broadcast.
-            Submit it for approval; it can be broadcast once approved.
+            {approvalNotice}
           </div>
         </div>
       )}
@@ -200,6 +218,7 @@ export function DraftActions({
 
           <PrimaryAction
             submitForApproval={submitForApproval}
+            approvalBlocked={approvalBlocked}
             isMultiSig={isMultiSig}
             isReadyToSign={isReadyToSign}
             canBroadcast={canBroadcast}

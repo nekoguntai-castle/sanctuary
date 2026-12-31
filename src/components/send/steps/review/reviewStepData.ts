@@ -1,5 +1,6 @@
 import * as bitcoin from 'bitcoinjs-lib';
 import * as ecc from '@bitcoinerlab/secp256k1';
+import type { ApprovalStatus, DraftLifecycleStatus } from '@sanctuary/shared/constants/drafts';
 import type { TransactionState } from '../../../../contexts/send/types';
 import type { TransactionData } from '../../../../hooks/send/types';
 import type { AddressLookupResult } from '../../../../api/bitcoin';
@@ -107,34 +108,53 @@ export function getRequiredSignatures(quorum: Wallet['quorum']): number {
 }
 
 /**
- * A client-side estimate from the ids of the devices that signed; the server decides from the
- * PSBT. A multisig quorum counts attributed signers only: an unattributed upload cannot be told
- * apart from a cosigner already counted, so it never adds to the count. A single-sig wallet
- * needs one signature from anywhere, the unattributed marker included.
+ * Count attributed device signatures (excluding the UI-only unattributed upload marker).
+ */
+export function getAttributedSignerCount(signedDevices: Set<string>): number {
+  return signedDevices.size - Number(signedDevices.has(UNATTRIBUTED_SIGNATURE_ID));
+}
+
+/**
+ * True when the server reports an approval status that blocks broadcast.
+ */
+export function isApprovalBlockingBroadcast(approvalStatus: ApprovalStatus | undefined): boolean {
+  return Boolean(
+    approvalStatus && approvalStatus !== 'not_required' && approvalStatus !== 'approved'
+  );
+}
+
+/**
+ * Whether Review has enough signatures to offer Broadcast.
+ * Trusts server-derived `draftStatus === 'signed'` for resumed drafts (even when
+ * partial signatures on a multisig PSBT are unattributed to device rows); otherwise
+ * falls back to attributed client-side signer count for multisig and any signer for single-sig.
  */
 export function hasEnoughReviewSignatures(
   isMultiSig: boolean,
   signedDevices: Set<string>,
-  requiredSignatures: number
+  requiredSignatures: number,
+  draftStatus?: DraftLifecycleStatus
 ): boolean {
+  if (draftStatus === 'signed') return true;
   if (!isMultiSig) return signedDevices.size > 0;
-  const attributed = signedDevices.size - Number(signedDevices.has(UNATTRIBUTED_SIGNATURE_ID));
-  return attributed >= requiredSignatures;
+  return getAttributedSignerCount(signedDevices) >= requiredSignatures;
 }
 
 export function canBroadcastReviewTransaction(
   txData: TransactionData | null | undefined,
   hasEnoughSignatures: boolean
 ): boolean {
-  return Boolean(txData && hasEnoughSignatures);
+  if (!txData || !hasEnoughSignatures) return false;
+  return !isApprovalBlockingBroadcast(txData.approvalStatus);
 }
 
 function getInputUtxos(
+  showCoinControl: boolean,
   selectedUtxoIds: Set<string>,
   utxos: UTXO[],
   spendableUtxos: UTXO[]
 ): UTXO[] {
-  if (selectedUtxoIds.size === 0) return spendableUtxos;
+  if (!showCoinControl || selectedUtxoIds.size === 0) return spendableUtxos;
   return utxos.filter(utxo => selectedUtxoIds.has(`${utxo.txid}:${utxo.vout}`));
 }
 
@@ -184,7 +204,7 @@ function buildReviewInputs(
     return txData.utxos.map(input => buildTxDataInput(input, utxos, getAddressLabel));
   }
 
-  return getInputUtxos(state.selectedUTXOs, utxos, spendableUtxos)
+  return getInputUtxos(state.showCoinControl, state.selectedUTXOs, utxos, spendableUtxos)
     .map(utxo => buildUtxoInput(utxo, getAddressLabel));
 }
 
@@ -352,6 +372,10 @@ export function getReviewApprovalMode(
   isDraftMode: boolean
 ): ApprovalAction {
   if (approvalAction) return approvalAction;
+  if (txData?.approvalStatus === 'pending') return 'pending';
+  if (txData?.approvalStatus === 'rejected' || txData?.approvalStatus === 'expired') {
+    return 'recreate';
+  }
   const proactive = requiresApproval(txData?.policyEvaluation) && !draftId && !isDraftMode;
   return proactive ? 'submit' : null;
 }
