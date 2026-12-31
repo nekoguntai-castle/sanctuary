@@ -10,6 +10,7 @@ const QUEUE_PREFIX = 'sanctuary:worker';
 
 describeWithRedis('webhook notification retained-job recovery', () => {
   let dispatcherShutdown: (() => Promise<void>) | undefined;
+  let dispatcherReset: (() => void) | undefined;
   let queue: Queue | undefined;
   let redis: Redis | undefined;
   let worker: Worker | undefined;
@@ -30,6 +31,7 @@ describeWithRedis('webhook notification retained-job recovery', () => {
     await job?.remove().catch(() => undefined);
     await queue?.close();
     await dispatcherShutdown?.();
+    dispatcherReset?.();
     await redis?.quit();
   });
 
@@ -40,6 +42,7 @@ describeWithRedis('webhook notification retained-job recovery', () => {
       const connection = toBullConnection(redis);
       const dispatcher = await import('../../../src/infrastructure/notificationDispatcher');
       dispatcherShutdown = dispatcher.shutdownNotificationDispatcher;
+      dispatcherReset = dispatcher.resetNotificationDispatcherForTests;
 
       queue = new Queue(QUEUE_NAME, { connection, prefix: QUEUE_PREFIX });
       const deliveryId = `retained-${terminalState}-${randomUUID()}`;

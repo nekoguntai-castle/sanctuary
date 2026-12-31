@@ -251,45 +251,53 @@ log.info('Worker-owned architecture: in-process maintenance fallback disabled');
 const startupAbortController = new AbortController();
 const isStartupAborted = () => startupAbortController.signal.aborted;
 
+class StartupAbortedError extends Error {}
+
+async function runStartupStep<T>(step: () => Promise<T>): Promise<T> {
+  if (isStartupAborted()) throw new StartupAbortedError();
+  const result = await step();
+  if (isStartupAborted()) throw new StartupAbortedError();
+  return result;
+}
+
+async function runEncryptionKeyValidation(): Promise<void> {
+  try {
+    await validateEncryptionKey();
+  } catch (error) {
+    log.error('FATAL: Missing required environment variable', {
+      error: getErrorMessage(error),
+      hint: 'Please set ENCRYPTION_KEY in your .env file (at least 32 characters)',
+    });
+    exitNow(1);
+  }
+}
+
 // Run database connection and migrations before starting server
 (async () => {
   try {
     const startupTimer = Date.now();
 
     // Derive encryption key using async scrypt (avoids blocking event loop)
-    try {
-      await validateEncryptionKey();
-    } catch (error) {
-      log.error('FATAL: Missing required environment variable', {
-        error: getErrorMessage(error),
-        hint: 'Please set ENCRYPTION_KEY in your .env file (at least 32 characters)',
-      });
-      exitNow(1);
-    }
-    if (isStartupAborted()) return;
+    await runStartupStep(runEncryptionKeyValidation);
 
     // Wait for OpenTelemetry initialization (if enabled)
-    await otelPromise;
-    if (isStartupAborted()) return;
+    await runStartupStep(() => otelPromise);
 
     // Connect to database with retry logic (required first)
-    await connectWithRetry();
-    if (isStartupAborted()) return;
+    await runStartupStep(connectWithRetry);
 
     // Refuse to serve a database that was encrypted under a different
     // ENCRYPTION_KEY/ENCRYPTION_SALT (stores the check value on first boot).
-    await verifyEncryptionKeyBinding();
-    if (isStartupAborted()) return;
+    await runStartupStep(verifyEncryptionKeyBinding);
 
     // Phase 1: Initialize services that only need database (parallel)
     log.info('Initializing core services...');
-    await Promise.all([
+    await runStartupStep(() => Promise.all([
       // These run in parallel - no interdependencies
       startDatabaseHealthCheck(),
       (async () => { metricsService.initialize(); })(),
       initializeRedis(), // Redis init
-    ]);
-    if (isStartupAborted()) return;
+    ]));
     initializeDistributedLock('redis-required');
     initializeNotificationTelemetry('api');
 
@@ -305,31 +313,27 @@ const isStartupAborted = () => startupAbortController.signal.aborted;
 
     log.info('Worker-owned architecture: skipping local job queue initialization');
 
-    await Promise.all(redisDependentTasks);
-    if (isStartupAborted()) return;
+    await runStartupStep(() => Promise.all(redisDependentTasks));
 
     // Phase 3: Schedule jobs + initialize remaining services (parallel)
     log.info('Scheduling jobs and finalizing services...');
-    await Promise.all([
+    await runStartupStep(() => Promise.all([
       i18nService.initialize(),
       featureFlagService.initialize(),
       // One query, never throws: tells the operator about stored settings
       // that fail validation and are therefore not read as stored.
       warnInvalidStoredSettings(),
-    ]);
-    if (isStartupAborted()) return;
+    ]));
 
     log.info(`Service initialization completed in ${Date.now() - startupTimer}ms`);
 
     // Warm caches after all services are initialized (reduces cold-start latency)
     // This runs before server starts accepting requests
-    await warmCaches();
-    if (isStartupAborted()) return;
+    await runStartupStep(warmCaches);
 
     // Start background services before accepting requests so health reflects
     // the real startup state and critical dependencies fail before bind.
-    const startupResults = await startRegisteredServices();
-    if (isStartupAborted()) return;
+    const startupResults = await runStartupStep(startRegisteredServices);
     const startupStatus = getStartupStatus();
 
     for (const result of startupResults) {
@@ -374,7 +378,7 @@ const isStartupAborted = () => startupAbortController.signal.aborted;
 
     });
   } catch (error) {
-    if (isStartupAborted()) return;
+    if (error instanceof StartupAbortedError || isStartupAborted()) return;
     log.error('Failed to start server', {
       error: getErrorMessage(error),
     });
