@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as authApi from "../../../src/api/auth";
@@ -35,8 +35,15 @@ vi.mock("../../../src/api/auth", () => ({
   updatePreferences: vi.fn(),
 }));
 
+const terminalLogoutListeners = vi.hoisted(() => new Set<() => void>());
+
 vi.mock("../../../src/api/refresh", () => ({
-  onTerminalLogout: () => () => {},
+  onTerminalLogout: (listener: () => void) => {
+    terminalLogoutListeners.add(listener);
+    return () => {
+      terminalLogoutListeners.delete(listener);
+    };
+  },
   triggerLogout: vi.fn(),
   onPeerLogin: () => () => {},
   announceLogin: vi.fn(),
@@ -203,6 +210,64 @@ describe("CurrencyContext - Currency settings", () => {
     });
     await waitFor(() => {
       expect(screen.getByTestId("fiat-currency")).toHaveTextContent("EUR");
+    });
+  });
+
+  it("resets local fallback preferences on terminal logout and session end", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    vi.mocked(authApi.getCurrentUser).mockResolvedValue(null as any);
+
+    renderWithProviders(<TestConsumer />);
+
+    await user.click(screen.getByTestId("set-eur"));
+    await user.click(screen.getByTestId("toggle-fiat"));
+    expect(screen.getByTestId("fiat-currency")).toHaveTextContent("EUR");
+    expect(screen.getByTestId("show-fiat")).toHaveTextContent("true");
+
+    // Simulate terminal logout listener firing
+    act(() => {
+      for (const listener of terminalLogoutListeners) {
+        listener();
+      }
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("fiat-currency")).toHaveTextContent("USD");
+      expect(screen.getByTestId("show-fiat")).toHaveTextContent("false");
+    });
+  });
+
+  it("resets local fallback preferences when authenticated user logs out to null", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    vi.mocked(authApi.getCurrentUser).mockResolvedValue({
+      ...authenticatedUser,
+      preferences: undefined,
+    } as any);
+    vi.mocked(authApi.logout).mockResolvedValue({ confirmed: true } as any);
+
+    function LogoutButton() {
+      const { logout } = useUser();
+      return (
+        <button data-testid="logout-btn" onClick={() => void logout()}>
+          Logout
+        </button>
+      );
+    }
+
+    renderWithProviders(
+      <>
+        <TestConsumer />
+        <LogoutButton />
+        <AuthStateMarker />
+      </>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-user-id")).toHaveTextContent("user-1");
+    });
+    await user.click(screen.getByTestId("logout-btn"));
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-user-id")).toHaveTextContent("none");
+      expect(screen.getByTestId("fiat-currency")).toHaveTextContent("USD");
     });
   });
 });

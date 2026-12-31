@@ -20,6 +20,7 @@ const mockState = vi.hoisted(() => {
     listeners,
     on,
     off,
+    connected: true,
     subscribeBatch: vi.fn(),
     unsubscribeBatch: vi.fn(),
     invalidateQueries: vi.fn(),
@@ -30,10 +31,14 @@ const mockState = vi.hoisted(() => {
 
 vi.mock('../../../src/hooks/websocket/useWebSocket', () => ({
   useWebSocket: () => ({
-    connected: true,
+    connected: mockState.connected,
     subscribeBatch: mockState.subscribeBatch,
     unsubscribeBatch: mockState.unsubscribeBatch,
   }),
+}));
+
+vi.mock('../../../src/api/refresh', () => ({
+  onRefreshComplete: () => () => {},
 }));
 
 vi.mock('../../../src/services/websocket', () => ({
@@ -247,5 +252,15 @@ describe('useWebSocketQueryInvalidation branch coverage', () => {
     expect(updater?.([equalWallet])[0]).toBe(equalWallet);
     const newerWallet = { ...staleWallet, syncStateVersion: 13 };
     expect(updater?.([newerWallet])[0]).toBe(newerWallet);
+  });
+
+  it('skips reconnect invalidation safely when queryClient is unavailable', () => {
+    mockState.connected = false;
+    mockState.queryClientValue = null;
+    const { rerender } = renderHook(() => useWebSocketQueryInvalidation());
+
+    mockState.connected = true;
+    rerender();
+    expect(mockState.invalidateQueries).not.toHaveBeenCalled();
   });
 });

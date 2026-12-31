@@ -11,6 +11,7 @@ import {
 } from "../../app/consoleTransactionNavigation";
 import { formatApiTransaction } from "../WalletDetail/mappers";
 import type { Transaction, Wallet } from "../../types";
+import { safeJsonParse } from "../../utils/safeJson";
 import {
   dedupeConsoleTransactions,
   getConsoleTransactionParams,
@@ -46,13 +47,21 @@ export interface ConsoleResultsViewModel {
 
 const EMPTY_TRANSACTIONS: Transaction[] = [];
 
+function parseConsoleQueryFromSearch(search: string): unknown {
+  const encoded = new URLSearchParams(search).get("query");
+  if (!encoded) return undefined;
+  const parsed = safeJsonParse(encoded);
+  return parsed.success ? parsed.data : undefined;
+}
+
 export function useConsoleResultsViewModel(): ConsoleResultsViewModel {
   const location = useLocation();
   const navigate = useNavigate();
   const { format } = usePriceFreeFormatter();
   const { data: wallets = [], isLoading: walletsLoading } = useWallets();
   const routeState = location.state as ConsoleResultsRouteState | null;
-  const rawConsoleQuery = routeState?.consoleTransactionQuery;
+  const rawConsoleQuery =
+    routeState?.consoleTransactionQuery ?? parseConsoleQueryFromSearch(location.search);
 
   const walletIds = useMemo(
     () => new Set(wallets.map((wallet) => wallet.id)),

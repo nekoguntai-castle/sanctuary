@@ -6,28 +6,30 @@ interface FeatureFlagGroupProps {
   categoryFlags: FeatureFlagInfo[];
   onReset: (flag: FeatureFlagInfo) => void;
   onToggle: (flag: FeatureFlagInfo) => void;
-  resettingKey: string | null;
+  resettingKeys: ReadonlySet<string>;
   saveSuccess: string | null;
   title: string;
-  togglingKey: string | null;
+  togglingKeys: ReadonlySet<string>;
 }
 
 function FeatureFlagRow({
   flag,
   onReset,
   onToggle,
-  resettingKey,
+  resettingKeys,
   saveSuccess,
-  togglingKey,
+  togglingKeys,
 }: {
   flag: FeatureFlagInfo;
   onReset: (flag: FeatureFlagInfo) => void;
   onToggle: (flag: FeatureFlagInfo) => void;
-  resettingKey: string | null;
+  resettingKeys: ReadonlySet<string>;
   saveSuccess: string | null;
-  togglingKey: string | null;
+  togglingKeys: ReadonlySet<string>;
 }) {
-  const isBusy = resettingKey === flag.key || togglingKey === flag.key;
+  const isResetting = resettingKeys.has(flag.key);
+  const isToggling = togglingKeys.has(flag.key);
+  const isBusy = isResetting || isToggling;
 
   return (
     <div className="p-4">
@@ -62,7 +64,7 @@ function FeatureFlagRow({
             className="p-1.5 rounded-lg text-sanctuary-400 hover:text-sanctuary-600 dark:hover:text-sanctuary-300 hover:bg-sanctuary-100 dark:hover:bg-sanctuary-800 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             title="Reset to environment default"
           >
-            <RotateCcw className={`w-3.5 h-3.5 ${resettingKey === flag.key ? 'animate-spin' : ''}`} />
+            <RotateCcw className={`w-3.5 h-3.5 ${isResetting ? 'animate-spin' : ''}`} />
           </button>
 
           <Toggle
@@ -89,10 +91,10 @@ export function FeatureFlagGroup({
   categoryFlags,
   onReset,
   onToggle,
-  resettingKey,
+  resettingKeys,
   saveSuccess,
   title,
-  togglingKey,
+  togglingKeys,
 }: FeatureFlagGroupProps) {
   return (
     <div className="surface-elevated rounded-xl border border-sanctuary-200 dark:border-sanctuary-800 overflow-hidden">
@@ -109,9 +111,9 @@ export function FeatureFlagGroup({
             flag={flag}
             onReset={onReset}
             onToggle={onToggle}
-            resettingKey={resettingKey}
+            resettingKeys={resettingKeys}
             saveSuccess={saveSuccess}
-            togglingKey={togglingKey}
+            togglingKeys={togglingKeys}
           />
         ))}
       </div>

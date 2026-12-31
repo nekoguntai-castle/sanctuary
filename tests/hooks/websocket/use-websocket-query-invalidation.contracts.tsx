@@ -11,9 +11,11 @@ import {
   mockOffConnectionChange,
   mockOn,
   mockOnConnectionChange,
+  mockRecoverAfterAuthRefresh,
   mockSetQueryData,
   mockSubscribeBatch,
   mockUnsubscribeBatch,
+  refreshCompleteCallbacks,
 } from './useWebSocketTestHarness';
 import {
   useWebSocketQueryInvalidation,
@@ -22,6 +24,7 @@ import {
   walletActivityKeys,
   walletKeys,
 } from '../../../src/hooks/queries/useWallets';
+import { bitcoinKeys } from '../../../src/hooks/queries/useBitcoin';
 
 function resetUseWebSocketQueryInvalidationHarness(): void {
   vi.clearAllMocks();
@@ -134,6 +137,12 @@ function registerGlobalChannelSubscriptionTests(): void {
         ]);
       });
       expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: ['wallets'] });
+      expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: walletActivityKeys.pendingTransactions.all });
+      expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: walletActivityKeys.recentTransactions.all });
+      expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: walletActivityKeys.activitySummary.all });
+      expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: walletActivityKeys.balanceHistory.all });
+      expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: walletActivityKeys.walletSparklines.all });
+      expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: bitcoinKeys.all });
 
       act(() => {
         mockIsConnected.mockReturnValue(false);
@@ -147,8 +156,13 @@ function registerGlobalChannelSubscriptionTests(): void {
       });
 
       await waitFor(() => {
-        expect(mockInvalidateQueries).toHaveBeenCalledTimes(2);
+        expect(mockInvalidateQueries).toHaveBeenCalledTimes(14);
       });
+
+      act(() => {
+        refreshCompleteCallbacks.forEach(cb => cb());
+      });
+      expect(mockRecoverAfterAuthRefresh).toHaveBeenCalledTimes(1);
     });
   });
 }

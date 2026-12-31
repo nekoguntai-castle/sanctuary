@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import * as adminApi from '../../api/admin';
 import type { AdminGroup, AdminUser } from '../../api/admin';
 import { useErrorHandler } from '../../hooks/useErrorHandler';
+import { useLatestRequest } from '../../hooks/useLatestRequest';
 import { useLoadingState } from '../../hooks/useLoadingState';
 import { createLogger } from '../../utils/logger';
 
@@ -29,6 +30,9 @@ export const useUsersGroupsController = () => {
   const [editingGroup, setEditingGroup] = useState<AdminGroup | null>(null);
   const [newGroup, setNewGroup] = useState('');
   const isCreatingGroupRef = useRef(false);
+  const createUserOwner = useLatestRequest();
+  const editUserOwner = useLatestRequest();
+  const editGroupOwner = useLatestRequest();
 
   const { loading, error: loadError, execute: runLoad } = useLoadingState({ initialLoading: true });
   const {
@@ -69,51 +73,63 @@ export const useUsersGroupsController = () => {
   }, [loadData]);
 
   const openCreateUser = useCallback(() => {
+    createUserOwner.invalidate();
     setCreateUserInstanceKey((key) => key + 1);
     setShowCreateUser(true);
     clearCreateUserError();
-  }, [clearCreateUserError]);
+  }, [clearCreateUserError, createUserOwner]);
 
   const closeCreateUser = useCallback(() => {
+    createUserOwner.invalidate();
     setShowCreateUser(false);
-  }, []);
+  }, [createUserOwner]);
 
   const handleCreateUser = useCallback(
     async (data: UserFormData) => {
       if (!data.username.trim() || !data.password.trim() || !data.email.trim()) return;
+      const token = createUserOwner.begin();
 
       const result = await runCreateUser(async () => {
-        await adminApi.createUser({
-          username: data.username.trim(),
-          password: data.password,
-          email: data.email.trim(),
-          isAdmin: data.isAdmin,
-        });
+        try {
+          await adminApi.createUser({
+            username: data.username.trim(),
+            password: data.password,
+            email: data.email.trim(),
+            isAdmin: data.isAdmin,
+          });
+        } catch (err) {
+          if (!createUserOwner.isCurrent(token)) return;
+          throw err;
+        }
       });
 
-      if (result !== null) {
+      if (result !== null && createUserOwner.isCurrent(token)) {
         setShowCreateUser(false);
         loadData();
       }
     },
-    [loadData, runCreateUser]
+    [createUserOwner, loadData, runCreateUser]
   );
 
   const handleEditUser = useCallback(
     (user: AdminUser) => {
+      editUserOwner.invalidate();
       setEditingUser(user);
       clearEditUserError();
     },
-    [clearEditUserError]
+    [clearEditUserError, editUserOwner]
   );
 
   const closeEditUser = useCallback(() => {
+    editUserOwner.invalidate();
     setEditingUser(null);
-  }, []);
+  }, [editUserOwner]);
 
   const handleUpdateUser = useCallback(
     async (data: UserFormData) => {
       if (!editingUser) return;
+      const targetUserId = editingUser.id;
+      const token = editUserOwner.begin();
 
       const updateData: adminApi.UpdateUserRequest = {};
 
@@ -131,15 +147,20 @@ export const useUsersGroupsController = () => {
       }
 
       const result = await runUpdateUser(async () => {
-        await adminApi.updateUser(editingUser.id, updateData);
+        try {
+          await adminApi.updateUser(targetUserId, updateData);
+        } catch (err) {
+          if (!editUserOwner.isCurrent(token)) return;
+          throw err;
+        }
       });
 
-      if (result !== null) {
+      if (result !== null && editUserOwner.isCurrent(token)) {
         setEditingUser(null);
         loadData();
       }
     },
-    [editingUser, loadData, runUpdateUser]
+    [editUserOwner, editingUser, loadData, runUpdateUser]
   );
 
   const handleDeleteUser = useCallback(
@@ -179,33 +200,42 @@ export const useUsersGroupsController = () => {
 
   const handleEditGroup = useCallback(
     (group: AdminGroup) => {
+      editGroupOwner.invalidate();
       setEditingGroup(group);
       clearEditGroupError();
     },
-    [clearEditGroupError]
+    [clearEditGroupError, editGroupOwner]
   );
 
   const closeEditGroup = useCallback(() => {
+    editGroupOwner.invalidate();
     setEditingGroup(null);
-  }, []);
+  }, [editGroupOwner]);
 
   const handleUpdateGroup = useCallback(
     async (data: GroupFormData) => {
       if (!editingGroup) return;
+      const targetGroupId = editingGroup.id;
+      const token = editGroupOwner.begin();
 
       const result = await runUpdateGroup(async () => {
-        await adminApi.updateGroup(editingGroup.id, {
-          name: data.name,
-          memberIds: data.memberIds,
-        });
+        try {
+          await adminApi.updateGroup(targetGroupId, {
+            name: data.name,
+            memberIds: data.memberIds,
+          });
+        } catch (err) {
+          if (!editGroupOwner.isCurrent(token)) return;
+          throw err;
+        }
       });
 
-      if (result !== null) {
+      if (result !== null && editGroupOwner.isCurrent(token)) {
         setEditingGroup(null);
         loadData();
       }
     },
-    [editingGroup, loadData, runUpdateGroup]
+    [editGroupOwner, editingGroup, loadData, runUpdateGroup]
   );
 
   const handleDeleteGroup = useCallback(

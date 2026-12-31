@@ -26,10 +26,13 @@ export function FeatureFlags() {
   const [flags, setFlags] = useState<FeatureFlagInfo[]>([]);
   const [auditLog, setAuditLog] = useState<FeatureFlagAuditEntry[]>([]);
   const [showAuditLog, setShowAuditLog] = useState(false);
-  const [togglingKey, setTogglingKey] = useState<string | null>(null);
-  const [resettingKey, setResettingKey] = useState<string | null>(null);
+  const [togglingKeys, setTogglingKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [resettingKeys, setResettingKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
   const successTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showAuditLogRef = useRef(showAuditLog);
+  showAuditLogRef.current = showAuditLog;
+  const busyKeysRef = useRef<Set<string>>(new Set());
 
   const { loading, error: loadError, execute: runLoad } = useLoadingState({ initialLoading: true });
   const { loading: isLoadingAudit, execute: runLoadAudit } = useLoadingState();
@@ -58,32 +61,51 @@ export function FeatureFlags() {
     successTimeoutRef.current = setTimeout(() => setSaveSuccess(null), 3000);
   };
 
+  const refreshAuditLog = async () => {
+    await runLoadAudit(async () => {
+      const result = await adminApi.getFeatureFlagAuditLog(undefined, 50);
+      setAuditLog(result.entries);
+    });
+  };
+
   const handleFlagAction = async (
     flag: FeatureFlagInfo,
     action: () => Promise<FeatureFlagInfo>,
-    setBusy: (key: string | null) => void,
+    setBusyKeys: React.Dispatch<React.SetStateAction<ReadonlySet<string>>>,
   ) => {
-    setBusy(flag.key);
+    if (busyKeysRef.current.has(flag.key)) return;
+    busyKeysRef.current.add(flag.key);
+    setBusyKeys((prev) => new Set(prev).add(flag.key));
     clearError();
 
-    const result = await runAction(async () => {
-      const updated = await action();
-      setFlags(prev => prev.map(f => f.key === flag.key ? { ...f, ...updated } : f));
-      invalidateCapabilityStatus(flag.key);
-    });
+    try {
+      const result = await runAction(async () => {
+        const updated = await action();
+        setFlags(prev => prev.map(f => f.key === flag.key ? { ...f, ...updated } : f));
+        invalidateCapabilityStatus(flag.key);
+      });
 
-    if (result !== null) {
-      showSuccessMessage(flag.key);
+      if (result !== null) {
+        showSuccessMessage(flag.key);
+        if (showAuditLogRef.current) {
+          await refreshAuditLog();
+        }
+      }
+    } finally {
+      busyKeysRef.current.delete(flag.key);
+      setBusyKeys((prev) => {
+        const next = new Set(prev);
+        next.delete(flag.key);
+        return next;
+      });
     }
-
-    setBusy(null);
   };
 
   const handleToggle = (flag: FeatureFlagInfo) =>
-    handleFlagAction(flag, () => adminApi.updateFeatureFlag(flag.key, !flag.enabled), setTogglingKey);
+    handleFlagAction(flag, () => adminApi.updateFeatureFlag(flag.key, !flag.enabled), setTogglingKeys);
 
   const handleReset = (flag: FeatureFlagInfo) =>
-    handleFlagAction(flag, () => adminApi.resetFeatureFlag(flag.key), setResettingKey);
+    handleFlagAction(flag, () => adminApi.resetFeatureFlag(flag.key), setResettingKeys);
 
   const handleToggleAuditLog = async () => {
     if (showAuditLog) {
@@ -92,10 +114,7 @@ export function FeatureFlags() {
     }
 
     setShowAuditLog(true);
-    await runLoadAudit(async () => {
-      const result = await adminApi.getFeatureFlagAuditLog(undefined, 50);
-      setAuditLog(result.entries);
-    });
+    await refreshAuditLog();
   };
 
   // Group flags by category (must be before early returns to satisfy rules of hooks)
@@ -144,10 +163,10 @@ export function FeatureFlags() {
           categoryFlags={categoryFlags}
           onReset={handleReset}
           onToggle={handleToggle}
-          resettingKey={resettingKey}
+          resettingKeys={resettingKeys}
           saveSuccess={saveSuccess}
           title={CATEGORY_LABELS[category] || category}
-          togglingKey={togglingKey}
+          togglingKeys={togglingKeys}
         />
       ))}
 

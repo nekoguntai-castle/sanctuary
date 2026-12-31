@@ -1,5 +1,5 @@
 import type { ChangeEvent } from 'react';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   createPsbtDecoder,
   feedDecoderPart,
@@ -44,6 +44,17 @@ export function useQRSigningModalController({ onClose, onSignedPsbt }: Controlle
   // Refs (not state) so frames delivered before a re-render still see the guard.
   const inFlightRef = useRef(false);
   const lastRejectedPsbtRef = useRef<string | null>(null);
+  const submissionGenerationRef = useRef(0);
+
+  useEffect(() => () => {
+    submissionGenerationRef.current += 1;
+  }, []);
+
+  const captureSubmissionGeneration = useCallback(() => submissionGenerationRef.current, []);
+  const isSubmissionCurrent = useCallback(
+    (generation: number) => submissionGenerationRef.current === generation,
+    [],
+  );
 
   // A completed bc-ur decoder ignores further parts, so a rejected or undecodable
   // submission needs a fresh decoder for the next scan to be decoded at all.
@@ -72,6 +83,7 @@ export function useQRSigningModalController({ onClose, onSignedPsbt }: Controlle
   }, [resetDecoder]);
 
   const resetScanner = useCallback(() => {
+    submissionGenerationRef.current += 1;
     resetDecoder();
     inFlightRef.current = false;
     lastRejectedPsbtRef.current = null;
@@ -120,6 +132,8 @@ export function useQRSigningModalController({ onClose, onSignedPsbt }: Controlle
         setScanError,
         onSubmitStart,
         onSubmitFailed,
+        captureSubmissionGeneration,
+        isSubmissionCurrent,
         isRejectedRepeat,
       });
       return;
@@ -135,10 +149,22 @@ export function useQRSigningModalController({ onClose, onSignedPsbt }: Controlle
       setScanError,
       onSubmitStart,
       onSubmitFailed,
+      captureSubmissionGeneration,
+      isSubmissionCurrent,
       isRejectedRepeat,
       resetDecoder,
     });
-  }, [handleClose, onSignedPsbt, processing, onSubmitStart, onSubmitFailed, isRejectedRepeat, resetDecoder]);
+  }, [
+    captureSubmissionGeneration,
+    handleClose,
+    isRejectedRepeat,
+    isSubmissionCurrent,
+    onSignedPsbt,
+    onSubmitFailed,
+    onSubmitStart,
+    processing,
+    resetDecoder,
+  ]);
 
   const handleCameraError = useCallback((error: unknown) => {
     log.error('Camera error', { error });
@@ -158,9 +184,11 @@ export function useQRSigningModalController({ onClose, onSignedPsbt }: Controlle
       setScanError,
       onSubmitStart,
       onSubmitFailed,
+      captureSubmissionGeneration,
+      isSubmissionCurrent,
     });
     event.target.value = '';
-  }, [handleClose, onSignedPsbt, onSubmitStart, onSubmitFailed]);
+  }, [captureSubmissionGeneration, handleClose, isSubmissionCurrent, onSignedPsbt, onSubmitStart, onSubmitFailed]);
 
   return {
     step,
@@ -277,18 +305,32 @@ type FinishSignedPsbtOptions = {
   setScanError: (error: string) => void;
   onSubmitStart: () => void;
   onSubmitFailed: (rejectedPsbt: string) => void;
+  captureSubmissionGeneration: () => number;
+  isSubmissionCurrent: (generation: number) => boolean;
 };
 
 async function finishSignedPsbt(
   signedPsbt: string,
-  { onSignedPsbt, handleClose, setProcessing, setScanError, onSubmitStart, onSubmitFailed }: FinishSignedPsbtOptions,
+  {
+    onSignedPsbt,
+    handleClose,
+    setProcessing,
+    setScanError,
+    onSubmitStart,
+    onSubmitFailed,
+    captureSubmissionGeneration,
+    isSubmissionCurrent,
+  }: FinishSignedPsbtOptions,
 ): Promise<void> {
+  const generation = captureSubmissionGeneration();
   setProcessing(true);
   onSubmitStart();
   try {
     await onSignedPsbt(signedPsbt);
+    if (!isSubmissionCurrent(generation)) return;
     handleClose();
   } catch (error) {
+    if (!isSubmissionCurrent(generation)) return;
     log.error('Failed to process signed PSBT', { error });
     onSubmitFailed(signedPsbt);
     setScanError(error instanceof Error ? error.message : 'Failed to process signed PSBT');

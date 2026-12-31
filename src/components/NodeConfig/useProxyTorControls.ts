@@ -1,5 +1,5 @@
 import type { Dispatch, SetStateAction } from 'react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { NodeConfig as NodeConfigType } from '../../types';
 import * as adminApi from '../../api/admin';
 import { createLogger } from '../../utils/logger';
@@ -29,6 +29,24 @@ export function useProxyTorControls({
   const [proxyTestMessage, setProxyTestMessage] = useState('');
   const [isTorContainerLoading, setIsTorContainerLoading] = useState(false);
   const [torContainerMessage, setTorContainerMessage] = useState('');
+  const mountedRef = useRef(true);
+  const proxyResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const torRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (proxyResetTimerRef.current) {
+        clearTimeout(proxyResetTimerRef.current);
+        proxyResetTimerRef.current = null;
+      }
+      if (torRefreshTimerRef.current) {
+        clearTimeout(torRefreshTimerRef.current);
+        torRefreshTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const handleTestProxy = async () => {
     if (!nodeConfig?.proxyHost || !nodeConfig?.proxyPort) return;
@@ -44,15 +62,21 @@ export function useProxyTorControls({
         username: nodeConfig.proxyUsername ?? undefined,
         password: nodeConfig.proxyPassword ?? undefined,
       });
+      if (!mountedRef.current) return;
       setProxyTestStatus(result.success ? 'success' : 'error');
       setProxyTestMessage(result.message || (result.success ? 'Proxy connection successful' : 'Proxy connection failed'));
     } catch (error) {
+      if (!mountedRef.current) return;
       log.error('Proxy test error', { error });
       setProxyTestStatus('error');
       setProxyTestMessage(extractErrorMessage(error, 'Failed to test proxy'));
     }
 
-    setTimeout(() => {
+    if (proxyResetTimerRef.current) {
+      clearTimeout(proxyResetTimerRef.current);
+    }
+    proxyResetTimerRef.current = setTimeout(() => {
+      proxyResetTimerRef.current = null;
       setProxyTestStatus('idle');
       setProxyTestMessage('');
     }, 10000);
@@ -94,10 +118,16 @@ export function useProxyTorControls({
       log.error('Tor container toggle error', { error });
       setTorContainerMessage(extractErrorMessage(error, 'Failed to toggle Tor container'));
     } finally {
-      setIsTorContainerLoading(false);
-      setTimeout(() => {
-        void refreshTorContainerStatus(setTorContainerStatus);
-      }, 2000);
+      if (mountedRef.current) {
+        setIsTorContainerLoading(false);
+        if (torRefreshTimerRef.current) {
+          clearTimeout(torRefreshTimerRef.current);
+        }
+        torRefreshTimerRef.current = setTimeout(() => {
+          torRefreshTimerRef.current = null;
+          void refreshTorContainerStatus(setTorContainerStatus);
+        }, 2000);
+      }
     }
   };
 
@@ -180,7 +210,23 @@ async function stopTorContainer({
   setTorContainerMessage('Tor stopped. Re-enabling will take 10-30s to bootstrap.');
   setTorContainerStatus({ ...torContainerStatus, running: false, status: 'exited' });
   if (nodeConfig?.proxyHost === 'tor') {
-    setNodeConfig(prev => prev ? { ...prev, proxyEnabled: false, proxyHost: undefined, proxyPort: undefined } : prev);
+    const nextConfig: NodeConfigType = {
+      ...nodeConfig,
+      proxyEnabled: false,
+      proxyHost: undefined,
+      proxyPort: undefined,
+    };
+    setNodeConfig(nextConfig);
+    await persistDisabledTorProxy(nextConfig);
+  }
+}
+
+async function persistDisabledTorProxy(nextConfig: NodeConfigType): Promise<void> {
+  try {
+    await adminApi.updateNodeConfig(nextConfig);
+  } catch (error) {
+    log.warn('Failed to persist disabled Tor proxy configuration', { error });
+    return;
   }
 }
 

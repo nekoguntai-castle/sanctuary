@@ -43,7 +43,9 @@ export function WalletWebhooks({ walletId, userRole }: WalletWebhooksProps) {
     setDeliveryState({});
     setSecretUpdates({});
     setHeaderUpdates({});
+    setForm(defaultForm());
     setBusyAction(null);
+    setError(null);
     setNotice(null);
     setSaving(false);
   }, [walletId]);
@@ -90,6 +92,7 @@ export function WalletWebhooks({ walletId, userRole }: WalletWebhooksProps) {
     setNotice(null);
     try {
       await walletsApi.createWalletWebhook(walletId, buildWebhookInput(form));
+      if (!ownership.isRouteOwner(token)) return;
       setForm(defaultForm());
       setNotice('Webhook endpoint added');
       await loadWebhooks(token);
@@ -128,9 +131,9 @@ export function WalletWebhooks({ walletId, userRole }: WalletWebhooksProps) {
   async function testWebhook(webhook: WalletWebhookEndpoint) {
     /* v8 ignore next -- non-owners are never rendered the test control */
     if (!canManage) return;
-    await runEndpointAction(`test:${webhook.id}`, 'Failed to test webhook', async () => {
+    await runEndpointAction(`test:${webhook.id}`, 'Failed to test webhook', async (token) => {
       const result = await walletsApi.testWalletWebhook(walletId, webhook.id);
-      setNotice(result.message);
+      if (ownership.isRouteOwner(token)) setNotice(result.message);
     });
   }
 

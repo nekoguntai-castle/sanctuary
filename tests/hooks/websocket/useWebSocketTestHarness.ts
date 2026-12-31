@@ -9,10 +9,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const connectionChangeCallbacks: Set<(connected: boolean) => void> = new Set();
 const stateChangeCallbacks: Set<(state: 'connecting' | 'connected' | 'disconnected') => void> = new Set();
 const eventCallbacks: Map<string, Set<(event: any) => void>> = new Map();
+const refreshCompleteCallbacks: Set<() => void> = new Set();
 
 const {
   mockConnect,
   mockDisconnect,
+  mockRecoverAfterAuthRefresh,
   mockSubscribe,
   mockUnsubscribe,
   mockSubscribeBatch,
@@ -40,6 +42,7 @@ const {
   return {
     mockConnect: vi.fn(),
     mockDisconnect: vi.fn(),
+    mockRecoverAfterAuthRefresh: vi.fn(),
     mockSubscribe: vi.fn(),
     mockUnsubscribe: vi.fn(),
     mockSubscribeBatch: vi.fn(),
@@ -63,6 +66,7 @@ vi.mock('../../../src/services/websocket', () => ({
   websocketClient: {
     connect: (...args: any[]) => mockConnect(...args),
     disconnect: (...args: any[]) => mockDisconnect(...args),
+    recoverAfterAuthRefresh: (...args: any[]) => mockRecoverAfterAuthRefresh(...args),
     subscribe: (...args: any[]) => mockSubscribe(...args),
     unsubscribe: (...args: any[]) => mockUnsubscribe(...args),
     subscribeBatch: (...args: any[]) => mockSubscribeBatch(...args),
@@ -84,6 +88,15 @@ vi.mock('../../../src/services/websocket', () => ({
 // browser's sanctuary_access HttpOnly cookie is attached automatically
 // by the same-origin WebSocket upgrade, and the server's extractToken
 // in websocket/auth.ts reads it from the upgrade request.
+
+vi.mock('../../../src/api/refresh', () => ({
+  onRefreshComplete: (listener: () => void) => {
+    refreshCompleteCallbacks.add(listener);
+    return () => {
+      refreshCompleteCallbacks.delete(listener);
+    };
+  },
+}));
 
 vi.mock('../../../src/api/sync', () => ({
   getWalletLogs: (...args: any[]) => mockGetWalletLogs(...args),
@@ -116,6 +129,7 @@ export {
   it,
   mockConnect,
   mockDisconnect,
+  mockRecoverAfterAuthRefresh,
   mockGetState,
   mockGetWalletLogs,
   mockInvalidateQueries,
@@ -128,6 +142,7 @@ export {
   mockOnStateChange,
   mockQueryClient,
   mockSetQueryData,
+  refreshCompleteCallbacks,
   mockSubscribe,
   mockSubscribeBatch,
   mockUnsubscribe,

@@ -15,6 +15,8 @@ const log = createLogger('TelegramSection');
 export function useTelegramSettings() {
   const { user, updatePreferences } = useUser();
   const telegramPreferences = user?.preferences?.telegram;
+  const persistedPreferencesRef = useRef(telegramPreferences);
+  persistedPreferencesRef.current = telegramPreferences;
   const [botToken, setBotToken] = useState(telegramPreferences?.botToken || '');
   const [chatId, setChatId] = useState(telegramPreferences?.chatId || '');
   const [enabled, setEnabled] = useState(telegramPreferences?.enabled || false);
@@ -82,12 +84,14 @@ export function useTelegramSettings() {
     }
   };
 
-  // Re-syncs the local form fields from whatever the server (or the mutation
-  // hook's own rollback) actually has, so a rejected save never leaves the
-  // form showing values that were never persisted.
+  // Re-syncs the local form fields from the latest persisted user preferences
+  // (read via ref rather than a stale render closure), so a rejected save never
+  // leaves the form showing unpersisted values.
   const resyncFromUser = () => {
-    setBotToken(user?.preferences?.telegram?.botToken || '');
-    setChatId(user?.preferences?.telegram?.chatId || '');
+    const latest = persistedPreferencesRef.current;
+    setBotToken(latest?.botToken || '');
+    setChatId(latest?.chatId || '');
+    setEnabled(latest?.enabled || false);
   };
 
   const handleSave = async () => {
@@ -112,9 +116,13 @@ export function useTelegramSettings() {
     const newEnabled = !enabled;
     setEnabled(newEnabled);
 
-    const result = await updatePreferences(buildTelegramPreferences({ botToken, chatId, enabled: newEnabled }));
+    const persisted = persistedPreferencesRef.current;
+    const effectiveBotToken = persisted?.botToken || botToken;
+    const effectiveChatId = persisted?.chatId || chatId;
+    const result = await updatePreferences(
+      buildTelegramPreferences({ botToken: effectiveBotToken, chatId: effectiveChatId, enabled: newEnabled }),
+    );
     if (!result.ok) {
-      setEnabled(!newEnabled);
       log.warn('Failed to toggle Telegram notifications', { error: result.error });
       setError(result.error);
       resyncFromUser();

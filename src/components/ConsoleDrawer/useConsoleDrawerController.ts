@@ -97,6 +97,8 @@ export function useConsoleDrawerController({
   const [setupReason, setSetupReason] =
     useState<consoleApi.ConsoleSetupReason | null>(null);
   const selectedSessionIdRef = useRef<string | null>(null);
+  const isOpenRef = useRef(isOpen);
+  isOpenRef.current = isOpen;
   const loadGenerationRef = useRef(0);
   const promptRefreshGenerationRef = useRef(0);
   const turnsGenerationRef = useRef(0);
@@ -386,9 +388,11 @@ export function useConsoleDrawerController({
         setMessages((current) =>
           replacePendingPromptWithTurnResult(current, pendingPromptId, result),
         );
+        setSetupReason(null);
+        if (isOpenRef.current) {
+          onTurnComplete?.(result);
+        }
       }
-      setSetupReason(null);
-      onTurnComplete?.(result);
     } catch (caught) {
       const stale = isSessionRequestStale(
         requestSessionId,
@@ -458,9 +462,11 @@ export function useConsoleDrawerController({
         ) {
           setSelectedSessionId(result.session.id);
           setMessages((current) => appendTurnResult(current, result));
+          setSetupReason(null);
+          if (isOpenRef.current) {
+            onTurnComplete?.(result);
+          }
         }
-        setSetupReason(null);
-        onTurnComplete?.(result);
       } catch (caught) {
         handleConsoleError(caught, "Prompt replay failed");
       } finally {

@@ -44,6 +44,7 @@ let scheduledRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 let broadcastChannel: BroadcastChannel | null = null;
 const terminalLogoutListeners = new Set<() => void>();
 const peerLoginListeners = new Set<(userId: string) => void>();
+const refreshCompleteListeners = new Set<() => void>();
 
 type BroadcastMessage =
   | { type: 'refresh-complete'; expiresAtIso: string }
@@ -70,6 +71,7 @@ function ensureBroadcastChannel(): BroadcastChannel {
       if (!Number.isNaN(ms)) {
         accessExpiresAtMs = ms;
         scheduleRefreshFromExpiryMs(ms);
+        fireRefreshCompleteListeners();
       }
     } else if (msg.type === 'logout-broadcast') {
       fireTerminalLogoutListeners();
@@ -145,6 +147,27 @@ function firePeerLoginListeners(userId: string): void {
 /** Tell other tabs that this tab just established a session for `userId`. */
 export function announceLogin(userId: string): void {
   postBroadcast({ type: 'login-broadcast', userId });
+}
+
+function fireRefreshCompleteListeners(): void {
+  for (const listener of refreshCompleteListeners) {
+    try {
+      listener();
+    } catch (err) {
+      log.error('Refresh complete listener threw', { error: String(err) });
+    }
+  }
+}
+
+/**
+ * Subscribe to successful access-token refreshes (local or cross-tab).
+ */
+export function onRefreshComplete(listener: () => void): () => void {
+  ensureBroadcastChannel();
+  refreshCompleteListeners.add(listener);
+  return () => {
+    refreshCompleteListeners.delete(listener);
+  };
 }
 
 /**
@@ -259,6 +282,7 @@ async function performRefreshRequest(signal: AbortSignal): Promise<void> {
       accessExpiresAtMs = ms;
       scheduleRefreshFromExpiryMs(ms);
       postBroadcast({ type: 'refresh-complete', expiresAtIso: expiresHeader });
+      fireRefreshCompleteListeners();
     }
   }
 }
@@ -416,6 +440,7 @@ export function __resetRefreshModuleForTests(): void {
   clearScheduledRefresh();
   terminalLogoutListeners.clear();
   peerLoginListeners.clear();
+  refreshCompleteListeners.clear();
   if (broadcastChannel) {
     try {
       broadcastChannel.close();

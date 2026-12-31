@@ -263,6 +263,19 @@ export class WebSocketClient {
   }
 
   /**
+   * Wake up immediately from reconnect backoff (including the 5-minute slow
+   * retry window) when HTTP auth refresh succeeds.
+   */
+  recoverAfterAuthRefresh() {
+    if (this.ws?.readyState === WebSocket.OPEN || this.isConnecting) return;
+    if (!this.reconnectTimer) return;
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    this.resetReconnectState();
+    this.connect(this.token || undefined);
+  }
+
+  /**
    * Reset the reconnect backoff back to its initial state. Called once a
    * connection has proven itself stable (open past RECONNECT_STABLE_WINDOW_MS,
    * or received a message), and by the slow-retry path after its 5 minute wait.

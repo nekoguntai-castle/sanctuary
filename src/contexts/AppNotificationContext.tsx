@@ -8,7 +8,7 @@
  * This is separate from NotificationContext which handles toast notifications.
  */
 
-import React, { createContext, useContext, useState, useCallback, useEffect, useMemo, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect, useMemo, useRef, ReactNode } from 'react';
 import { onTerminalLogout } from '../api/refresh';
 import { useOptionalUserId } from './UserContext';
 import { createLogger } from '../utils/logger';
@@ -216,6 +216,8 @@ export const AppNotificationProvider: React.FC<{ children: ReactNode }> = ({ chi
   const [notifications, setNotifications] = useState<AppNotification[]>(
     () => (userId ? loadNotifications(userId) : []),
   );
+  const notificationsRef = useRef(notifications);
+  notificationsRef.current = notifications;
   const [isPanelOpen, setIsPanelOpen] = useState(false);
 
   // Notifications belong to a session. When the signed-in user changes (login,
@@ -327,7 +329,10 @@ export const AppNotificationProvider: React.FC<{ children: ReactNode }> = ({ chi
 
   // CRUD operations
   const addNotification = useCallback((input: CreateNotificationInput): string => {
-    const id = generateId();
+    const existing = notificationsRef.current.find(n =>
+      n.type === input.type && n.scopeId === input.scopeId
+    );
+    const id = existing ? existing.id : generateId();
     const notification: AppNotification = {
       id,
       type: input.type,
@@ -359,10 +364,13 @@ export const AppNotificationProvider: React.FC<{ children: ReactNode }> = ({ chi
           ...notification,
           id: prev[existingIndex].id, // Keep original ID
         };
+        notificationsRef.current = updated;
         return updated;
       }
 
-      return [...prev, notification];
+      const next = [...prev, notification];
+      notificationsRef.current = next;
+      return next;
     });
 
     return id;

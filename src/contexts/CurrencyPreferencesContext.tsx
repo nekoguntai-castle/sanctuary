@@ -26,6 +26,7 @@ import React, {
   useRef,
 } from 'react';
 import { useUser } from './UserContext';
+import { onTerminalLogout } from '../api/refresh';
 import { useLatestRequest } from '../hooks/useLatestRequest';
 import * as priceApi from '../api/price';
 import { createLogger } from '../utils/logger';
@@ -89,6 +90,24 @@ export const CurrencyPreferencesProvider: React.FC<{
     'auto',
   ]);
   const [providersLoaded, setProvidersLoaded] = useState(false);
+
+  const resetLocalPreferences = useCallback(() => {
+    setLocalShowFiat(false);
+    setLocalFiatCurrency('USD');
+    setLocalUnit('sats');
+    setLocalPriceProvider('auto');
+  }, []);
+
+  useEffect(() => onTerminalLogout(resetLocalPreferences), [resetLocalPreferences]);
+
+  const previousUserIdRef = useRef<string | null>(user?.id ?? null);
+  useEffect(() => {
+    const currentUserId = user?.id ?? null;
+    if (previousUserIdRef.current !== null && currentUserId === null) {
+      resetLocalPreferences();
+    }
+    previousUserIdRef.current = currentUserId;
+  }, [resetLocalPreferences, user?.id]);
 
   const showFiat = user?.preferences?.showFiat ?? localShowFiat;
   const fiatCurrency =

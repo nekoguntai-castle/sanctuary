@@ -98,14 +98,19 @@ export function useBackupHandlers(encryptionKeys: EncryptionKeysResponse | null)
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const mountedRef = useRef(true);
   const copiedKeyResetTimeoutRef = useRef<TimeoutHandle | null>(null);
   const backupSuccessTimeoutRef = useRef<TimeoutHandle | null>(null);
   const restoreReloadTimeoutRef = useRef<TimeoutHandle | null>(null);
 
-  useEffect(() => () => {
-    clearPendingTimeout(copiedKeyResetTimeoutRef);
-    clearPendingTimeout(backupSuccessTimeoutRef);
-    clearPendingTimeout(restoreReloadTimeoutRef);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearPendingTimeout(copiedKeyResetTimeoutRef);
+      clearPendingTimeout(backupSuccessTimeoutRef);
+      clearPendingTimeout(restoreReloadTimeoutRef);
+    };
   }, []);
 
   /**
@@ -265,6 +270,7 @@ ENCRYPTION_SALT=${encryptionKeys.encryptionSalt}
 
     try {
       const result = await adminApi.restoreBackup(uploadedBackup);
+      if (!mountedRef.current) return;
 
       if (result.success) {
         setRestoreSuccess(true);
@@ -290,6 +296,7 @@ ENCRYPTION_SALT=${encryptionKeys.encryptionSalt}
         setRestoreError(result.error || 'Restore failed');
       }
     } catch (error) {
+      if (!mountedRef.current) return;
       log.error('Restore failed', { error });
       if (isRestoreOutcomeUnknown(error)) {
         // The server may still be restoring: drop the upload so the Restore button cannot re-run it.
@@ -299,7 +306,7 @@ ENCRYPTION_SALT=${encryptionKeys.encryptionSalt}
       }
       setRestoreError(error instanceof Error ? error.message : 'Restore failed');
     } finally {
-      setIsRestoring(false);
+      if (mountedRef.current) setIsRestoring(false);
     }
   };
 

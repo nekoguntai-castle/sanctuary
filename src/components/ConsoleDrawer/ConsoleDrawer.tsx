@@ -199,7 +199,8 @@ export const ConsoleDrawer: React.FC<ConsoleDrawerProps> = ({
           },
         });
       } else {
-        navigate("/console/results", {
+        const search = new URLSearchParams({ query: JSON.stringify(query) }).toString();
+        navigate(`/console/results?${search}`, {
           state: {
             consoleTransactionQuery: query,
           },

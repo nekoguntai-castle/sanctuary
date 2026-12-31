@@ -20,6 +20,8 @@ import { useEffect, useRef } from 'react';
 import { WebSocketChannels } from '@sanctuary/shared/types/websocket';
 import { websocketClient, WebSocketEvent } from '../../services/websocket';
 import { getQueryClient } from '../../providers/QueryProvider';
+import { onRefreshComplete } from '../../api/refresh';
+import { bitcoinKeys } from '../queries/useBitcoin';
 import { walletActivityKeys, walletKeys } from '../queries/useWallets';
 import { useWebSocket } from './useWebSocket';
 import {
@@ -27,9 +29,21 @@ import {
   type SyncSnapshotEvent,
 } from '../../utils/walletSyncSnapshot';
 
+function invalidateWalletActivityQueries(queryClient: NonNullable<ReturnType<typeof getQueryClient>>) {
+  queryClient.invalidateQueries({ queryKey: walletActivityKeys.pendingTransactions.all });
+  queryClient.invalidateQueries({ queryKey: walletActivityKeys.recentTransactions.all });
+  queryClient.invalidateQueries({ queryKey: walletActivityKeys.activitySummary.all });
+  queryClient.invalidateQueries({ queryKey: walletActivityKeys.balanceHistory.all });
+  queryClient.invalidateQueries({ queryKey: walletActivityKeys.walletSparklines.all });
+}
+
 export const useWebSocketQueryInvalidation = () => {
   const { connected, subscribeBatch, unsubscribeBatch } = useWebSocket();
   const wasConnected = useRef(connected);
+
+  useEffect(() => onRefreshComplete(() => {
+    websocketClient.recoverAfterAuthRefresh();
+  }), []);
 
   useEffect(() => {
     const reconnected = connected && !wasConnected.current;
@@ -38,7 +52,11 @@ export const useWebSocketQueryInvalidation = () => {
 
     // The socket is replaceable delivery, not the source of truth. Refetch the
     // persisted snapshot after every reconnect to recover missed transitions.
-    getQueryClient()?.invalidateQueries({ queryKey: walletKeys.all });
+    const queryClient = getQueryClient();
+    if (!queryClient) return;
+    queryClient.invalidateQueries({ queryKey: walletKeys.all });
+    invalidateWalletActivityQueries(queryClient);
+    queryClient.invalidateQueries({ queryKey: bitcoinKeys.all });
   }, [connected]);
 
   useEffect(() => {
@@ -54,20 +72,11 @@ export const useWebSocketQueryInvalidation = () => {
 
       // Invalidate pending transactions when any transaction event occurs
       if (event.event === 'transaction' || event.event === 'confirmation') {
-        // Invalidate pending transactions query (Dashboard block visualization)
-        queryClient.invalidateQueries({ queryKey: walletActivityKeys.pendingTransactions.all });
-        // Also invalidate recent transactions query
-        queryClient.invalidateQueries({ queryKey: walletActivityKeys.recentTransactions.all });
-        // ...and the period totals shown above that list, or a new transaction
-        // would appear in the list under a summary still reporting the old
-        // count for as long as the dashboard stayed open.
-        queryClient.invalidateQueries({ queryKey: walletActivityKeys.activitySummary.all });
-        // Wallet Stats' full-history series changes with every transaction.
-        queryClient.invalidateQueries({ queryKey: walletActivityKeys.balanceHistory.all });
+        invalidateWalletActivityQueries(queryClient);
       }
 
-      // Invalidate wallet balance when balance changes
-      if (event.event === 'balance') {
+      // Invalidate wallet caches when balances or confirmations change
+      if (event.event === 'balance' || event.event === 'confirmation') {
         queryClient.invalidateQueries({ queryKey: walletKeys.all });
       }
     };
@@ -78,15 +87,9 @@ export const useWebSocketQueryInvalidation = () => {
       if (!queryClient) return;
       if (event.event !== 'newBlock') return;
 
-      // Invalidate pending transactions to show updated confirmations
-      queryClient.invalidateQueries({ queryKey: walletActivityKeys.pendingTransactions.all });
-      queryClient.invalidateQueries({ queryKey: walletActivityKeys.recentTransactions.all });
-      // A new block confirms transactions, which changes the confirmed-only
-      // period totals.
-      queryClient.invalidateQueries({ queryKey: walletActivityKeys.activitySummary.all });
-      queryClient.invalidateQueries({ queryKey: walletActivityKeys.balanceHistory.all });
-      // Also refresh wallets since UTXOs may have new confirmations
+      invalidateWalletActivityQueries(queryClient);
       queryClient.invalidateQueries({ queryKey: walletKeys.all });
+      queryClient.invalidateQueries({ queryKey: bitcoinKeys.all });
     };
 
     // Handle sync events - directly update wallet cache for immediate UI response

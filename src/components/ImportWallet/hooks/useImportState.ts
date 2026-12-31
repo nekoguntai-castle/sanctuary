@@ -79,6 +79,7 @@ export function useImportState(network: TabNetwork = 'mainnet') {
   const ownerRef = useRef<ImportNetworkOwner>({ network, generation: 0 });
   const mountedRef = useRef(true);
   const inputGenerationRef = useRef(0);
+  const formatRef = useRef<ImportFormat | null>(null);
   const [validatedInput, setValidatedInput] = useState<ImportInputSnapshot | null>(null);
   // Every edit advances ownership, including A → B → A; equality cannot revive A.
   const resetValidation = useCallback(() => {
@@ -90,8 +91,36 @@ export function useImportState(network: TabNetwork = 'mainnet') {
     setIsValidating(false);
   }, []);
 
+  const resetHardwareState = useCallback(() => {
+    setDeviceConnected(false);
+    setDeviceLabel(null);
+    setXpubData(null);
+    setHardwareError(null);
+  }, []);
+
+  const resetQrState = useCallback(() => {
+    setCameraActive(false);
+    setCameraError(null);
+    setUrProgress(0);
+    setQrScanned(false);
+    bytesDecoderRef.current = null;
+  }, []);
+
   const ownedSetImportData = useInvalidatingSetter(setImportData, resetValidation);
-  const ownedSetFormat = useInvalidatingSetter(setFormat, resetValidation);
+  const ownedSetFormat = useCallback((value: SetStateAction<ImportFormat | null>) => {
+    const next = typeof value === 'function' ? value(formatRef.current) : value;
+    const changed = next !== formatRef.current;
+    formatRef.current = next;
+    setFormat(next);
+    if (changed) {
+      resetValidation();
+      setImportData('');
+      setWalletName('');
+      setImportError(null);
+      resetHardwareState();
+      resetQrState();
+    }
+  }, [resetHardwareState, resetQrState, resetValidation]);
   const ownedSetScriptType = useInvalidatingSetter(setScriptType, resetValidation);
   const ownedSetAccountIndex = useInvalidatingSetter(setAccountIndex, resetValidation);
   const ownedSetHardwareDeviceType = useInvalidatingSetter(setHardwareDeviceType, resetValidation);
@@ -99,6 +128,7 @@ export function useImportState(network: TabNetwork = 'mainnet') {
 
   const resetNetworkOwnedState = () => {
     resetValidation();
+    formatRef.current = null;
     setStep(1);
     setFormat(null);
     setImportData('');
@@ -150,21 +180,6 @@ export function useImportState(network: TabNetwork = 'mainnet') {
     && owner.network === ownerRef.current.network
     && owner.generation === ownerRef.current.generation
   ), []);
-
-  const resetHardwareState = () => {
-    setDeviceConnected(false);
-    setDeviceLabel(null);
-    setXpubData(null);
-    setHardwareError(null);
-  };
-
-  const resetQrState = () => {
-    setCameraActive(false);
-    setCameraError(null);
-    setUrProgress(0);
-    setQrScanned(false);
-    bytesDecoderRef.current = null;
-  };
 
   // Retire prior work before capture. Hardware callers set the descriptor first
   // and pass it explicitly because React has not rendered that write yet.

@@ -154,6 +154,7 @@ export const useTwoFactorController = (): TwoFactorController => {
 
   const closeSetup = () => {
     if (setupStep === 'verifying') return;
+    managementPending.current = false;
     managementRequests.invalidate();
     setIs2FALoading(false);
     setSetupStep('idle');
@@ -171,6 +172,7 @@ export const useTwoFactorController = (): TwoFactorController => {
   };
 
   const closeDisable = () => {
+    managementPending.current = false;
     managementRequests.invalidate();
     setIs2FALoading(false);
     setShowDisableModal(false);
@@ -179,6 +181,7 @@ export const useTwoFactorController = (): TwoFactorController => {
 
   const closeBackupCodes = () => {
     if (regenerating.current) return;
+    managementPending.current = false;
     managementRequests.invalidate();
     setIs2FALoading(false);
     setShowBackupCodesModal(false);

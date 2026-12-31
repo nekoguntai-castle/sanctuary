@@ -227,6 +227,7 @@ export function useNetworkConnectionCardController({
     serverId: string,
     direction: "up" | "down",
   ) => {
+    const previousServers = servers;
     const reordered = getReorderedServers(servers, serverId, direction);
     if (!reordered) return;
 
@@ -238,6 +239,7 @@ export function useNetworkConnectionCardController({
       );
     } catch (error) {
       log.error("Failed to reorder servers", { error });
+      onServersChange(previousServers);
       setServerActionError(
         extractErrorMessage(error, "Failed to reorder servers"),
       );

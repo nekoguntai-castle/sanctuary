@@ -326,7 +326,8 @@ export function useDeviceForm(deps: UseDeviceFormDeps): UseDeviceFormReturn {
     setFormData(resetImportedIdentity);
     resetQr();
     resetUsb();
-  }, [resetQr, resetUsb]);
+    resetSave();
+  }, [resetQr, resetSave, resetUsb]);
 
   /** Build accounts array from selected parsed accounts */
   const buildAccountsPayload = useCallback((): DeviceAccountInput[] => {

@@ -67,6 +67,13 @@ export function useQrScanner(): UseQrScannerState {
   const bytesDecoderRef = useRef<BytesURDecoder | null>(null);
   const bbqrDecoderRef = useRef<BBQrDecoder | null>(null);
 
+  const clearDecoders = useCallback(() => {
+    urDecoderRef.current = null;
+    bytesDecoderRef.current = null;
+    bbqrDecoderRef.current = null;
+    setUrProgress(0);
+  }, []);
+
   /**
    * Reset all state and decoder refs
    */
@@ -74,25 +81,19 @@ export function useQrScanner(): UseQrScannerState {
     setQrMode('camera');
     setCameraActive(false);
     setCameraError(null);
-    setUrProgress(0);
     setScanning(false);
     setScanResult(null);
     setError(null);
-    urDecoderRef.current = null;
-    bytesDecoderRef.current = null;
-    bbqrDecoderRef.current = null;
-  }, []);
+    clearDecoders();
+  }, [clearDecoders]);
 
   /**
    * Stop camera without full reset
    */
   const stopCamera = useCallback(() => {
     setCameraActive(false);
-    setUrProgress(0);
-    urDecoderRef.current = null;
-    bytesDecoderRef.current = null;
-    bbqrDecoderRef.current = null;
-  }, []);
+    clearDecoders();
+  }, [clearDecoders]);
 
   /**
    * Create scan result from extracted data
@@ -181,22 +182,29 @@ export function useQrScanner(): UseQrScannerState {
 
         // Use BytesURDecoder for ur:bytes
         if (urType === 'bytes') {
+          urDecoderRef.current = null;
+          bbqrDecoderRef.current = null;
           processUrBytes(content, bytesDecoderRef, callbacks);
           return;
         }
 
         // Use URRegistryDecoder for other types
+        bytesDecoderRef.current = null;
+        bbqrDecoderRef.current = null;
         processUrRegistry(content, urType, urDecoderRef, callbacks);
         return;
       }
 
       // Check for BBQr format
       if (isBBQr(content)) {
+        urDecoderRef.current = null;
+        bytesDecoderRef.current = null;
         processBBQr(content, bbqrDecoderRef, getCallbacks());
         return;
       }
 
       // Plain content
+      clearDecoders();
       setCameraActive(false);
       setScanning(true);
       setError(null);
@@ -255,15 +263,16 @@ export function useQrScanner(): UseQrScannerState {
     }
   }, [processPlainContent]);
 
-  // Custom setter for qrMode that also clears camera error
+  // Custom setter for qrMode that also clears camera error and multi-part decoders
   const setQrModeWithReset = useCallback((mode: 'camera' | 'file') => {
+    clearDecoders();
     setQrMode(mode);
     if (mode === 'camera') {
       setCameraError(null);
     } else {
       setCameraActive(false);
     }
-  }, []);
+  }, [clearDecoders]);
 
   return {
     qrMode,

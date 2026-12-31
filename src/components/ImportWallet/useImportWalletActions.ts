@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { ApiError } from '../../api/client';
 import { createLogger } from '../../utils/logger';
 import { buildDescriptorFromXpub, validateImportData } from './importHelpers';
@@ -16,6 +17,12 @@ export function useImportWalletActions({
   navigate: (path: string) => void;
 }) {
   const renderOwner = state.getNetworkOwner();
+  const importingRef = useRef(false);
+  const importingOwnerGenerationRef = useRef(renderOwner.generation);
+  if (importingOwnerGenerationRef.current !== renderOwner.generation) {
+    importingOwnerGenerationRef.current = renderOwner.generation;
+    importingRef.current = false;
+  }
 
   const validateData = async (owner: ImportNetworkOwner, dataOverride?: string) => {
     const snapshot = state.beginValidation(dataOverride);
@@ -74,13 +81,17 @@ export function useImportWalletActions({
     if (state.step === 2 || (state.step === 3 && state.format === 'hardware')) {
       state.resetHardwareState();
     }
-    if (state.step === 2) state.resetQrState();
+    if (state.step === 2) {
+      state.resetQrState();
+      state.setImportError(null);
+    }
   };
 
   const handleImport = async () => {
     const owner = renderOwner;
-    if (!canSubmitImport(state, owner)) return;
+    if (importingRef.current || !canSubmitImport(state, owner)) return;
 
+    importingRef.current = true;
     state.setIsImporting(true);
     state.setImportError(null);
 
@@ -103,6 +114,7 @@ export function useImportWalletActions({
       }
     } finally {
       if (state.isNetworkOwnerCurrent(owner)) {
+        importingRef.current = false;
         state.setIsImporting(false);
       }
     }

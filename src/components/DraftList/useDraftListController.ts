@@ -161,11 +161,17 @@ export function useDraftListController({
   }, [navigate, onResume, walletId]);
 
   const handleDelete = React.useCallback(async (draftId: string) => {
+    const requestWalletId = walletId;
     const result = await runOperation(async () => {
-      await deleteDraft(walletId, draftId);
+      try {
+        await deleteDraft(requestWalletId, draftId);
+      } catch (err) {
+        if (!isCurrentWallet(requestWalletId)) return;
+        throw err;
+      }
     });
 
-    if (result !== null) {
+    if (result !== null && isCurrentWallet(requestWalletId)) {
       // Read from the ref, not the `drafts` closure: another delete may
       // have resolved while this one was in flight, and the closure here
       // was captured before that update landed.
@@ -181,21 +187,28 @@ export function useDraftListController({
   }, []);
 
   const handleUploadPsbt = React.useCallback(async (draftId: string, file: File) => {
+    const requestWalletId = walletId;
     const result = await runOperation(async () => {
-      const signedPsbt = await readSignedPsbtFile(file);
-      logParsedPsbtFile(signedPsbt);
+      try {
+        const signedPsbt = await readSignedPsbtFile(file);
+        logParsedPsbtFile(signedPsbt);
 
-      const draft = drafts.find(d => d.id === draftId);
-      if (!draft) return;
+        if (!isCurrentWallet(requestWalletId)) return;
+        const draft = draftsRef.current.find(d => d.id === draftId);
+        if (!draft) return;
 
-      // The server derives the status from the uploaded signatures.
-      await updateDraft(walletId, draftId, { signedPsbtBase64: signedPsbt.base64 });
+        // The server derives the status from the uploaded signatures.
+        await updateDraft(requestWalletId, draftId, { signedPsbtBase64: signedPsbt.base64 });
+      } catch (err) {
+        if (!isCurrentWallet(requestWalletId)) return;
+        throw err;
+      }
     });
 
-    if (result !== null) {
+    if (result !== null && isCurrentWallet(requestWalletId)) {
       await loadDrafts();
     }
-  }, [drafts, loadDrafts, runOperation, walletId]);
+  }, [loadDrafts, runOperation, walletId]);
 
   const toggleExpandedDraft = React.useCallback((draftId: string) => {
     setExpandedDraft(current => (current === draftId ? null : draftId));
