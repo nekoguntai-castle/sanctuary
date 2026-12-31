@@ -31,7 +31,10 @@ import type {
   SyncPipelineError,
 } from "./types";
 import type { SyncExecutionStage } from '@sanctuary/shared/schemas/syncProgress';
-import { releaseAuthenticatedEvidence } from './evidenceAuthentication';
+import {
+  releaseAuthenticatedEvidence,
+  withAttemptEvidenceProjector,
+} from './evidenceAuthentication';
 
 const log = createLogger("BITCOIN:SVC_SYNC_PIPELINE");
 
@@ -217,52 +220,55 @@ export async function executeSyncPipeline(
     );
   }
 
-  // Execute phases in sequence
-  for (const phase of phasesToExecute) {
-    attemptRuntime?.signal.throwIfAborted();
-    if (phase.executionStage) {
-      phaseProgress?.begin(
-        phase.executionStage,
-        undefined,
-        phase.executionStage === 'address_history'
-          ? { completed: 0, total: ctx.addresses.length, unit: 'addresses' }
-          : undefined,
-      );
-    }
-    const phaseStart = Date.now();
-    log.debug(`[SYNC] Starting phase: ${phase.name}`);
-
-    try {
-      ctx = await phase.execute(ctx);
+  // Execute phases in sequence inside one attempt-scoped evidence projector so
+  // worker threads are reused across phases and deterministically closed on exit.
+  await withAttemptEvidenceProjector(ctx, async () => {
+    for (const phase of phasesToExecute) {
       attemptRuntime?.signal.throwIfAborted();
-      ctx.completedPhases.push(phase.name);
-
-      const phaseElapsed = Date.now() - phaseStart;
-      log.debug(`[SYNC] Completed phase: ${phase.name} (${phaseElapsed}ms)`);
-
-      // Call progress callback if provided
-      if (options?.onPhaseComplete) {
-        options.onPhaseComplete(phase.name, ctx);
-      }
-    } catch (error) {
-      releaseAuthenticatedEvidence(ctx, 'rollback');
-      if (isSyncStageBudgetError(error)) {
-        phaseProgress?.budgetExpired();
-      } else {
-        phaseProgress?.finish(
-          attemptRuntime?.signal.aborted ? 'stage_aborted' : 'stage_failed',
+      if (phase.executionStage) {
+        phaseProgress?.begin(
+          phase.executionStage,
+          undefined,
+          phase.executionStage === 'address_history'
+            ? { completed: 0, total: ctx.addresses.length, unit: 'addresses' }
+            : undefined,
         );
       }
-      const pipelineError: SyncPipelineError = {
-        name: "SyncPipelineError",
-        message: `Sync pipeline failed at phase "${phase.name}": ${getErrorMessage(error)}`,
-        cause: error instanceof Error ? error : new Error(String(error)),
-        completedPhases: ctx.completedPhases,
-        failedPhase: phase.name,
-      };
-      throw pipelineError;
+      const phaseStart = Date.now();
+      log.debug(`[SYNC] Starting phase: ${phase.name}`);
+
+      try {
+        ctx = await phase.execute(ctx);
+        attemptRuntime?.signal.throwIfAborted();
+        ctx.completedPhases.push(phase.name);
+
+        const phaseElapsed = Date.now() - phaseStart;
+        log.debug(`[SYNC] Completed phase: ${phase.name} (${phaseElapsed}ms)`);
+
+        // Call progress callback if provided
+        if (options?.onPhaseComplete) {
+          options.onPhaseComplete(phase.name, ctx);
+        }
+      } catch (error) {
+        releaseAuthenticatedEvidence(ctx, 'rollback');
+        if (isSyncStageBudgetError(error)) {
+          phaseProgress?.budgetExpired();
+        } else {
+          phaseProgress?.finish(
+            attemptRuntime?.signal.aborted ? 'stage_aborted' : 'stage_failed',
+          );
+        }
+        const pipelineError: SyncPipelineError = {
+          name: "SyncPipelineError",
+          message: `Sync pipeline failed at phase "${phase.name}": ${getErrorMessage(error)}`,
+          cause: error instanceof Error ? error : new Error(String(error)),
+          completedPhases: ctx.completedPhases,
+          failedPhase: phase.name,
+        };
+        throw pipelineError;
+      }
     }
-  }
+  });
 
   phaseProgress?.finish();
 

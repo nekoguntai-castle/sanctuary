@@ -75,6 +75,8 @@ interface AttemptProjectorEntry {
 }
 const evidenceComplexity = new WeakMap<SyncContext, EvidenceComplexity>();
 const attemptProjectors = new WeakMap<SyncContext, AttemptProjectorEntry>();
+const attemptProjectorScopes = new WeakMap<SyncContext, number>();
+const pendingProjectorCloses = new WeakMap<SyncContext, Set<Promise<void>>>();
 const outpointFetchTails = new WeakMap<SyncContext, Promise<void>>();
 const attemptOnlySignals = new WeakMap<AbortSignal, AbortSignal>();
 const capacityLoggedAttempts = new WeakSet<SyncContext>();
@@ -83,21 +85,63 @@ export interface EvidenceRequestOptions extends NodeRequestOptions {
   evidenceRole?: EvidenceProjectionRole;
 }
 
-const closeAttemptProjector = (projector: CompactTransactionEvidenceProjector): void => {
-  void projector.close().catch((error) => {
+const trackProjectorClose = (
+  ctx: SyncContext,
+  projector: CompactTransactionEvidenceProjector,
+): Promise<void> => {
+  const closePromise = projector.close().catch((error) => {
     log.debug('[SYNC] Failed to close transaction evidence projector', {
       error: getErrorMessage(error),
     });
   });
+  let pending = pendingProjectorCloses.get(ctx);
+  if (!pending) {
+    pending = new Set();
+    pendingProjectorCloses.set(ctx, pending);
+  }
+  const trackedPending = pending;
+  trackedPending.add(closePromise);
+  void closePromise.finally(() => {
+    trackedPending.delete(closePromise);
+    if (trackedPending.size === 0) pendingProjectorCloses.delete(ctx);
+  });
+  return closePromise;
 };
 
-const disposeAttemptProjector = (ctx: SyncContext): void => {
+const disposeAttemptProjector = (ctx: SyncContext): Promise<void> => {
   const existing = attemptProjectors.get(ctx);
-  if (!existing) return;
+  if (!existing) return Promise.resolve();
   attemptProjectors.delete(ctx);
   existing.detachAbortListener?.();
-  closeAttemptProjector(existing.projector);
+  return trackProjectorClose(ctx, existing.projector);
 };
+
+const drainAttemptProjector = async (ctx: SyncContext): Promise<void> => {
+  await disposeAttemptProjector(ctx);
+  const pending = pendingProjectorCloses.get(ctx);
+  if (pending) {
+    await Promise.all([...pending]);
+  }
+};
+
+export async function withAttemptEvidenceProjector<T>(
+  ctx: SyncContext,
+  task: () => Promise<T>,
+): Promise<T> {
+  const depth = (attemptProjectorScopes.get(ctx) ?? 0) + 1;
+  attemptProjectorScopes.set(ctx, depth);
+  try {
+    return await task();
+  } finally {
+    const nextDepth = depth - 1;
+    if (nextDepth === 0) {
+      attemptProjectorScopes.delete(ctx);
+      await drainAttemptProjector(ctx);
+    } else {
+      attemptProjectorScopes.set(ctx, nextDepth);
+    }
+  }
+}
 
 const walletScriptsKey = (ctx: SyncContext): string => (
   [...ctx.walletScriptToAddress.keys()].join(',')
@@ -110,7 +154,7 @@ const acquireAttemptProjector = (
   const existing = attemptProjectors.get(ctx);
   if (existing) {
     if (existing.scriptsKey === scriptsKey) return existing.projector;
-    disposeAttemptProjector(ctx);
+    void disposeAttemptProjector(ctx);
   }
   const projector = createCompactTransactionEvidenceProjector(
     [...ctx.walletScriptToAddress.keys()],
@@ -118,7 +162,7 @@ const acquireAttemptProjector = (
   const attemptSignal = ctx.attemptRuntime?.signal;
   let detachAbortListener: (() => void) | undefined;
   if (attemptSignal) {
-    const onAttemptAbort = (): void => disposeAttemptProjector(ctx);
+    const onAttemptAbort = (): void => { void disposeAttemptProjector(ctx); };
     attemptSignal.addEventListener('abort', onAttemptAbort, { once: true });
     detachAbortListener = () => attemptSignal.removeEventListener('abort', onAttemptAbort);
   }
@@ -134,7 +178,7 @@ export const releaseAuthenticatedEvidence = (
   ctx: SyncContext,
   scope: 'attempt' | 'rollback',
 ): void => {
-  disposeAttemptProjector(ctx);
+  void disposeAttemptProjector(ctx);
   releaseAuthenticatedTransactionDetails(ctx, { scope });
   ctx.authenticatedTransactionEvidence.clear();
   ctx.authenticatedOutpointEvidence.clear();
@@ -458,7 +502,10 @@ export async function fetchCompactAuthenticatedTransactions(
   txids: readonly string[],
   options?: EvidenceRequestOptions,
 ): Promise<Set<string>> {
-  return fetchCompactWithProjector(ctx, txids, walletScriptsKey(ctx), options);
+  return withAttemptEvidenceProjector(
+    ctx,
+    () => fetchCompactWithProjector(ctx, txids, walletScriptsKey(ctx), options),
+  );
 }
 
 export async function fetchAuthenticatedTransactions(
@@ -475,33 +522,35 @@ export async function fetchAuthenticatedTransactions(
     }
     return accepted;
   }
-  const scriptsKey = walletScriptsKey(ctx);
-  const compact = await fetchCompactWithProjector(ctx, pending, scriptsKey, options);
-  for (const txid of pending) {
-    const envelope = ctx.authenticatedTransactionEvidence.get(txid);
-    if (!compact.has(txid) || !envelope) continue;
-    throwIfAttemptCancelled(ctx, options?.signal);
-    const projector = acquireAttemptProjector(ctx, scriptsKey);
-    try {
-      const projected = await projector.projectFull(
-        envelope,
-        localProjectionSignal(ctx, options?.signal),
-      );
+  return withAttemptEvidenceProjector(ctx, async () => {
+    const scriptsKey = walletScriptsKey(ctx);
+    const compact = await fetchCompactWithProjector(ctx, pending, scriptsKey, options);
+    for (const txid of pending) {
+      const envelope = ctx.authenticatedTransactionEvidence.get(txid);
+      if (!compact.has(txid) || !envelope) continue;
       throwIfAttemptCancelled(ctx, options?.signal);
-      ctx.txDetailsCache.set(txid, projected.value);
-      const role = options?.evidenceRole ?? 'current';
-      recordFullProjection(ctx, txid, projected, role);
-      accepted.add(txid);
-    } catch (error) {
-      ctx.txDetailsCache.delete(txid);
-      if (!(error instanceof RawTransactionEvidenceError)) {
-        disposeAttemptProjector(ctx);
+      const projector = acquireAttemptProjector(ctx, scriptsKey);
+      try {
+        const projected = await projector.projectFull(
+          envelope,
+          localProjectionSignal(ctx, options?.signal),
+        );
+        throwIfAttemptCancelled(ctx, options?.signal);
+        ctx.txDetailsCache.set(txid, projected.value);
+        const role = options?.evidenceRole ?? 'current';
+        recordFullProjection(ctx, txid, projected, role);
+        accepted.add(txid);
+      } catch (error) {
+        ctx.txDetailsCache.delete(txid);
+        if (!(error instanceof RawTransactionEvidenceError)) {
+          await disposeAttemptProjector(ctx);
+        }
+        if (shouldRethrow(error, options?.signal)) throw error;
+        recordFailClosed(ctx, reasonCode(error));
       }
-      if (shouldRethrow(error, options?.signal)) throw error;
-      recordFailClosed(ctx, reasonCode(error));
     }
-  }
-  return accepted;
+    return accepted;
+  });
 }
 
 const withOutpointFetchLock = async (
@@ -651,6 +700,9 @@ export async function fetchAuthenticatedOutpoints(
   await withOutpointFetchLock(
     ctx,
     options?.signal,
-    () => fetchAuthenticatedOutpointsLocked(ctx, requests, options),
+    () => withAttemptEvidenceProjector(
+      ctx,
+      () => fetchAuthenticatedOutpointsLocked(ctx, requests, options),
+    ),
   );
 }

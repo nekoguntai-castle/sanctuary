@@ -101,5 +101,6 @@ vi.mock('../../../../../../src/services/bitcoin/sync/evidenceAuthentication', ()
       }
     }),
     releaseAuthenticatedTransactionDetails: vi.fn((ctx) => ctx.txDetailsCache.clear()),
+    withAttemptEvidenceProjector: vi.fn(async (_ctx, task) => task()),
   };
 });

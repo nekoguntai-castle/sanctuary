@@ -10,6 +10,7 @@ import {
   fetchAuthenticatedTransactions,
   fetchCompactAuthenticatedTransactions,
   releaseAuthenticatedEvidence,
+  withAttemptEvidenceProjector,
 } from '../../../../../src/services/bitcoin/sync/evidenceAuthentication';
 import { RawTransactionEvidenceError } from '../../../../../src/services/bitcoin/rawTransactionEvidence';
 import { DetachedTransactionEvidenceError } from '../../../../../src/services/bitcoin/sync/transactionEvidenceThread';
@@ -25,6 +26,7 @@ const projectionControl = vi.hoisted(() => ({
   projectorCreations: 0,
   projectorCloses: 0,
   closeFailure: undefined as unknown,
+  closeGate: undefined as undefined | Promise<void>,
   compactFailure: undefined as unknown,
   outpointFailure: undefined as unknown,
   fullFailure: undefined as unknown,
@@ -122,6 +124,9 @@ vi.mock('../../../../../src/services/bitcoin/sync/transactionEvidenceThread', as
         },
         close: async () => {
           projectionControl.projectorCloses++;
+          if (projectionControl.closeGate !== undefined) {
+            await projectionControl.closeGate;
+          }
           if (projectionControl.closeFailure !== undefined) {
             const failure = projectionControl.closeFailure;
             projectionControl.closeFailure = undefined;
@@ -160,6 +165,7 @@ const clientFor = (transactions: Map<string, RawTransaction>) => ({
 
 beforeEach(() => {
   projectionControl.closeFailure = undefined;
+  projectionControl.closeGate = undefined;
   projectionControl.compactFailure = undefined;
   projectionControl.outpointFailure = undefined;
   projectionControl.fullFailure = undefined;
@@ -431,7 +437,47 @@ describe('cached receive evidence authentication', () => {
     expect(ctx.txDetailsCache.get(transaction.getId())?.vout).toHaveLength(1);
   });
 
-  it('reuses one attempt-scoped projector across compact, full, and outpoint calls and skips worker spawn on outpoint cache hit', async () => {
+  it('closes projectors before standalone fetch calls return so no worker threads leak', async () => {
+    const tx1 = makeRawTransaction(Uint8Array.from([0x51]), 10n);
+    const client = clientFor(new Map([[tx1.getId(), details(tx1)]]));
+    const ctx = createTestContext({ client: client as any });
+    const creationsBefore = projectionControl.projectorCreations;
+    const closesBefore = projectionControl.projectorCloses;
+
+    await fetchAuthenticatedTransactions(ctx, [tx1.getId()]);
+
+    expect(projectionControl.projectorCreations - creationsBefore).toBe(1);
+    expect(projectionControl.projectorCloses - closesBefore).toBe(1);
+  });
+
+  it('awaits in-flight projector close initiated by releaseAuthenticatedEvidence before exiting scope', async () => {
+    const tx1 = makeRawTransaction(Uint8Array.from([0x51]), 10n);
+    const tx2 = makeRawTransaction(Uint8Array.from([0x52]), 20n);
+    const client = clientFor(new Map([
+      [tx1.getId(), details(tx1)],
+      [tx2.getId(), details(tx2)],
+    ]));
+    const ctx = createTestContext({ client: client as any });
+    let releaseClose!: () => void;
+    projectionControl.closeGate = new Promise<void>(resolve => { releaseClose = resolve; });
+
+    let scopeSettled = false;
+    const scopePromise = withAttemptEvidenceProjector(ctx, async () => {
+      await fetchCompactAuthenticatedTransactions(ctx, [tx1.getId()]);
+      releaseAuthenticatedEvidence(ctx, 'attempt');
+      // Trigger a second close concurrently so trackedPending.size > 0 branch is exercised too
+      await fetchCompactAuthenticatedTransactions(ctx, [tx2.getId()]);
+      releaseAuthenticatedEvidence(ctx, 'attempt');
+    }).then(() => { scopeSettled = true; });
+
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(scopeSettled).toBe(false);
+    releaseClose();
+    await scopePromise;
+    expect(scopeSettled).toBe(true);
+  });
+
+  it('reuses one attempt-scoped projector inside withAttemptEvidenceProjector and awaits close on exit', async () => {
     const tx1 = makeRawTransaction(Uint8Array.from([0x51]), 10n);
     const tx2 = makeRawTransaction(Uint8Array.from([0x52]), 20n);
     const client = clientFor(new Map([
@@ -442,29 +488,35 @@ describe('cached receive evidence authentication', () => {
     const creationsBefore = projectionControl.projectorCreations;
     const closesBefore = projectionControl.projectorCloses;
 
-    await fetchCompactAuthenticatedTransactions(ctx, [tx1.getId()]);
-    await fetchAuthenticatedTransactions(ctx, [tx1.getId(), tx2.getId()]);
-    await fetchAuthenticatedOutpoints(ctx, new Map([[tx1.getId(), new Set([0])]]));
+    await withAttemptEvidenceProjector(ctx, async () => {
+      await fetchCompactAuthenticatedTransactions(ctx, [tx1.getId()]);
+      await fetchAuthenticatedTransactions(ctx, [tx1.getId(), tx2.getId()]);
+      await fetchAuthenticatedOutpoints(ctx, new Map([[tx1.getId(), new Set([0])]]));
 
-    expect(projectionControl.projectorCreations - creationsBefore).toBe(1);
-    expect(projectionControl.projectorCloses - closesBefore).toBe(0);
+      expect(projectionControl.projectorCreations - creationsBefore).toBe(1);
+      expect(projectionControl.projectorCloses - closesBefore).toBe(0);
 
-    // 100% cache hit after projector is released must spawn zero projectors.
-    releaseAuthenticatedEvidence(ctx, 'attempt');
-    expect(projectionControl.projectorCloses - closesBefore).toBe(1);
+      // 100% cache hit after projector is released must spawn zero projectors.
+      releaseAuthenticatedEvidence(ctx, 'attempt');
+      expect(projectionControl.projectorCloses - closesBefore).toBe(1);
 
-    ctx.authenticatedOutpointCoverage.set(tx1.getId(), new Set([0]));
-    const creationsBeforeHit = projectionControl.projectorCreations;
-    await fetchAuthenticatedOutpoints(ctx, new Map([[tx1.getId(), new Set([0])]]));
-    expect(projectionControl.projectorCreations).toBe(creationsBeforeHit);
+      ctx.authenticatedOutpointCoverage.set(tx1.getId(), new Set([0]));
+      const creationsBeforeHit = projectionControl.projectorCreations;
+      await fetchAuthenticatedOutpoints(ctx, new Map([[tx1.getId(), new Set([0])]]));
+      expect(projectionControl.projectorCreations).toBe(creationsBeforeHit);
 
-    // Mixed request (tx1 already covered, tx2 uncovered) skips tx1 and extracts tx2
-    await fetchCompactAuthenticatedTransactions(ctx, [tx1.getId(), tx2.getId()]);
-    await fetchAuthenticatedOutpoints(ctx, new Map([
-      [tx1.getId(), new Set([0])],
-      [tx2.getId(), new Set([0])],
-    ]));
-    expect(ctx.authenticatedOutpointEvidence.has(`${tx2.getId()}:0`)).toBe(true);
+      // Mixed request (tx1 already covered, tx2 uncovered) skips tx1 and extracts tx2
+      await fetchCompactAuthenticatedTransactions(ctx, [tx1.getId(), tx2.getId()]);
+      await fetchAuthenticatedOutpoints(ctx, new Map([
+        [tx1.getId(), new Set([0])],
+        [tx2.getId(), new Set([0])],
+      ]));
+      expect(ctx.authenticatedOutpointEvidence.has(`${tx2.getId()}:0`)).toBe(true);
+    });
+
+    // Exiting the outer attempt scope closes the second projector deterministically
+    expect(projectionControl.projectorCreations - creationsBefore).toBe(2);
+    expect(projectionControl.projectorCloses - closesBefore).toBe(2);
   });
 
   it('recreates the attempt projector when wallet scripts change or worker crashes and handles close errors', async () => {
@@ -483,28 +535,30 @@ describe('cached receive evidence authentication', () => {
     const creationsBefore = projectionControl.projectorCreations;
     const closesBefore = projectionControl.projectorCloses;
 
-    await fetchCompactAuthenticatedTransactions(ctx, [tx1.getId()]);
-    expect(projectionControl.projectorCreations - creationsBefore).toBe(1);
+    await withAttemptEvidenceProjector(ctx, async () => {
+      await fetchCompactAuthenticatedTransactions(ctx, [tx1.getId()]);
+      expect(projectionControl.projectorCreations - creationsBefore).toBe(1);
 
-    // Wallet script list changes -> old projector closed and new one created
-    ctx.walletScriptToAddress.set('52', { id: 'a2' } as any);
-    await fetchCompactAuthenticatedTransactions(ctx, [tx2.getId()]);
-    expect(projectionControl.projectorCreations - creationsBefore).toBe(2);
-    expect(projectionControl.projectorCloses - closesBefore).toBe(1);
+      // Wallet script list changes -> old projector closed and new one created
+      ctx.walletScriptToAddress.set('52', { id: 'a2' } as any);
+      await fetchCompactAuthenticatedTransactions(ctx, [tx2.getId()]);
+      expect(projectionControl.projectorCreations - creationsBefore).toBe(2);
+      expect(projectionControl.projectorCloses - closesBefore).toBe(1);
 
-    // Non-RawTransactionEvidenceError during outpoint extraction disposes projector
-    projectionControl.outpointFailure = new Error('worker crashed during outpoints');
-    await fetchAuthenticatedOutpoints(ctx, new Map([[tx1.getId(), new Set([0])]]));
-    expect(projectionControl.projectorCloses - closesBefore).toBe(2);
+      // Non-RawTransactionEvidenceError during outpoint extraction disposes projector
+      projectionControl.outpointFailure = new Error('worker crashed during outpoints');
+      await fetchAuthenticatedOutpoints(ctx, new Map([[tx1.getId(), new Set([0])]]));
+      expect(projectionControl.projectorCloses - closesBefore).toBe(2);
 
-    // Subsequent call creates a fresh projector; aborting attemptRuntime closes it even if close() rejects
-    await fetchAuthenticatedOutpoints(ctx, new Map([[tx1.getId(), new Set([0])]]));
-    expect(projectionControl.projectorCreations - creationsBefore).toBe(3);
+      // Subsequent call creates a fresh projector; aborting attemptRuntime closes it even if close() rejects
+      await fetchAuthenticatedOutpoints(ctx, new Map([[tx1.getId(), new Set([0])]]));
+      expect(projectionControl.projectorCreations - creationsBefore).toBe(3);
 
-    projectionControl.closeFailure = new Error('close failed');
-    controller.abort(new Error('attempt aborted'));
-    await Promise.resolve();
-    expect(projectionControl.projectorCloses - closesBefore).toBe(3);
+      projectionControl.closeFailure = new Error('close failed');
+      controller.abort(new Error('attempt aborted'));
+      await Promise.resolve();
+      expect(projectionControl.projectorCloses - closesBefore).toBe(3);
+    });
 
     // Non-RawTransactionEvidenceError during compact projection disposes projector cleanly
     const ctx2 = createTestContext({ client: client as any });
@@ -512,12 +566,15 @@ describe('cached receive evidence authentication', () => {
     await expect(fetchCompactAuthenticatedTransactions(ctx2, [tx1.getId()])).resolves.toEqual(new Set());
     expect(projectionControl.projectorCloses - closesBefore).toBe(4);
 
-    // RawTransactionEvidenceError during full projection records fail-closed without disposing projector
+    // RawTransactionEvidenceError during full projection records fail-closed without disposing mid-scope
     const ctx3 = createTestContext({ client: client as any });
     const closesBeforeFull = projectionControl.projectorCloses;
     projectionControl.fullFailure = new RawTransactionEvidenceError('evidence_digest_mismatch');
-    await expect(fetchAuthenticatedTransactions(ctx3, [tx1.getId()])).resolves.toEqual(new Set());
-    expect(ctx3.rejectedEvidenceReasons.get('evidence_digest_mismatch')).toBe(1);
-    expect(projectionControl.projectorCloses).toBe(closesBeforeFull);
+    await withAttemptEvidenceProjector(ctx3, async () => {
+      await expect(fetchAuthenticatedTransactions(ctx3, [tx1.getId()])).resolves.toEqual(new Set());
+      expect(ctx3.rejectedEvidenceReasons.get('evidence_digest_mismatch')).toBe(1);
+      expect(projectionControl.projectorCloses).toBe(closesBeforeFull);
+    });
+    expect(projectionControl.projectorCloses).toBe(closesBeforeFull + 1);
   });
 });

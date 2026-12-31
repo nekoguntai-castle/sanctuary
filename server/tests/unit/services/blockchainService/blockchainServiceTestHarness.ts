@@ -210,6 +210,7 @@ vi.mock('../../../../src/services/bitcoin/sync/evidenceAuthentication', () => {
       ctx.authenticatedSpentOutpointKeys.clear();
     }),
     releaseAuthenticatedTransactionDetails: vi.fn((ctx) => ctx.txDetailsCache.clear()),
+    withAttemptEvidenceProjector: vi.fn(async (_ctx, task) => task()),
     fetchAuthenticatedOutpoints: vi.fn(fetchLegacyAuthenticatedOutpoints),
     fetchAuthenticatedTransactions: vi.fn(async (ctx, txids) => {
       const accepted = new Set<string>();
