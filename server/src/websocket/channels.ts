@@ -219,6 +219,33 @@ async function checkBatchWalletAccess(
   return hasAccess ? 'allowed' : 'denied';
 }
 
+function admitBatchChannel(
+  client: AuthenticatedWebSocket,
+  channel: string,
+  subscriptions: Map<string, Set<AuthenticatedWebSocket>>,
+  subscribed: string[],
+  errors: { channel: string; reason: string }[],
+): void {
+  if (client.subscriptions.has(channel)) {
+    subscribed.push(channel);
+    return;
+  }
+  if (client.subscriptions.size >= MAX_SUBSCRIPTIONS_PER_CONNECTION) {
+    errors.push({ channel, reason: 'Subscription limit reached' });
+    return;
+  }
+
+  client.subscriptions.add(channel);
+  bumpSubscriptionGeneration(client);
+
+  if (!subscriptions.has(channel)) {
+    subscriptions.set(channel, new Set());
+  }
+  subscriptions.get(channel)!.add(client);
+  subscribed.push(channel);
+  websocketSubscriptions.inc();
+}
+
 /**
  * Handle batch subscribe request (scalable subscription for many channels)
  * Reduces message count from O(N) to O(1) for N channels
@@ -271,28 +298,7 @@ export async function handleSubscribeBatch(
       }
     }
 
-    // Re-check cap synchronously after async access check
-    if (client.subscriptions.has(channel)) {
-      subscribed.push(channel);
-      continue;
-    }
-    if (client.subscriptions.size >= MAX_SUBSCRIPTIONS_PER_CONNECTION) {
-      errors.push({ channel, reason: 'Subscription limit reached' });
-      continue;
-    }
-
-    // Add to subscriptions
-    client.subscriptions.add(channel);
-    bumpSubscriptionGeneration(client);
-
-    if (!subscriptions.has(channel)) {
-      subscriptions.set(channel, new Set());
-    }
-    subscriptions.get(channel)!.add(client);
-    subscribed.push(channel);
-
-    // Track subscription gauge
-    websocketSubscriptions.inc();
+    admitBatchChannel(client, channel, subscriptions, subscribed, errors);
   }
 
   log.info(`Client batch subscribed to ${subscribed.length} channels (${errors.length} errors)`);
