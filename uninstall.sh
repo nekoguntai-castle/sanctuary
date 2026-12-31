@@ -104,6 +104,7 @@ print_kept_host_state() {
         "$runtime_dir/sanctuary.env|secrets, including the encryption key that a database backup needs"
         "$runtime_dir/ssl/|TLS certificate and private key"
         "$runtime_dir/ownership/|deployment records, registrations and locks"
+        "$runtime_dir/recovery/|2FA reset recovery backups"
         "$runtime_dir/compose-resource-labels.$SANCTUARY_PROJECT.yml|generated Compose label overlay"
         "$runtime_dir/backups/|pre-upgrade backup archives"
     )
@@ -229,6 +230,20 @@ if [ "$KEEP_DATA" = false ]; then
             echo -e "${YELLOW}Could not remove $SCRIPT_DIR/$legacy_file${NC}" >&2
         fi
     done
+
+    LEFTOVER_VOLUMES=""
+    if command -v docker >/dev/null 2>&1; then
+        LEFTOVER_VOLUMES="$(docker volume ls -q \
+            --filter "label=com.docker.compose.project=$SANCTUARY_PROJECT" 2>/dev/null || true)"
+    fi
+    if [ -n "$LEFTOVER_VOLUMES" ]; then
+        echo ""
+        echo -e "${YELLOW}Leftover Docker volumes for project '$SANCTUARY_PROJECT' (from previously enabled optional stacks or external/adopted volumes):${NC}"
+        while IFS= read -r vol; do
+            [ -n "$vol" ] || continue
+            echo "  - $vol"
+        done <<< "$LEFTOVER_VOLUMES"
+    fi
 fi
 
 echo ""

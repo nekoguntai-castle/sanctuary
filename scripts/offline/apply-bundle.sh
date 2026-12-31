@@ -169,15 +169,23 @@ prepare_bundle() {
 }
 
 resolve_runtime_env_file() {
-  local runtime_dir default_env legacy_env
+  if [ -n "${SANCTUARY_ENV_FILE:-}" ]; then
+    echo "$SANCTUARY_ENV_FILE"
+    return
+  fi
+
+  local runtime_dir default_env legacy_env legacy_local_env
   runtime_dir="${SANCTUARY_RUNTIME_DIR:-$HOME/.config/sanctuary}"
   default_env="$runtime_dir/sanctuary.env"
   legacy_env="$INSTALL_DIR/.env"
+  legacy_local_env="$INSTALL_DIR/.env.local"
 
   if [ -f "$default_env" ]; then
     echo "$default_env"
   elif [ -f "$legacy_env" ]; then
     echo "$legacy_env"
+  elif [ -f "$legacy_local_env" ]; then
+    echo "$legacy_local_env"
   else
     echo "$default_env"
   fi

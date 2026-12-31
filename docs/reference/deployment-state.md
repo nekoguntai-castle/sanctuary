@@ -57,6 +57,8 @@ finishes.
 | `runtime-tls` | `<runtime-dir>/ssl/fullchain.pem`<br />`<runtime-dir>/ssl/privkey.pem` | TLS certificate and private key for the frontend and the gateway | `covered-by-upgrade-backup` | `keep` |
 | `legacy-checkout-tls` | `<checkout>/docker/nginx/ssl/fullchain.pem`<br />`<checkout>/docker/nginx/ssl/privkey.pem` | TLS files of installations made before the runtime directory existed | `covered-by-upgrade-backup` | `delete-with-data` |
 | `ownership-store` | `<runtime-dir>/ownership/` | Deployment identity, revision pointers and manifests, mutation lock, resource registrations and their signing keys | `operator-backup-required` | `keep` |
+| `recovery-2fa-backups` | `<runtime-dir>/recovery/` | Pre-reset user 2FA recovery backups written by `scripts/reset-user-2fa.sh` | `operator-backup-required` | `keep` |
+| `grafana-quiescence-locks` | `/tmp/sanctuary-grafana-quiescence-locks-<uid>/` | Owner-only lock files serializing Grafana password migrations | `ephemeral` | `ephemeral` |
 | `compose-label-overlay` | `<runtime-dir>/compose-resource-labels.<project>.yml` | Compose overlay that pins the labels of existing volumes and networks | `rebuildable` | `keep` |
 | `upgrade-backup-archives` | `<runtime-dir>/backups/offline-upgrades/` | One pre-upgrade archive per upgrade. Nothing prunes them | `operator-backup-required` | `keep` |
 | `project-mutation-locks` | `/tmp/sanctuary-ownership-<uid>/project-locks/` | Locks held while install, setup, start or backup run | `ephemeral` | `ephemeral` |
@@ -106,6 +108,7 @@ Coverage of everything that is not rebuildable or ephemeral:
 | `runtime-tls` | yes | no | no |
 | `legacy-checkout-tls` | yes | no | no |
 | `ownership-store` | no | no | no |
+| `recovery-2fa-backups` | no | no | no |
 | `upgrade-backup-archives` | no | no | no |
 | `host-db-backups` | no | no | no |
 | `push-credentials` | no | no | no |

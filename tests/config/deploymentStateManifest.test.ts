@@ -104,6 +104,19 @@ function docRows(): Map<string, string[]> {
 }
 
 describe('deployment state manifest', () => {
+  it('registers host recovery backups and per-user Grafana quiescence locks', () => {
+    const byId = new Map(manifest.artifacts.map((artifact) => [artifact.id, artifact]));
+    const recovery = byId.get('recovery-2fa-backups');
+    expect(recovery).toBeDefined();
+    expect(recovery?.locations).toContain('<runtime-dir>/recovery/');
+    expect(recovery?.writers).toContain('scripts/reset-user-2fa.sh');
+
+    const grafanaLocks = byId.get('grafana-quiescence-locks');
+    expect(grafanaLocks).toBeDefined();
+    expect(grafanaLocks?.locations).toContain('/tmp/sanctuary-grafana-quiescence-locks-<uid>/');
+    expect(grafanaLocks?.writers).toContain('scripts/ops/run-grafana-password-migration.sh');
+  });
+
   it('has the declared top-level shape', () => {
     expect(manifest.schemaVersion).toBe(1);
     expect(nonEmptyString(manifest.description)).toBe(true);

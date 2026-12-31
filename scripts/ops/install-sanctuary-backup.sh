@@ -17,7 +17,8 @@ Usage: scripts/ops/install-sanctuary-backup.sh [options]
 Options:
   --service-name NAME      systemd unit name stem (default: sanctuary-backup)
   --output-dir DIR         backup destination (default: $HOME/sanctuary-backups)
-  --postgres-container N   postgres container name (default: sanctuary-postgres-1)
+  --project NAME           Compose project name for label-based postgres lookup
+  --postgres-container N   explicit postgres container name (overrides label lookup)
   --db-name NAME           database name (default: sanctuary)
   --db-user USER           postgres user (default: sanctuary)
   --keep-daily N           dailies to retain (default: 7)
@@ -87,7 +88,9 @@ build_exec_start_line() {
 
 service_name="sanctuary-backup"
 output_dir="${HOME}/sanctuary-backups"
-postgres_container="sanctuary-postgres-1"
+compose_project=""
+postgres_container=""
+postgres_container_explicit=false
 db_name="sanctuary"
 db_user="sanctuary"
 keep_daily=7
@@ -101,7 +104,8 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     --service-name)        service_name="${2:-}"; shift 2 ;;
     --output-dir)          output_dir="${2:-}"; shift 2 ;;
-    --postgres-container)  postgres_container="${2:-}"; shift 2 ;;
+    --project)             compose_project="${2:-}"; shift 2 ;;
+    --postgres-container)  postgres_container="${2:-}"; postgres_container_explicit=true; shift 2 ;;
     --db-name)             db_name="${2:-}"; shift 2 ;;
     --db-user)             db_user="${2:-}"; shift 2 ;;
     --keep-daily)          keep_daily="${2:-}"; shift 2 ;;
@@ -118,7 +122,13 @@ done
 
 validate_name "$service_name" "--service-name"
 [ -n "$output_dir" ] || fail "--output-dir must not be empty"
-[ -n "$postgres_container" ] || fail "--postgres-container must not be empty"
+if [ -n "$compose_project" ]; then
+  validate_name "$compose_project" "--project"
+fi
+if [ "$postgres_container_explicit" = true ]; then
+  [ -n "$postgres_container" ] || fail "--postgres-container must not be empty"
+  reject_control_chars "$postgres_container" "--postgres-container"
+fi
 [ -n "$db_name" ] || fail "--db-name must not be empty"
 [ -n "$db_user" ] || fail "--db-user must not be empty"
 is_positive_integer "$keep_daily" || fail "--keep-daily must be a positive integer"
@@ -129,7 +139,6 @@ fi
 [ -n "$on_calendar" ] || fail "--on-calendar must not be empty"
 [ -n "$systemd_user_dir" ] || fail "--systemd-user-dir must not be empty"
 reject_control_chars "$output_dir" "--output-dir"
-reject_control_chars "$postgres_container" "--postgres-container"
 reject_control_chars "$db_name" "--db-name"
 reject_control_chars "$db_user" "--db-user"
 reject_control_chars "$systemd_user_dir" "--systemd-user-dir"
@@ -142,17 +151,24 @@ mkdir -p "$systemd_user_dir"
 
 service_unit="$systemd_user_dir/${service_name}.service"
 timer_unit="$systemd_user_dir/${service_name}.timer"
-exec_start_line="$(
-  build_exec_start_line \
-    "$backup_script" \
-    --output-dir "$output_dir" \
-    --postgres-container "$postgres_container" \
-    --db-name "$db_name" \
-    --db-user "$db_user" \
-    --keep-daily "$keep_daily" \
-    --keep-weekly "$keep_weekly" \
-    --weekly-day "$weekly_day"
-)"
+exec_args=(
+  "$backup_script"
+  --output-dir "$output_dir"
+)
+if [ -n "$compose_project" ]; then
+  exec_args+=(--project "$compose_project")
+fi
+if [ "$postgres_container_explicit" = true ]; then
+  exec_args+=(--postgres-container "$postgres_container")
+fi
+exec_args+=(
+  --db-name "$db_name"
+  --db-user "$db_user"
+  --keep-daily "$keep_daily"
+  --keep-weekly "$keep_weekly"
+  --weekly-day "$weekly_day"
+)
+exec_start_line="$(build_exec_start_line "${exec_args[@]}")"
 
 cat > "$service_unit" <<UNIT
 [Unit]

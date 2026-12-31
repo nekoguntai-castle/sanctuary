@@ -465,6 +465,7 @@ test_install_writes_systemd_units() {
   assert_file_contains "$units/sanctuary-backup-test.service" "ExecStart=$(systemd_exec_arg "$BACKUP_SCRIPT")"
   assert_file_contains "$units/sanctuary-backup-test.service" "$(systemd_exec_arg "--keep-daily") $(systemd_exec_arg "5")"
   assert_file_contains "$units/sanctuary-backup-test.service" "$(systemd_exec_arg "--output-dir") $(systemd_exec_arg "$TEST_TMP/install-backups")"
+  assert_file_not_contains "$units/sanctuary-backup-test.service" "--postgres-container"
   assert_file_contains "$units/sanctuary-backup-test.timer" 'OnCalendar=Mon..Sun *-*-* 02:30:00'
   assert_file_contains "$units/sanctuary-backup-test.timer" "Unit=sanctuary-backup-test.service"
   # The timer must explicitly target the right service unit; bare default

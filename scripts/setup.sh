@@ -50,6 +50,8 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
+# shellcheck source=scripts/lib/runtime-env.sh
+. "$SCRIPT_DIR/lib/runtime-env.sh"
 # shellcheck source=scripts/ownership/producer-hooks.sh
 . "$SCRIPT_DIR/ownership/producer-hooks.sh"
 # shellcheck source=scripts/ownership/deployment-lifecycle.sh
@@ -68,10 +70,9 @@ DEFAULT_SSL_DIR="$DEFAULT_RUNTIME_DIR/ssl"
 LEGACY_SSL_DIR="$PROJECT_DIR/docker/nginx/ssl"
 LEGACY_DEFAULT_ENCRYPTION_SALT="sanctuary-node-config"
 
-ENV_FILE="${SANCTUARY_ENV_FILE:-$DEFAULT_ENV_FILE}"
+ENV_FILE="${SANCTUARY_ENV_FILE:-$(sanctuary_resolve_env_file "$PROJECT_DIR")}"
 ENV_FILE_IS_LEGACY=false
-if [ -z "${SANCTUARY_ENV_FILE:-}" ] && [ ! -f "$ENV_FILE" ] && [ -f "$LEGACY_ENV_FILE" ]; then
-    ENV_FILE="$LEGACY_ENV_FILE"
+if [ -z "${SANCTUARY_ENV_FILE:-}" ] && { [ "$ENV_FILE" = "$LEGACY_ENV_FILE" ] || [ "$ENV_FILE" = "$LEGACY_LOCAL_ENV_FILE" ]; }; then
     ENV_FILE_IS_LEGACY=true
 fi
 PREEXISTING_RUNTIME_IDENTITY=false
@@ -94,13 +95,9 @@ if [ -f "$legacy_upgrade_identity_file" ]; then
     PREEXISTING_RUNTIME_IDENTITY="$legacy_upgrade_identity_valid"
 fi
 
-SSL_DIR="${SANCTUARY_SSL_DIR:-$DEFAULT_SSL_DIR}"
+SSL_DIR="$(sanctuary_resolve_ssl_dir "$PROJECT_DIR")"
 SSL_DIR_IS_LEGACY=false
-if [ -z "${SANCTUARY_SSL_DIR:-}" ] \
-    && [ ! -f "$SSL_DIR/fullchain.pem" ] \
-    && [ ! -f "$SSL_DIR/privkey.pem" ] \
-    && { [ -f "$LEGACY_SSL_DIR/fullchain.pem" ] || [ -f "$LEGACY_SSL_DIR/privkey.pem" ]; }; then
-    SSL_DIR="$LEGACY_SSL_DIR"
+if [ -z "${SANCTUARY_SSL_DIR:-}" ] && [ "$SSL_DIR" = "$LEGACY_SSL_DIR" ]; then
     SSL_DIR_IS_LEGACY=true
 fi
 COMPOSE_SSL_DIR="${SANCTUARY_COMPOSE_SSL_DIR:-$SSL_DIR}"
@@ -784,6 +781,15 @@ load_or_generate_secrets() {
         source "$ENV_FILE"
         set +a
     fi
+
+    # Re-evaluate SSL_DIR/COMPOSE_SSL_DIR now that SANCTUARY_SSL_DIR from ENV_FILE is loaded.
+    if [ -n "${SANCTUARY_SSL_DIR:-}" ]; then
+        SSL_DIR="$SANCTUARY_SSL_DIR"
+        SSL_DIR_IS_LEGACY=false
+    elif declare -F sanctuary_resolve_ssl_dir >/dev/null 2>&1; then
+        SSL_DIR="$(sanctuary_resolve_ssl_dir "$PROJECT_DIR")"
+    fi
+    COMPOSE_SSL_DIR="${SANCTUARY_COMPOSE_SSL_DIR:-${SSL_DIR:-}}"
 
     # Argument parsing happens before the runtime env is loaded. Transfer any
     # persisted optional-feature preferences that were not explicitly enabled
@@ -1592,9 +1598,8 @@ main() {
     # Check for existing runtime env
     if [ -f "$ENV_FILE" ] && [ "$OPT_FORCE" != true ]; then
         if [ "$OPT_NON_INTERACTIVE" = true ]; then
-            echo -e "${YELLOW}Warning: runtime env already exists at $ENV_FILE. Use --force to overwrite.${NC}"
-            echo "Continuing with existing configuration..."
-            echo ""
+            echo -e "${RED}✗${NC} Runtime env already exists at $ENV_FILE. Re-run with --force to overwrite." >&2
+            exit 1
         elif [ -t 0 ]; then
             echo -e "${YELLOW}Warning: runtime env already exists at $ENV_FILE.${NC}"
             read -p "Overwrite with new secrets? (y/N): " -n 1 -r

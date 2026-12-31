@@ -355,6 +355,7 @@ test_stop_uses_registered_definition() {
     local case_dir="$TEST_TMP_DIR/stop"
     mkdir -p "$case_dir"
     write_runtime_env "$case_dir/sanctuary.env" no no no
+    sed -i '/^ENABLE_MONITORING=/d; /^ENABLE_TOR=/d; /^ENABLE_MCP=/d' "$case_dir/sanctuary.env"
 
     RUNNING_SERVICES=$'grafana\ntor\nmcp' run_start "$case_dir" || return 1
     RUNNING_SERVICES= run_start "$case_dir" --stop || return 1
@@ -365,6 +366,32 @@ test_stop_uses_registered_definition() {
         && assert_contains "$calls" "/ownership/deployments/deploy-sanctuary/revisions/1/compose/02-" \
         && assert_contains "$calls" "--profile mcp" \
         && assert_contains "$calls" " down"
+}
+
+test_explicit_disable_overrides_running_container() {
+    local case_dir="$TEST_TMP_DIR/explicit-disable"
+    mkdir -p "$case_dir"
+    write_runtime_env "$case_dir/sanctuary.env" no no no
+
+    RUNNING_SERVICES=tor run_start "$case_dir" || return 1
+
+    local calls
+    calls="$(cat "$case_dir/docker.log")"
+    assert_not_contains "$calls" "/ownership/deployments/deploy-sanctuary/revisions/1/compose/01-"
+}
+
+test_combinable_flags_and_without_persist() {
+    local case_dir="$TEST_TMP_DIR/combinable-flags"
+    mkdir -p "$case_dir"
+    write_runtime_env "$case_dir/sanctuary.env" no no no
+
+    run_start "$case_dir" --with-monitoring --with-tor || return 1
+    grep -qx 'ENABLE_MONITORING=yes' "$case_dir/sanctuary.env" || return 1
+    grep -qx 'ENABLE_TOR=yes' "$case_dir/sanctuary.env" || return 1
+
+    run_start "$case_dir" --without-tor || return 1
+    grep -qx 'ENABLE_MONITORING=yes' "$case_dir/sanctuary.env" || return 1
+    grep -qx 'ENABLE_TOR=no' "$case_dir/sanctuary.env" || return 1
 }
 
 test_stop_refuses_unregistered_definition() {
@@ -553,6 +580,8 @@ test_reconcile_refuses_stopped_postgres() {
 run_test "setup preserves existing optional preferences" test_setup_preserves_existing_optional_preferences
 run_test "setup explicitly enables MCP" test_setup_explicit_mcp_enable_wins
 run_test "stop uses the registered immutable definition" test_stop_uses_registered_definition
+run_test "explicit ENABLE_TOR=no overrides a running Tor container" test_explicit_disable_overrides_running_container
+run_test "combinable --with-* and --without-* flags persist cleanly" test_combinable_flags_and_without_persist
 run_test "stop refuses an unregistered deployment" test_stop_refuses_unregistered_definition
 run_test "detection ignores foreign and exited services" test_detection_ignores_foreign_and_exited_services
 run_test "with-monitoring preserves peer stacks and persists" test_with_monitoring_is_additive_and_persistent

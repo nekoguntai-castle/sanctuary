@@ -101,7 +101,7 @@ services:
         SANCTUARY_IMAGE_LOCK_SHA256: ${SANCTUARY_IMAGE_LOCK_SHA256:?SANCTUARY_IMAGE_LOCK_SHA256 is required}
         SANCTUARY_BUILD_VERSION: ${SANCTUARY_VERSION:?SANCTUARY_VERSION is required}
         SANCTUARY_BUILD_ID: ${SANCTUARY_BUILD_ID:?SANCTUARY_BUILD_ID is required}
-    container_name: ${TOR_CONTAINER_NAME:-sanctuary-tor}
+    container_name: ${TOR_CONTAINER_NAME:-${SANCTUARY_PROJECT:-sanctuary}-tor}
     restart: "${SANCTUARY_RESTART_POLICY:-unless-stopped}"
     networks:
       - sanctuary-network

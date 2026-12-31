@@ -43,7 +43,7 @@ make_case() {
   COMPOSE_LOG="$CASE_DIR/compose.log"
   mkdir -p "$CHECKOUT/scripts/ownership" "$CHECKOUT/scripts/ci" "$CHECKOUT/config" \
     "$CHECKOUT/docker/nginx/ssl" "$RUNTIME/ssl" "$RUNTIME/ownership/deployments/deploy-sanctuary" \
-    "$RUNTIME/backups/offline-upgrades/20260101-v1"
+    "$RUNTIME/recovery" "$RUNTIME/backups/offline-upgrades/20260101-v1"
   install -m 0755 "$PROJECT_ROOT/uninstall.sh" "$CHECKOUT/uninstall.sh"
   install -m 0644 "$PROJECT_ROOT/scripts/ownership/producer-hooks.sh" "$CHECKOUT/scripts/ownership/"
   install -m 0644 "$PROJECT_ROOT/scripts/ownership/compose-image-registration.sh" "$CHECKOUT/scripts/ownership/"
@@ -82,6 +82,7 @@ runtime_state_listing() {
     "$RUNTIME/sanctuary.env" \
     "$RUNTIME/ssl/" \
     "$RUNTIME/ownership/" \
+    "$RUNTIME/recovery/" \
     "$RUNTIME/compose-resource-labels.sanctuary.yml" \
     "$RUNTIME/backups/"
 }

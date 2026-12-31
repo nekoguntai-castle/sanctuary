@@ -22,7 +22,8 @@ Usage: scripts/ops/sanctuary-backup.sh [options]
 
 Options:
   --output-dir DIR         where to write backups (default: $HOME/sanctuary-backups)
-  --postgres-container N   postgres container name (default: sanctuary-postgres-1)
+  --project NAME           Compose project name for label-based postgres lookup (default: sanctuary)
+  --postgres-container N   explicit postgres container name (overrides label lookup)
   --db-name NAME           database name (default: sanctuary)
   --db-user USER           postgres user (default: sanctuary)
   --keep-daily N           dailies to retain (default: 7)
@@ -59,7 +60,9 @@ is_nonneg_integer() {
 }
 
 output_dir="${HOME}/sanctuary-backups"
-postgres_container="sanctuary-postgres-1"
+compose_project="${SANCTUARY_PROJECT:-${COMPOSE_PROJECT_NAME:-sanctuary}}"
+postgres_container=""
+postgres_container_explicit=false
 db_name="sanctuary"
 db_user="sanctuary"
 keep_daily=7
@@ -75,8 +78,13 @@ while [ "$#" -gt 0 ]; do
       output_dir="${2:-}"
       shift 2
       ;;
+    --project)
+      compose_project="${2:-}"
+      shift 2
+      ;;
     --postgres-container)
       postgres_container="${2:-}"
+      postgres_container_explicit=true
       shift 2
       ;;
     --db-name)
@@ -123,7 +131,10 @@ while [ "$#" -gt 0 ]; do
 done
 
 [ -n "$output_dir" ] || fail "--output-dir must not be empty"
-[ -n "$postgres_container" ] || fail "--postgres-container must not be empty"
+[ -n "$compose_project" ] || fail "--project must not be empty"
+if [ "$postgres_container_explicit" = true ]; then
+  [ -n "$postgres_container" ] || fail "--postgres-container must not be empty"
+fi
 [ -n "$db_name" ] || fail "--db-name must not be empty"
 [ -n "$db_user" ] || fail "--db-user must not be empty"
 is_positive_integer "$keep_daily" || fail "--keep-daily must be a positive integer"
@@ -253,7 +264,24 @@ acquire_lock() {
   fi
 }
 
+resolve_postgres_container() {
+  if [ "$postgres_container_explicit" = true ]; then
+    return 0
+  fi
+  local discovered=""
+  discovered="$(docker ps \
+    --filter "label=com.docker.compose.project=${compose_project}" \
+    --filter "label=com.docker.compose.service=postgres" \
+    --format '{{.Names}}' 2>/dev/null | head -n 1 || true)"
+  if [ -n "$discovered" ]; then
+    postgres_container="$discovered"
+  else
+    postgres_container="${compose_project}-postgres-1"
+  fi
+}
+
 verify_postgres_running() {
+  resolve_postgres_container
   if ! docker ps --filter "name=^${postgres_container}$" --format '{{.Names}}' \
        | grep -Fxq "$postgres_container"; then
     fail "postgres container '$postgres_container' is not running"

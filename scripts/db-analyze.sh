@@ -14,8 +14,17 @@
 
 set -e
 
-# Get container name
-CONTAINER="${POSTGRES_CONTAINER:-sanctuary-postgres-1}"
+# Resolve postgres container by Compose labels unless POSTGRES_CONTAINER is set
+PROJECT="${SANCTUARY_PROJECT:-${COMPOSE_PROJECT_NAME:-sanctuary}}"
+if [ -n "${POSTGRES_CONTAINER:-}" ]; then
+  CONTAINER="$POSTGRES_CONTAINER"
+else
+  CONTAINER="$(docker ps \
+    --filter "label=com.docker.compose.project=${PROJECT}" \
+    --filter "label=com.docker.compose.service=postgres" \
+    --format '{{.Names}}' 2>/dev/null | head -n 1 || true)"
+  CONTAINER="${CONTAINER:-${PROJECT}-postgres-1}"
+fi
 DB_USER="${POSTGRES_USER:-sanctuary}"
 DB_NAME="${POSTGRES_DB:-sanctuary}"
 

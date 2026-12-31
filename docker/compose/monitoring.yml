@@ -64,7 +64,7 @@ services:
   jaeger:
     labels: *sanctuary-container-ownership
     image: jaegertracing/all-in-one:1.53@sha256:60e65bfffe1f66aee96d6fc8b6bf65afd42016be5dcc09d2e15d8462f7d9409c
-    container_name: ${JAEGER_CONTAINER_NAME:-sanctuary-jaeger}
+    container_name: ${JAEGER_CONTAINER_NAME:-${SANCTUARY_PROJECT:-sanctuary}-jaeger}
     restart: "${SANCTUARY_RESTART_POLICY:-unless-stopped}"
     environment:
       COLLECTOR_OTLP_ENABLED: "true"
@@ -102,7 +102,7 @@ services:
   loki:
     labels: *sanctuary-container-ownership
     image: grafana/loki:2.9.0@sha256:b025a0220f390baaab01578aea2fe0ba677584d9f248c3fe5af15f84dd1de60d
-    container_name: ${LOKI_CONTAINER_NAME:-sanctuary-loki}
+    container_name: ${LOKI_CONTAINER_NAME:-${SANCTUARY_PROJECT:-sanctuary}-loki}
     restart: "${SANCTUARY_RESTART_POLICY:-unless-stopped}"
     ports:
       - "${MONITORING_BIND_ADDR:-127.0.0.1}:${LOKI_PORT:-3100}:3100"
@@ -141,7 +141,7 @@ services:
   promtail:
     labels: *sanctuary-container-ownership
     image: grafana/promtail:3.5.0@sha256:507dfecd2f0949475d071c124bea1c26fc4f8c1cff0372eee57478d5b1c5fbff
-    container_name: ${PROMTAIL_CONTAINER_NAME:-sanctuary-promtail}
+    container_name: ${PROMTAIL_CONTAINER_NAME:-${SANCTUARY_PROJECT:-sanctuary}-promtail}
     restart: "${SANCTUARY_RESTART_POLICY:-unless-stopped}"
     depends_on:
       - loki
@@ -186,7 +186,7 @@ services:
   prometheus:
     labels: *sanctuary-container-ownership
     image: prom/prometheus:v2.47.0@sha256:c5dd3503828713c4949ae1bccd1d8d69f382c33d441954674a6b78ebe69c3331
-    container_name: ${PROMETHEUS_CONTAINER_NAME:-sanctuary-prometheus}
+    container_name: ${PROMETHEUS_CONTAINER_NAME:-${SANCTUARY_PROJECT:-sanctuary}-prometheus}
     restart: "${SANCTUARY_RESTART_POLICY:-unless-stopped}"
     ports:
       - "${MONITORING_BIND_ADDR:-127.0.0.1}:${PROMETHEUS_PORT:-9090}:9090"
@@ -239,7 +239,7 @@ services:
   alertmanager:
     labels: *sanctuary-container-ownership
     image: prom/alertmanager:v0.26.0@sha256:361db356b33041437517f1cd298462055580585f26555c317df1a3caf2868552
-    container_name: ${ALERTMANAGER_CONTAINER_NAME:-sanctuary-alertmanager}
+    container_name: ${ALERTMANAGER_CONTAINER_NAME:-${SANCTUARY_PROJECT:-sanctuary}-alertmanager}
     restart: "${SANCTUARY_RESTART_POLICY:-unless-stopped}"
     ports:
       - "${MONITORING_BIND_ADDR:-127.0.0.1}:${ALERTMANAGER_PORT:-9093}:9093"
@@ -332,7 +332,7 @@ services:
   grafana:
     labels: *sanctuary-container-ownership
     image: grafana/grafana:13.2.2@sha256:ac461fb352abc50da10a51c7d02462e9c05488f11f53f14b3ad79a8145f638a0
-    container_name: ${GRAFANA_CONTAINER_NAME:-sanctuary-grafana}
+    container_name: ${GRAFANA_CONTAINER_NAME:-${SANCTUARY_PROJECT:-sanctuary}-grafana}
     restart: "${SANCTUARY_RESTART_POLICY:-unless-stopped}"
     depends_on:
       loki:

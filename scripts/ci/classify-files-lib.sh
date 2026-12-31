@@ -137,6 +137,7 @@ is_root_vitest_input_file() {
     scripts/quality/safety-catch-allowlist.json|\
     scripts/quality/server-cycle-baseline.json|\
     scripts/release/canary/fleet-manifest.json|\
+    scripts/reset-user-2fa.sh|\
     scripts/support-package-runner.mjs|\
     scripts/verify-addresses/docker-compose.yml|\
     scripts/verify-addresses/generate-vectors.ts|\

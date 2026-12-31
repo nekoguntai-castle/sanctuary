@@ -291,11 +291,19 @@ ownership_refresh_checkout_build_identity() {
 ownership_prepare_operator_compose() {
   local checkout_root="${1:-${SANCTUARY_PROJECT_DIR:-$(pwd -P)}}"
   local runtime_dir="${SANCTUARY_RUNTIME_DIR:-$HOME/.config/sanctuary}"
-  local env_file="${SANCTUARY_ENV_FILE:-$runtime_dir/sanctuary.env}"
+  local env_file="" ssl_dir=""
+  local resolver="$SANCTUARY_OWNERSHIP_TOOL_DIR/../lib/runtime-env.sh"
 
-  if [ ! -f "$env_file" ]; then
-    if [ -f "$checkout_root/.env" ]; then env_file="$checkout_root/.env"
-    elif [ -f "$checkout_root/.env.local" ]; then env_file="$checkout_root/.env.local"
+  if [ -f "$resolver" ]; then
+    # shellcheck source=scripts/lib/runtime-env.sh
+    source "$resolver"
+    env_file="$(sanctuary_resolve_env_file "$checkout_root")"
+  else
+    env_file="${SANCTUARY_ENV_FILE:-$runtime_dir/sanctuary.env}"
+    if [ -z "${SANCTUARY_ENV_FILE:-}" ] && [ ! -f "$env_file" ]; then
+      if [ -f "$checkout_root/.env" ]; then env_file="$checkout_root/.env"
+      elif [ -f "$checkout_root/.env.local" ]; then env_file="$checkout_root/.env.local"
+      fi
     fi
   fi
   if [ -f "$env_file" ]; then
@@ -305,10 +313,16 @@ ownership_prepare_operator_compose() {
     set +a
   fi
 
+  if [ -f "$resolver" ]; then
+    ssl_dir="$(sanctuary_resolve_ssl_dir "$checkout_root")"
+  else
+    ssl_dir="${SANCTUARY_SSL_DIR:-$runtime_dir/ssl}"
+  fi
+
   SANCTUARY_PROJECT_DIR="$checkout_root"
   SANCTUARY_RUNTIME_DIR="$runtime_dir"
   SANCTUARY_ENV_FILE="$env_file"
-  SANCTUARY_SSL_DIR="${SANCTUARY_SSL_DIR:-$runtime_dir/ssl}"
+  SANCTUARY_SSL_DIR="$ssl_dir"
   SANCTUARY_COMPOSE_SSL_DIR="${SANCTUARY_COMPOSE_SSL_DIR:-$SANCTUARY_SSL_DIR}"
   SANCTUARY_PROJECT="${SANCTUARY_PROJECT:-${COMPOSE_PROJECT_NAME:-sanctuary}}"
   export SANCTUARY_PROJECT_DIR SANCTUARY_RUNTIME_DIR SANCTUARY_ENV_FILE SANCTUARY_PROJECT

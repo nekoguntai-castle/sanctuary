@@ -8,11 +8,15 @@
 #   ./start.sh                  # Start with defaults
 #   ./start.sh --with-ai        # Deprecated: starts Sanctuary and prints external AI setup guidance
 #   ./start.sh --with-monitoring # Start with monitoring (Grafana/Loki)
+#   ./start.sh --without-monitoring # Disable monitoring and persist preference
 #   ./start.sh --with-tor       # Start with Tor proxy
+#   ./start.sh --without-tor    # Disable Tor proxy and persist preference
 #   ./start.sh --with-mcp       # Start read-only MCP server for local LLMs
+#   ./start.sh --without-mcp    # Disable MCP server and persist preference
 #   ./start.sh --rebuild        # Rebuild containers (after updates)
 #   ./start.sh --stop           # Stop all services
 #   ./start.sh --logs           # View logs
+#   ./start.sh --status         # Show effective config, ownership revision, and service status
 #   ./start.sh --abort-pending  # Discard an unfinished pending revision and return to active
 #   ./start.sh --discard-prepared # Discard an unactivated prepared revision and return to active
 # ============================================
@@ -25,6 +29,8 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
+# shellcheck source=scripts/lib/runtime-env.sh
+. "$SCRIPT_DIR/scripts/lib/runtime-env.sh"
 # shellcheck source=scripts/ownership/producer-hooks.sh
 . "$SCRIPT_DIR/scripts/ownership/producer-hooks.sh"
 # shellcheck source=scripts/ownership/deployment-lifecycle.sh
@@ -34,30 +40,10 @@ SANCTUARY_PROJECT_DIR="$SCRIPT_DIR"
 export SANCTUARY_PROJECT_DIR
 ownership_initialize_build_identity
 
-DEFAULT_RUNTIME_DIR="${SANCTUARY_RUNTIME_DIR:-$HOME/.config/sanctuary}"
+DEFAULT_RUNTIME_DIR="$(sanctuary_default_runtime_dir)"
 SANCTUARY_RUNTIME_DIR="$DEFAULT_RUNTIME_DIR"
 export SANCTUARY_RUNTIME_DIR
-EXTERNAL_ENV_FILE="${SANCTUARY_ENV_FILE:-$DEFAULT_RUNTIME_DIR/sanctuary.env}"
-DEFAULT_SSL_DIR="$SCRIPT_DIR/docker/nginx/ssl"
-EXTERNAL_SSL_DIR="${SANCTUARY_SSL_DIR:-$DEFAULT_RUNTIME_DIR/ssl}"
-
-if [ -f "$EXTERNAL_ENV_FILE" ]; then
-    ENV_FILE="$EXTERNAL_ENV_FILE"
-elif [ -f "$SCRIPT_DIR/.env" ]; then
-    ENV_FILE="$SCRIPT_DIR/.env"
-elif [ -f "$SCRIPT_DIR/.env.local" ]; then
-    ENV_FILE="$SCRIPT_DIR/.env.local"
-else
-    ENV_FILE="$EXTERNAL_ENV_FILE"
-fi
-
-if [ -n "${SANCTUARY_SSL_DIR:-}" ]; then
-    SSL_DIR="$SANCTUARY_SSL_DIR"
-elif [ -f "$EXTERNAL_SSL_DIR/fullchain.pem" ] || [ -f "$EXTERNAL_SSL_DIR/privkey.pem" ]; then
-    SSL_DIR="$EXTERNAL_SSL_DIR"
-else
-    SSL_DIR="$DEFAULT_SSL_DIR"
-fi
+ENV_FILE="$(sanctuary_resolve_env_file "$SCRIPT_DIR")"
 
 # Default ports
 HTTPS_PORT="${HTTPS_PORT:-8443}"
@@ -71,6 +57,7 @@ if [ -f "$ENV_FILE" ]; then
     set +a
 fi
 ownership_refresh_checkout_build_identity
+SSL_DIR="$(sanctuary_resolve_ssl_dir "$SCRIPT_DIR")"
 
 persist_runtime_env_value() {
     local key="$1"
@@ -167,11 +154,13 @@ export HTTPS_PORT HTTP_PORT ENABLE_MONITORING ENABLE_TOR ENABLE_MCP SANCTUARY_EN
 export MCP_BIND_ADDRESS MCP_PORT MCP_ALLOWED_HOSTS MCP_RATE_LIMIT_PER_MINUTE MCP_DEFAULT_PAGE_SIZE MCP_MAX_PAGE_SIZE MCP_MAX_DATE_RANGE_DAYS
 
 # Check SSL certificate expiry
+SSL_CERT_RENEWED=false
 check_ssl_expiry() {
     local cert_file="$SSL_DIR/fullchain.pem"
 
     if [ -f "$cert_file" ] && command -v openssl &> /dev/null; then
-        local expiry_date=$(openssl x509 -enddate -noout -in "$cert_file" 2>/dev/null | cut -d= -f2)
+        local expiry_date
+        expiry_date=$(openssl x509 -enddate -noout -in "$cert_file" 2>/dev/null | cut -d= -f2)
         if [ -n "$expiry_date" ]; then
             # Calculate days until expiry (works on Linux and macOS)
             local expiry_epoch
@@ -184,22 +173,33 @@ check_ssl_expiry() {
             fi
 
             if [ "$expiry_epoch" != "0" ]; then
-                local now_epoch=$(date +%s)
-                local days_left=$(( (expiry_epoch - now_epoch) / 86400 ))
+                local now_epoch days_left
+                now_epoch=$(date +%s)
+                days_left=$(( (expiry_epoch - now_epoch) / 86400 ))
 
                 if [ "$days_left" -lt 30 ]; then
-                    # Only auto-regenerate self-signed certs; warn for CA-signed
-                    local issuer_dn=$(openssl x509 -issuer -noout -in "$cert_file" 2>/dev/null | sed 's/^issuer= *//')
-                    local subject_dn=$(openssl x509 -subject -noout -in "$cert_file" 2>/dev/null | sed 's/^subject= *//')
-                    local is_self_signed=false
+                    # Only auto-regenerate Sanctuary's default CN=localhost self-signed cert.
+                    # Custom-domain self-signed certs and CA-signed certs are warned, never overwritten.
+                    local issuer_dn subject_dn is_self_signed is_default_localhost_cert
+                    issuer_dn=$(openssl x509 -issuer -noout -in "$cert_file" 2>/dev/null | sed 's/^issuer= *//')
+                    subject_dn=$(openssl x509 -subject -noout -in "$cert_file" 2>/dev/null | sed 's/^subject= *//')
+                    is_self_signed=false
+                    is_default_localhost_cert=false
                     if [ "$issuer_dn" = "$subject_dn" ]; then
                         is_self_signed=true
+                        if printf '%s\n' "$subject_dn" | grep -Eq '(^|, *|/)CN *= *localhost($|,|/)'; then
+                            is_default_localhost_cert=true
+                        fi
                     fi
 
                     if [ "$days_left" -le 0 ]; then
                         echo ""
-                        if [ "$is_self_signed" = true ]; then
-                            echo -e "\033[0;31mSSL certificate has expired — auto-regenerating...\033[0m"
+                        if [ "$is_default_localhost_cert" = true ]; then
+                            echo -e "\033[0;31mSSL certificate (CN=localhost) has expired — auto-regenerating...\033[0m"
+                        elif [ "$is_self_signed" = true ]; then
+                            echo -e "\033[0;31mWarning: custom self-signed SSL certificate ($subject_dn) has expired!\033[0m"
+                            echo "  Refusing to overwrite your custom certificate with CN=localhost. Renew it manually."
+                            echo ""
                         else
                             echo -e "\033[0;31mWarning: SSL certificate has expired!\033[0m"
                             echo "  This is a CA-signed certificate — renew it with your certificate provider."
@@ -207,8 +207,12 @@ check_ssl_expiry() {
                         fi
                     elif [ "$days_left" -lt 30 ]; then
                         echo ""
-                        if [ "$is_self_signed" = true ]; then
-                            echo -e "\033[1;33mSSL certificate expires in $days_left days — auto-regenerating...\033[0m"
+                        if [ "$is_default_localhost_cert" = true ]; then
+                            echo -e "\033[1;33mSSL certificate (CN=localhost) expires in $days_left days — auto-regenerating...\033[0m"
+                        elif [ "$is_self_signed" = true ]; then
+                            echo -e "\033[1;33mWarning: custom self-signed SSL certificate ($subject_dn) expires in $days_left days.\033[0m"
+                            echo "  Refusing to overwrite your custom certificate with CN=localhost. Renew it manually."
+                            echo ""
                         else
                             echo -e "\033[1;33mWarning: SSL certificate expires in $days_left days.\033[0m"
                             echo "  This is a CA-signed certificate — renew it with your certificate provider."
@@ -216,14 +220,31 @@ check_ssl_expiry() {
                         fi
                     fi
 
-                    if [ "$is_self_signed" = true ]; then
+                    if [ "$is_default_localhost_cert" = true ]; then
+                        local before_fp after_fp
+                        before_fp=$(openssl x509 -noout -fingerprint -sha256 -in "$cert_file" 2>/dev/null || true)
                         SANCTUARY_SSL_DIR="$SSL_DIR" bash "$SCRIPT_DIR/docker/nginx/ssl/generate-certs.sh" localhost
+                        after_fp=$(openssl x509 -noout -fingerprint -sha256 -in "$cert_file" 2>/dev/null || true)
+                        if [ -n "$after_fp" ] && [ "$after_fp" != "$before_fp" ]; then
+                            SSL_CERT_RENEWED=true
+                        fi
                         echo -e "\033[0;32mSSL certificate regenerated.\033[0m"
                         echo ""
                     fi
                 fi
             fi
         fi
+    fi
+}
+
+reload_tls_consumers_if_renewed() {
+    [ "$SSL_CERT_RENEWED" = true ] || return 0
+    echo "Reloading TLS consumers with renewed certificate..."
+    if [ -n "$(docker compose "${COMPOSE_FILE_ARGS[@]}" ps -q frontend 2>/dev/null || true)" ]; then
+        docker compose "${COMPOSE_FILE_ARGS[@]}" exec -T frontend nginx -s reload
+    fi
+    if [ -n "$(docker compose "${COMPOSE_FILE_ARGS[@]}" ps -q gateway 2>/dev/null || true)" ]; then
+        docker compose "${COMPOSE_FILE_ARGS[@]}" restart gateway
     fi
 }
 
@@ -298,9 +319,126 @@ check_docker_prerequisites() {
     fi
 }
 
-# Run Docker checks (skip for offline ownership pointer recovery and help)
-case "${1:-}" in
-    --abort-pending|--discard-prepared|--help|-h)
+# Run Docker checks only for commands that require Docker
+show_help() {
+    echo "Usage: ./start.sh [options]"
+    echo ""
+    echo "Options:"
+    echo "  (none)               Start Sanctuary"
+    echo "  --with-ai            Deprecated: start Sanctuary and print external AI setup guidance"
+    echo "  --with-monitoring    Start with monitoring (Grafana/Loki/Promtail)"
+    echo "  --without-monitoring Disable monitoring and persist preference"
+    echo "  --with-tor           Start with Tor proxy for privacy"
+    echo "  --without-tor        Disable Tor proxy and persist preference"
+    echo "  --with-mcp           Start read-only MCP server for local LLM clients"
+    echo "  --without-mcp        Disable MCP server and persist preference"
+    echo "  --rebuild            Rebuild containers (use after updates)"
+    echo "  --stop               Stop all services"
+    echo "  --logs               View container logs"
+    echo "  --status             Print effective config, ownership revision, and service status"
+    echo "  --abort-pending      Discard an unfinished pending revision and return to active"
+    echo "  --discard-prepared   Discard an unactivated prepared revision and return to active"
+    echo "  --help, -h           Show this help"
+    echo ""
+    echo "Flags --with-*, --without-*, and --rebuild may be combined."
+    echo ""
+    echo "Environment variables:"
+    echo "  HTTPS_PORT       HTTPS port (default: 8443)"
+    echo "  HTTP_PORT        HTTP redirect port (default: 8080)"
+    echo "  GRAFANA_PORT     Grafana port (default: 3000)"
+    echo "  MCP_PORT         MCP host port (default: 3003)"
+    echo "  MCP_BIND_ADDRESS Host bind address for MCP (default: 127.0.0.1)"
+}
+
+ACTION="start"
+OPT_WITH_AI=false
+OPT_REBUILD=false
+OPT_MONITORING=""
+OPT_TOR=""
+OPT_MCP=""
+
+set_exclusive_action() {
+    local requested="$1"
+    if [ "$ACTION" != "start" ] && [ "$ACTION" != "$requested" ]; then
+        echo "Error: cannot combine --${ACTION} with --${requested}." >&2
+        exit 1
+    fi
+    ACTION="$requested"
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --help|-h)
+            show_help
+            exit 0
+            ;;
+        --stop)
+            set_exclusive_action stop
+            shift
+            ;;
+        --logs)
+            set_exclusive_action logs
+            shift
+            ;;
+        --status)
+            set_exclusive_action status
+            shift
+            ;;
+        --abort-pending)
+            set_exclusive_action abort-pending
+            shift
+            ;;
+        --discard-prepared)
+            set_exclusive_action discard-prepared
+            shift
+            ;;
+        --with-ai)
+            OPT_WITH_AI=true
+            shift
+            ;;
+        --with-monitoring)
+            OPT_MONITORING="yes"
+            shift
+            ;;
+        --without-monitoring)
+            OPT_MONITORING="no"
+            shift
+            ;;
+        --with-tor)
+            OPT_TOR="yes"
+            shift
+            ;;
+        --without-tor)
+            OPT_TOR="no"
+            shift
+            ;;
+        --with-mcp)
+            OPT_MCP="yes"
+            shift
+            ;;
+        --without-mcp)
+            OPT_MCP="no"
+            shift
+            ;;
+        --rebuild)
+            OPT_REBUILD=true
+            shift
+            ;;
+        *)
+            echo "Error: Unknown option: $1" >&2
+            echo "Run './start.sh --help' for usage." >&2
+            exit 1
+            ;;
+    esac
+done
+
+if [ "$ACTION" != "start" ] && { [ -n "$OPT_MONITORING" ] || [ -n "$OPT_TOR" ] || [ -n "$OPT_MCP" ] || [ "$OPT_REBUILD" = true ] || [ "$OPT_WITH_AI" = true ]; }; then
+    echo "Error: --${ACTION} cannot be combined with stack or rebuild flags." >&2
+    exit 1
+fi
+
+case "$ACTION" in
+    status|abort-pending|discard-prepared)
         ;;
     *)
         check_docker_prerequisites
@@ -309,17 +447,19 @@ esac
 
 # Check if local images exist - if not, we need to build
 NEED_BUILD="no"
-if ! docker image inspect sanctuary-backend:${SANCTUARY_IMAGE_TAG:-local} &>/dev/null; then
-    NEED_BUILD="yes"
-fi
-if ! docker image inspect sanctuary-migrate:${SANCTUARY_IMAGE_TAG:-local} &>/dev/null; then
-    NEED_BUILD="yes"
-fi
-if ! docker image inspect sanctuary-frontend:${SANCTUARY_IMAGE_TAG:-local} &>/dev/null; then
-    NEED_BUILD="yes"
-fi
-if ! docker image inspect sanctuary-gateway:${SANCTUARY_IMAGE_TAG:-local} &>/dev/null; then
-    NEED_BUILD="yes"
+if [ "$ACTION" = "start" ]; then
+    if ! docker image inspect sanctuary-backend:${SANCTUARY_IMAGE_TAG:-local} &>/dev/null; then
+        NEED_BUILD="yes"
+    fi
+    if ! docker image inspect sanctuary-migrate:${SANCTUARY_IMAGE_TAG:-local} &>/dev/null; then
+        NEED_BUILD="yes"
+    fi
+    if ! docker image inspect sanctuary-frontend:${SANCTUARY_IMAGE_TAG:-local} &>/dev/null; then
+        NEED_BUILD="yes"
+    fi
+    if ! docker image inspect sanctuary-gateway:${SANCTUARY_IMAGE_TAG:-local} &>/dev/null; then
+        NEED_BUILD="yes"
+    fi
 fi
 
 set_start_flags() {
@@ -375,25 +515,36 @@ detect_enabled_stacks() {
     HAS_MONITORING="no"
     HAS_TOR="no"
     HAS_MCP="no"
-    [ "${ENABLE_MONITORING:-no}" = "yes" ] && HAS_MONITORING="yes"
-    [ "${ENABLE_TOR:-no}" = "yes" ] && HAS_TOR="yes"
-    [ "${ENABLE_MCP:-no}" = "yes" ] && HAS_MCP="yes"
+    [ "${ENABLE_MONITORING:-}" = "yes" ] && HAS_MONITORING="yes"
+    [ "${ENABLE_TOR:-}" = "yes" ] && HAS_TOR="yes"
+    [ "${ENABLE_MCP:-}" = "yes" ] && HAS_MCP="yes"
 
-    while IFS= read -r service; do
-        case "$service" in
-            grafana|loki|promtail|prometheus|alertmanager|jaeger)
-                HAS_MONITORING="yes"
-                ;;
-            tor|tor-ingress)
-                HAS_TOR="yes"
-                ;;
-            mcp)
-                HAS_MCP="yes"
-                ;;
-        esac
-    done < <(docker "${docker_ps_args[@]}" \
-        --filter "label=com.docker.compose.project=$project_name" \
-        --format '{{.Label "com.docker.compose.service"}}')
+    # Explicit ENABLE_*=no disables a stack even if a leftover container is running.
+    # Auto-detect from running containers only when the preference is unset (or during
+    # unregistered --logs inspection where include_stopped=yes).
+    if command -v docker >/dev/null 2>&1; then
+        while IFS= read -r service; do
+            case "$service" in
+                grafana|loki|promtail|prometheus|alertmanager|jaeger)
+                    if [ "$include_stopped" = "yes" ] || [ -z "${ENABLE_MONITORING:-}" ]; then
+                        HAS_MONITORING="yes"
+                    fi
+                    ;;
+                tor|tor-ingress)
+                    if [ "$include_stopped" = "yes" ] || [ -z "${ENABLE_TOR:-}" ]; then
+                        HAS_TOR="yes"
+                    fi
+                    ;;
+                mcp)
+                    if [ "$include_stopped" = "yes" ] || [ -z "${ENABLE_MCP:-}" ]; then
+                        HAS_MCP="yes"
+                    fi
+                    ;;
+            esac
+        done < <(docker "${docker_ps_args[@]}" \
+            --filter "label=com.docker.compose.project=$project_name" \
+            --format '{{.Label "com.docker.compose.service"}}' 2>/dev/null || true)
+    fi
 }
 
 configure_enabled_stacks() {
@@ -494,6 +645,7 @@ start_compose_stack() {
         docker compose "${COMPOSE_FILE_ARGS[@]}" $profiles up $up_flags < /dev/null
         deployment_transition stack_started
     fi
+    reload_tls_consumers_if_renewed
     if deployment_stage_before health_verified; then
         wait_for_routed_api
         deployment_transition health_verified
@@ -506,7 +658,7 @@ prepare_start_lock() {
     deployment_lock_only_acquire
     trap deployment_lock_release EXIT
     ensure_runtime_generated_secrets
-    check_ssl_expiry 2>/dev/null || true
+    check_ssl_expiry
 }
 
 resolve_start_deployment() {
@@ -537,209 +689,159 @@ wait_for_routed_api() {
     return 1
 }
 
+print_deployment_status() {
+    local deploy_dir="$SANCTUARY_RUNTIME_DIR/ownership/deployments/$SANCTUARY_DEPLOYMENT_ID"
+    local active_gen="none" pending_gen="none" prepared_gen="none"
+    if [ -f "$deploy_dir/active-revision.json" ]; then
+        active_gen="$(node -e 'const d = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); process.stdout.write(String(d.generation ?? "none"));' "$deploy_dir/active-revision.json" 2>/dev/null || echo unknown)"
+    fi
+    if [ -f "$deploy_dir/pending-revision.json" ]; then
+        pending_gen="$(node -e 'const d = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); process.stdout.write(`${d.generation ?? "unknown"} (${d.stage ?? "unknown"})`);' "$deploy_dir/pending-revision.json" 2>/dev/null || echo unknown)"
+    fi
+    if [ -f "$deploy_dir/prepared-revision.json" ]; then
+        prepared_gen="$(node -e 'const d = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); process.stdout.write(String(d.generation ?? "none"));' "$deploy_dir/prepared-revision.json" 2>/dev/null || echo unknown)"
+    fi
+
+    detect_enabled_stacks
+    echo "Sanctuary Deployment Status"
+    echo "  Env file:       $ENV_FILE"
+    echo "  SSL dir:        $SSL_DIR"
+    echo "  Project:        $SANCTUARY_PROJECT"
+    echo "  Deployment ID:  $SANCTUARY_DEPLOYMENT_ID"
+    echo "  Revisions:      active=$active_gen pending=$pending_gen prepared=$prepared_gen"
+    echo "  Stacks:         monitoring=$HAS_MONITORING tor=$HAS_TOR mcp=$HAS_MCP"
+    echo "  Services:"
+    if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+        local services
+        services="$(docker ps -a \
+            --filter "label=com.docker.compose.project=$SANCTUARY_PROJECT" \
+            --format '    {{.Label "com.docker.compose.service"}}: {{.Status}}' 2>/dev/null || true)"
+        if [ -n "$services" ]; then
+            printf '%s\n' "$services"
+        else
+            echo "    (no containers found for project '$SANCTUARY_PROJECT')"
+        fi
+    else
+        echo "    (Docker unavailable)"
+    fi
+}
+
 configure_compose_files
 
-case "${1:-}" in
-    --stop)
+case "$ACTION" in
+    stop)
         echo "Stopping Sanctuary..."
         "$SCRIPT_DIR/scripts/ownership/run-operator-compose.sh" down
         echo "Sanctuary stopped."
         ;;
-    --abort-pending)
+    abort-pending)
         echo "Aborting pending deployment revision..."
         IFS=$'\t' read -r _ aborted_gen active_gen <<< "$(deployment_abort_pending)"
         echo "Aborted pending generation ${aborted_gen}. Active generation: ${active_gen}."
         ;;
-    --discard-prepared)
+    discard-prepared)
         echo "Discarding prepared deployment revision..."
         IFS=$'\t' read -r _ discarded_gen active_gen <<< "$(deployment_discard_prepared)"
         echo "Discarded prepared generation ${discarded_gen}. Active generation: ${active_gen}."
         ;;
-    --logs)
-        detect_enabled_stacks yes
-        configure_enabled_stacks
-        docker compose -p "$SANCTUARY_PROJECT" "${COMPOSE_FILE_ARGS[@]}" $MCP_PROFILE logs -f
+    logs)
+        active_pointer="$SANCTUARY_RUNTIME_DIR/ownership/deployments/$SANCTUARY_DEPLOYMENT_ID/active-revision.json"
+        if [ -f "$active_pointer" ]; then
+            "$SCRIPT_DIR/scripts/ownership/run-operator-compose.sh" logs -f
+        else
+            detect_enabled_stacks yes
+            configure_enabled_stacks
+            docker compose -p "$SANCTUARY_PROJECT" --env-file "$ENV_FILE" "${COMPOSE_FILE_ARGS[@]}" $MCP_PROFILE logs -f
+        fi
         ;;
-    --with-ai)
-        echo "Starting Sanctuary..."
-        echo ""
-        echo "Note: --with-ai no longer starts a bundled model container."
-        echo "      Run Ollama, LM Studio, or another trusted provider outside Sanctuary,"
-        echo "      then configure its endpoint in Admin → AI Settings."
-        echo ""
-        detect_enabled_stacks
-        configure_enabled_stacks
-        prepare_start_lock
-        resolve_start_deployment
-        set_start_flags
-        start_compose_stack "$MCP_PROFILE" "$UP_FLAGS" "$BUILD_MODE"
-        echo ""
-        echo "Sanctuary is running at https://localhost:${HTTPS_PORT}"
-        echo ""
-        echo "AI Setup:"
-        echo "  1. Start a provider outside Sanctuary, for example: ollama serve"
-        echo "  2. Go to Admin → Feature Flags and enable aiAssistant"
-        echo "  3. Go to Admin → AI Settings and enable AI Features"
-        echo "  4. Set the provider endpoint, for example http://host.docker.internal:11434"
-        echo "  5. Detect/select a model and save"
+    status)
+        print_deployment_status
         ;;
-    --with-mcp)
-        echo "Starting Sanctuary with read-only MCP server..."
-        echo ""
-        echo "MCP will bind to ${MCP_BIND_ADDRESS:-127.0.0.1}:${MCP_PORT:-3003}."
-        echo "Create an MCP API key from Admin before connecting an LLM client."
-        echo ""
-        detect_enabled_stacks
-        HAS_MCP="yes"
-        ENABLE_MCP="yes"
-        export ENABLE_MCP
-        prepare_start_lock
-        persist_runtime_env_value "ENABLE_MCP" "yes"
-        resolve_start_deployment
-        set_start_flags
-        start_compose_stack "$MCP_PROFILE" "$UP_FLAGS" "$BUILD_MODE"
-        echo ""
-        echo "Sanctuary is running at https://localhost:${HTTPS_PORT}"
-        echo "MCP endpoint: http://${MCP_BIND_ADDRESS:-127.0.0.1}:${MCP_PORT:-3003}/mcp"
-        ;;
-    --with-monitoring)
-        echo "Starting Sanctuary with monitoring stack (Grafana/Loki/Promtail)..."
-        echo ""
-        echo "Note: First-time setup will download monitoring images (~500MB total)."
-        echo ""
-        detect_enabled_stacks
-        HAS_MONITORING="yes"
-        ENABLE_MONITORING="yes"
-        export ENABLE_MONITORING
-        prepare_start_lock
-        persist_runtime_env_value "ENABLE_MONITORING" "yes"
-        resolve_start_deployment
-        set_start_flags
-        start_compose_stack "$MCP_PROFILE" "$UP_FLAGS" "$BUILD_MODE"
-        echo ""
-        echo "Sanctuary is running at https://localhost:${HTTPS_PORT}"
-        echo ""
-        echo "Monitoring:"
-        echo "  Grafana: http://localhost:${GRAFANA_PORT:-3000}"
-        echo "    Username: admin"
-        echo "    Password: (your GRAFANA_PASSWORD)"
-        echo ""
-        echo "  Dashboards are pre-configured with Sanctuary logs."
-        ;;
-    --with-tor)
-        echo "Starting Sanctuary with Tor proxy..."
-        echo ""
-        echo "Note: First-time setup will download the Tor image (~50MB)."
-        echo ""
-        detect_enabled_stacks
-        HAS_TOR="yes"
-        ENABLE_TOR="yes"
-        export ENABLE_TOR
-        prepare_start_lock
-        persist_runtime_env_value "ENABLE_TOR" "yes"
-        resolve_start_deployment
-        set_start_flags
-        start_compose_stack "$MCP_PROFILE" "$UP_FLAGS" "$BUILD_MODE"
-        echo ""
-        echo "Sanctuary is running at https://localhost:${HTTPS_PORT}"
-        echo ""
-        echo "Tor Setup (Electrum privacy):"
-        echo "  1. Go to Admin → Node Configuration"
-        echo "  2. Enable 'Proxy / Tor'"
-        echo "  3. Select 'Tor Container' preset (tor:9050)"
-        echo "  4. Save and test connection"
-        echo ""
-        echo "Payjoin over Tor:"
-        echo "  1. Wait ~30s for the hidden service to initialize"
-        echo "  2. Get your .onion address:"
-        echo "       docker exec sanctuary-tor cat /var/lib/tor/hidden_service/hostname"
-        echo "  3. Add to your .env:"
-        echo "       PAYJOIN_PUBLIC_URL=http://<your-onion-address>.onion"
-        echo "  4. Enable the payjoinSupport feature flag in Admin → Feature Flags"
-        ;;
-    --rebuild)
-        if [ "$IS_OFFLINE_INSTALL" = true ] && [ "${SANCTUARY_ALLOW_OFFLINE_REBUILD:-false}" != "true" ]; then
+    start)
+        if [ "$OPT_REBUILD" = true ] && [ "$IS_OFFLINE_INSTALL" = true ] && [ "${SANCTUARY_ALLOW_OFFLINE_REBUILD:-false}" != "true" ]; then
             echo "Error: --rebuild is disabled for offline installs."
             echo "Apply a newer signed offline bundle with ./install.sh --offline-bundle <bundle.tar.gz>."
             echo "Set SANCTUARY_ALLOW_OFFLINE_REBUILD=true only for deliberate development recovery."
             exit 1
         fi
 
-        echo "Rebuilding and starting Sanctuary..."
-
-        detect_enabled_stacks
-        prepare_start_lock
-        resolve_start_deployment
-
-        # Generate SSL certificates if missing and openssl is available
-        if [ ! -f "$SSL_DIR/fullchain.pem" ] || [ ! -f "$SSL_DIR/privkey.pem" ]; then
-            if command -v openssl &>/dev/null; then
-                echo "Generating SSL certificates..."
-                mkdir -p "$SSL_DIR"
-                chmod +x "$SCRIPT_DIR/docker/nginx/ssl/generate-certs.sh" 2>/dev/null || true
-                if SANCTUARY_SSL_DIR="$SSL_DIR" bash "$SCRIPT_DIR/docker/nginx/ssl/generate-certs.sh" localhost; then
-                    echo "SSL certificates generated successfully"
-                else
-                    echo "Warning: Failed to generate SSL certificates"
-                fi
-            else
-                echo "Warning: SSL certificates missing and openssl not available"
-                echo "  Install openssl to enable HTTPS: sudo apt install openssl"
-            fi
+        if [ "$OPT_REBUILD" = true ]; then
+            echo "Rebuilding and starting Sanctuary..."
+        else
+            echo "Starting Sanctuary..."
         fi
 
-        start_compose_stack "$MCP_PROFILE" "-d --no-build" rebuild
-        echo ""
-        echo "Sanctuary is running at https://localhost:${HTTPS_PORT}"
-        ;;
-    --help|-h)
-        echo "Usage: ./start.sh [option]"
-        echo ""
-        echo "Options:"
-        echo "  (none)            Start Sanctuary"
-        echo "  --with-ai         Deprecated: start Sanctuary and print external AI setup guidance"
-        echo "  --with-monitoring Start with monitoring (Grafana/Loki/Promtail)"
-        echo "  --with-tor        Start with Tor proxy for privacy"
-        echo "  --with-mcp        Start read-only MCP server for local LLM clients"
-        echo "  --rebuild         Rebuild containers (use after updates)"
-        echo "  --stop            Stop all services"
-        echo "  --logs            View container logs"
-        echo "  --abort-pending   Discard an unfinished pending revision and return to active"
-        echo "  --discard-prepared Discard an unactivated prepared revision and return to active"
-        echo "  --help            Show this help"
-        echo ""
-        echo "Environment variables:"
-        echo "  HTTPS_PORT    HTTPS port (default: 8443)"
-        echo "  HTTP_PORT     HTTP redirect port (default: 8080)"
-        echo "  GRAFANA_PORT  Grafana port (default: 3000)"
-        echo "  MCP_PORT      MCP host port (default: 3003)"
-        echo "  MCP_BIND_ADDRESS Host bind address for MCP (default: 127.0.0.1)"
-        echo ""
-        echo "AI Setup:"
-        echo "  Run Ollama, LM Studio, or another provider outside Sanctuary."
-        echo "  Then configure the endpoint in Admin → AI Settings."
-        echo ""
-        echo "Monitoring:"
-        echo "  Run './start.sh --with-monitoring' to enable monitoring."
-        echo "  Access Grafana at http://localhost:3000 (admin / your GRAFANA_PASSWORD)"
-        echo ""
-        echo "Tor Privacy:"
-        echo "  Run './start.sh --with-tor' to enable Tor proxy."
-        echo "  Then enable in Admin → Node Configuration → Proxy / Tor."
-        echo ""
-        echo "MCP:"
-        echo "  Run './start.sh --with-mcp' to enable read-only MCP access."
-        echo "  Endpoint: http://127.0.0.1:3003/mcp"
-        ;;
-    *)
-        echo "Starting Sanctuary..."
+        if [ "$OPT_WITH_AI" = true ]; then
+            echo ""
+            echo "Note: --with-ai no longer starts a bundled model container."
+            echo "      Run Ollama, LM Studio, or another trusted provider outside Sanctuary,"
+            echo "      then configure its endpoint in Admin → AI Settings."
+            echo ""
+        fi
+
         detect_enabled_stacks
+        if [ -n "$OPT_MONITORING" ]; then
+            HAS_MONITORING="$OPT_MONITORING"
+            ENABLE_MONITORING="$OPT_MONITORING"
+            export ENABLE_MONITORING
+        fi
+        if [ -n "$OPT_TOR" ]; then
+            HAS_TOR="$OPT_TOR"
+            ENABLE_TOR="$OPT_TOR"
+            export ENABLE_TOR
+        fi
+        if [ -n "$OPT_MCP" ]; then
+            HAS_MCP="$OPT_MCP"
+            ENABLE_MCP="$OPT_MCP"
+            export ENABLE_MCP
+        fi
+
+        configure_enabled_stacks
         prepare_start_lock
+        [ -n "$OPT_MONITORING" ] && persist_runtime_env_value "ENABLE_MONITORING" "$OPT_MONITORING"
+        [ -n "$OPT_TOR" ] && persist_runtime_env_value "ENABLE_TOR" "$OPT_TOR"
+        [ -n "$OPT_MCP" ] && persist_runtime_env_value "ENABLE_MCP" "$OPT_MCP"
         resolve_start_deployment
 
-        set_start_flags
-        start_compose_stack "$MCP_PROFILE" "$UP_FLAGS" "$BUILD_MODE"
+        if [ "$OPT_REBUILD" = true ]; then
+            # Generate SSL certificates if missing and openssl is available
+            if [ ! -f "$SSL_DIR/fullchain.pem" ] || [ ! -f "$SSL_DIR/privkey.pem" ]; then
+                if command -v openssl &>/dev/null; then
+                    echo "Generating SSL certificates..."
+                    mkdir -p "$SSL_DIR"
+                    chmod +x "$SCRIPT_DIR/docker/nginx/ssl/generate-certs.sh" 2>/dev/null || true
+                    if SANCTUARY_SSL_DIR="$SSL_DIR" bash "$SCRIPT_DIR/docker/nginx/ssl/generate-certs.sh" localhost; then
+                        echo "SSL certificates generated successfully"
+                    else
+                        echo "Warning: Failed to generate SSL certificates"
+                    fi
+                else
+                    echo "Warning: SSL certificates missing and openssl not available"
+                    echo "  Install openssl to enable HTTPS: sudo apt install openssl"
+                fi
+            fi
+            start_compose_stack "$MCP_PROFILE" "-d --no-build" rebuild
+        else
+            set_start_flags
+            start_compose_stack "$MCP_PROFILE" "$UP_FLAGS" "$BUILD_MODE"
+        fi
+
         echo ""
         echo "Sanctuary is running at https://localhost:${HTTPS_PORT}"
+        if [ "$OPT_MCP" = "yes" ]; then
+            echo "MCP endpoint: http://${MCP_BIND_ADDRESS:-127.0.0.1}:${MCP_PORT:-3003}/mcp"
+        fi
+        if [ "$OPT_MONITORING" = "yes" ]; then
+            echo ""
+            echo "Monitoring:"
+            echo "  Grafana: http://localhost:${GRAFANA_PORT:-3000}"
+            echo "    Username: admin"
+            echo "    Password: (your GRAFANA_PASSWORD)"
+        fi
+        if [ "$OPT_TOR" = "yes" ]; then
+            echo ""
+            echo "Tor hidden service address:"
+            echo "  docker exec ${TOR_CONTAINER_NAME:-${SANCTUARY_PROJECT:-sanctuary}-tor} cat /var/lib/tor/hidden_service/hostname"
+        fi
         ;;
 esac

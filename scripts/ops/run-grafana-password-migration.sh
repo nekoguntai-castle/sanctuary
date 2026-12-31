@@ -13,7 +13,7 @@ compose_args=("$@")
 export SANCTUARY_PROJECT_DIR="$project_dir"
 
 readonly migration_script_sha256="499bcae312b11e1d66fbff0ca02ef02ce299505cbe93370de66aeda380115429"
-readonly canonical_lock_root="/tmp/sanctuary-grafana-quiescence-locks"
+readonly canonical_lock_root="/tmp/sanctuary-grafana-quiescence-locks-$(id -u)"
 resolved_project=""
 resolved_data_volume=""
 resolved_control_volume=""
@@ -614,12 +614,12 @@ run_with_optional_flock() {
     [ ! -L "$canonical_lock_root" ] \
         || fail "canonical quiescence lock path must not be a symlink."
     mkdir -p "$canonical_lock_root"
-    chmod 1777 "$canonical_lock_root" 2>/dev/null || true
+    chmod 700 "$canonical_lock_root" 2>/dev/null || true
     lock_file="$canonical_lock_root/$resolved_project--$resolved_data_volume--$resolved_control_volume.lock"
     [ ! -L "$lock_file" ] || fail "canonical quiescence lock file must not be a symlink."
-    umask 000
+    umask 077
     : >> "$lock_file" || fail "canonical quiescence lock file is unavailable."
-    chmod 666 "$lock_file" 2>/dev/null || true
+    chmod 600 "$lock_file" 2>/dev/null || true
     exec 9<>"$lock_file" || fail "canonical quiescence lock could not be opened."
     flock -n 9 || fail "another Grafana start or migration owns the quiescence lock."
     run_locked_workflow

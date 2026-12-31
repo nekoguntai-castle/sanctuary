@@ -325,11 +325,25 @@ ensure_install_deployment_lock() {
 }
 
 resolve_runtime_env_file() {
+    local resolver="$INSTALL_SCRIPT_DIR/scripts/lib/runtime-env.sh"
+    if [ -f "$resolver" ]; then
+        # shellcheck source=scripts/lib/runtime-env.sh
+        source "$resolver"
+        sanctuary_resolve_env_file "$INSTALL_DIR"
+        return 0
+    fi
     local candidate="${SANCTUARY_ENV_FILE:-$DEFAULT_ENV_FILE}"
     local legacy="$INSTALL_DIR/.env"
+    local legacy_local="$INSTALL_DIR/.env.local"
 
-    if [ -z "${SANCTUARY_ENV_FILE:-}" ] && [ ! -f "$candidate" ] && [ -f "$legacy" ]; then
-        echo "$legacy"
+    if [ -z "${SANCTUARY_ENV_FILE:-}" ] && [ ! -f "$candidate" ]; then
+        if [ -f "$legacy" ]; then
+            echo "$legacy"
+        elif [ -f "$legacy_local" ]; then
+            echo "$legacy_local"
+        else
+            echo "$candidate"
+        fi
     else
         echo "$candidate"
     fi
@@ -979,6 +993,11 @@ main() {
     if [ -n "$ENABLE_TOR" ]; then
         if [ "$ENABLE_TOR" = "yes" ] || [ "$ENABLE_TOR" = "true" ]; then
             SETUP_FLAGS="$SETUP_FLAGS --enable-tor"
+        fi
+    fi
+    if [ -n "$ENABLE_MCP" ]; then
+        if [ "$ENABLE_MCP" = "yes" ] || [ "$ENABLE_MCP" = "true" ]; then
+            SETUP_FLAGS="$SETUP_FLAGS --enable-mcp"
         fi
     fi
 

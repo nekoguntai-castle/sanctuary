@@ -148,6 +148,10 @@ resolve_ssl_dir() {
     echo "$SSL_DIR_OVERRIDE"
     return
   fi
+  if [ -n "${SANCTUARY_SSL_DIR:-}" ]; then
+    echo "$SANCTUARY_SSL_DIR"
+    return
+  fi
 
   local runtime_dir external_ssl legacy_ssl
   runtime_dir="$(resolve_runtime_dir)"
@@ -156,8 +160,10 @@ resolve_ssl_dir() {
 
   if [ -f "$external_ssl/fullchain.pem" ] || [ -f "$external_ssl/privkey.pem" ]; then
     echo "$external_ssl"
-  else
+  elif [ -f "$legacy_ssl/fullchain.pem" ] || [ -f "$legacy_ssl/privkey.pem" ]; then
     echo "$legacy_ssl"
+  else
+    echo "$external_ssl"
   fi
 }
 
@@ -351,6 +357,7 @@ SANCTUARY_SSL_DIR=$ssl_dir
 COMPOSE_PROJECT_NAME=$compose_project
 ENABLE_MONITORING=${ENABLE_MONITORING:-}
 ENABLE_TOR=${ENABLE_TOR:-}
+ENABLE_MCP=${ENABLE_MCP:-}
 EOF
 
   cat > "$staging_dir/manifest.json" <<EOF
@@ -366,7 +373,8 @@ EOF
   "composeProjectName": "$(json_escape "$compose_project")",
   "profiles": {
     "monitoring": "$(json_escape "${ENABLE_MONITORING:-}")",
-    "tor": "$(json_escape "${ENABLE_TOR:-}")"
+    "tor": "$(json_escape "${ENABLE_TOR:-}")",
+    "mcp": "$(json_escape "${ENABLE_MCP:-}")"
   }
 }
 EOF
@@ -424,8 +432,8 @@ create_backup() {
   local env_file ssl_dir current_ref safe_current timestamp backup_dir staging_dir validation_dir archive_file archive_name
 
   env_file="$(resolve_env_file)"
-  ssl_dir="$(resolve_ssl_dir)"
   load_runtime_env "$env_file"
+  ssl_dir="$(resolve_ssl_dir)"
 
   current_ref="$(current_version)"
   safe_current="$(sanitize_component "$current_ref")"
