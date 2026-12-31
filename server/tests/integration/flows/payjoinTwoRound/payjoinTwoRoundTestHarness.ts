@@ -96,6 +96,7 @@ vi.mock('../../../../src/services/bitcoin/blockchain', async importOriginal => (
 
 import type { PrismaClient } from '../../../../src/generated/prisma/client';
 import { errorHandler } from '../../../../src/errors/errorHandler';
+import { initializeDistributedLock, shutdownDistributedLock } from '../../../../src/infrastructure/distributedLock';
 import payjoinRoutes from '../../../../src/api/payjoin';
 import transactionRoutes from '../../../../src/api/transactions';
 import draftRoutes from '../../../../src/api/drafts';
@@ -177,6 +178,7 @@ const buildApp = (): Express => {
 
 export const setupPayjoinTwoRoundHarness = (): void => {
   beforeAll(async () => {
+    initializeDistributedLock('local');
     state.prisma = await setupTestDatabase();
     state.app = buildApp();
   });
@@ -207,6 +209,7 @@ export const setupPayjoinTwoRoundHarness = (): void => {
     vi.restoreAllMocks();
     await cleanupTestData();
     await teardownTestDatabase();
+    shutdownDistributedLock();
   });
 };
 
