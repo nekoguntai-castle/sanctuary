@@ -1,4 +1,29 @@
 {
   "schemaVersion": 1,
-  "exceptions": []
+  "exceptions": [
+    {
+      "id": "html-minifier-terser-quadratic-dos-docs-site",
+      "ghsa": "GHSA-8hjf-fpv2-qp3w",
+      "package": "html-minifier-terser",
+      "version": "7.2.0",
+      "lockfile": "docs/site/package-lock.json",
+      "paths": "*",
+      "owner": "nekoguntai",
+      "rationale": "No fixed release exists: the advisory affects html-minifier-terser <= 8.0.0 and 8.0.0 is the latest published release. Reached only through @docusaurus/bundler and html-webpack-plugin when building the static documentation site from repository-owned Markdown sources.",
+      "trackingUrl": "https://github.com/advisories/GHSA-8hjf-fpv2-qp3w",
+      "runtimeSurface": "Documentation build only. html-minifier-terser sits under the Docusaurus bundler toolchain in docs/site, a standalone lockfile that never reaches a runtime path: it is absent from the Sanctuary frontend bundle, the server, the gateway, and every shipped container."
+    },
+    {
+      "id": "html-minifier-terser-template-injection-docs-site",
+      "ghsa": "GHSA-fqqw-8w82-9whr",
+      "package": "html-minifier-terser",
+      "version": "7.2.0",
+      "lockfile": "docs/site/package-lock.json",
+      "paths": "*",
+      "owner": "nekoguntai",
+      "rationale": "No fixed release exists: the advisory affects html-minifier-terser <= 8.0.0 and 8.0.0 is the latest published release. Reached only through @docusaurus/bundler and html-webpack-plugin when building the static documentation site from repository-owned Markdown sources.",
+      "trackingUrl": "https://github.com/advisories/GHSA-fqqw-8w82-9whr",
+      "runtimeSurface": "Documentation build only. html-minifier-terser sits under the Docusaurus bundler toolchain in docs/site, a standalone lockfile that never reaches a runtime path: it is absent from the Sanctuary frontend bundle, the server, the gateway, and every shipped container."
+    }
+  ]
 }
