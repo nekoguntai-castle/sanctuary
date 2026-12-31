@@ -46,6 +46,12 @@ export function createStatusRouter(isLocalRequest: (req: Request) => boolean = i
       tls: {
         enabled: config.tls.enabled,
       },
+      rateLimit: {
+        store: 'memory',
+        singleReplicaOnly: true,
+        windowMs: config.rateLimit.windowMs,
+        maxRequests: config.rateLimit.maxRequests,
+      },
       push: {
         ready:
           backendLink.state === 'authenticated' &&

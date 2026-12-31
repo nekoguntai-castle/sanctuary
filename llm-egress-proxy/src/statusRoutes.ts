@@ -1,5 +1,5 @@
 import type { Express, Request, Response } from "express";
-import { readEndpointPolicyEnv } from "./config";
+import { config, readEndpointPolicyEnv } from "./config";
 import type { GetAiConfig } from "./llmEgressProxyRuntime";
 
 interface StatusRouteDeps {
@@ -34,6 +34,12 @@ export function registerStatusRoutes(app: Express, deps: StatusRouteDeps): void 
         allowedHosts: policy.allowedHosts,
         allowedCidrs: policy.allowedCidrs,
         hasConfiguredEndpoint: Boolean(aiConfig.endpoint),
+      },
+      rateLimit: {
+        store: "memory",
+        singleReplicaOnly: true,
+        windowMs: config.rateLimitWindowMs,
+        maxRequests: config.rateLimitMaxRequests,
       },
       timestamp: new Date().toISOString(),
     });

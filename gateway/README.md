@@ -60,7 +60,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the full architecture reference.
 2. **Rate Limiting** - Protect backend from abuse with per-IP limits
 3. **Route Whitelisting** - Only safe endpoints exposed to mobile apps
 4. **Push Notifications** - Gateway handles FCM/APNs, backend doesn't need credentials
-5. **Scalability** - Can run multiple gateway instances, single backend
+5. **Deployment Posture** - Runs as a single replica by default because built-in rate limiters use process-local memory stores (no database or Redis credentials on the public edge). Multi-replica deployments must enforce global rate limits at an external edge proxy.
 
 ## Components
 

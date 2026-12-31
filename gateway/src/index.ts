@@ -172,6 +172,9 @@ if (tlsOptions) {
     log.info(`TLS version: ${config.tls.minVersion}+`);
     log.info(`Environment: ${config.nodeEnv}`);
     log.info(`Backend URL: ${config.backendUrl}`);
+    log.info(
+      'Rate limiting: process-local memory store (single-replica deployment; enforce global caps at an external edge proxy for multi-replica)',
+    );
 
     // Initialize push notification services
     initializePushServices();
@@ -188,6 +191,9 @@ if (tlsOptions) {
     }
     log.info(`Environment: ${config.nodeEnv}`);
     log.info(`Backend URL: ${config.backendUrl}`);
+    log.info(
+      'Rate limiting: process-local memory store (single-replica deployment; enforce global caps at an external edge proxy for multi-replica)',
+    );
 
     // Initialize push notification services
     initializePushServices();

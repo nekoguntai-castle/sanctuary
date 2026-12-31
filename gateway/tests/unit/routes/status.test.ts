@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
     trustProxy: 1 as boolean | number | string,
     tls: { enabled: true },
     apns: { production: false },
+    rateLimit: { windowMs: 60000, maxRequests: 60 },
   },
   providers: vi.fn(),
   link: vi.fn(),
@@ -64,6 +65,12 @@ describe('gateway status routes', () => {
       timestamp: expect.any(String),
       trustProxy: 1,
       tls: { enabled: true },
+      rateLimit: {
+        store: 'memory',
+        singleReplicaOnly: true,
+        windowMs: 60000,
+        maxRequests: 60,
+      },
       push: {
         ready: true,
         fcm: { state: 'valid' },

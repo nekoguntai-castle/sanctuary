@@ -96,6 +96,12 @@ describe("LLM egress proxy health and status routes", () => {
           allowedCidrs: ["192.168.1.0/24"],
           hasConfiguredEndpoint: true,
         },
+        rateLimit: {
+          store: "memory",
+          singleReplicaOnly: true,
+          windowMs: expect.any(Number),
+          maxRequests: expect.any(Number),
+        },
       }),
     );
   });

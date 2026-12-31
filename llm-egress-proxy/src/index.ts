@@ -118,6 +118,9 @@ const server = app.listen(PORT, () => {
   log.info(
     "Security: isolated LLM egress proxy - no DB access, no keys, read-only metadata",
   );
+  log.info(
+    "Rate limiting: process-local memory store (single-replica isolated sidecar; primary per-user limits enforced in backend Redis)",
+  );
 
   if (IS_AUTO_GENERATED_SECRET) {
     log.warn("LLM_EGRESS_PROXY_SECRET not set - using auto-generated secret");
