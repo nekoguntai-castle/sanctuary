@@ -1,18 +1,62 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   makePolicy,
-  mockLog,
   mockPolicyRepo,
-  mockWalletRepo,
   mockVaultPolicyService,
   getPolicyEvaluationEngine,
   type PolicyEvaluationEngineTestContext,
 } from './policyEvaluationEngineTestHarness';
 
 export function registerPolicyWindowBoundsTests(context: PolicyEvaluationEngineTestContext): void {
-  const { walletId, userId, groupId, recipient } = context;
+  const { walletId, userId, recipient } = context;
 
   describe('getWindowBounds (via evaluateVelocity and evaluateSpendingLimit)', () => {
+    it('computes hourly, daily, weekly, and monthly window bounds in UTC from one timestamp', async () => {
+      vi.useFakeTimers();
+      try {
+        // 2026-03-08T02:30:00.000Z (Sunday; also straddles US DST & differs from negative/positive local offsets)
+        vi.setSystemTime(new Date('2026-03-08T02:30:45.123Z'));
+        mockVaultPolicyService.getActivePoliciesForWallet.mockResolvedValue([
+          makePolicy({
+            id: 'p-spend',
+            name: 'UTC Spend Caps',
+            type: 'spending_limit',
+            enforcement: 'monitor',
+            config: { daily: 5_000_000, weekly: 20_000_000, monthly: 100_000_000, scope: 'wallet' },
+          }),
+          makePolicy({
+            id: 'p-vel',
+            name: 'UTC Velocity Caps',
+            type: 'velocity',
+            enforcement: 'monitor',
+            config: { maxPerHour: 10, maxPerDay: 20, maxPerWeek: 50, scope: 'wallet' },
+          }),
+        ]);
+        mockPolicyRepo.findOrCreateUsageWindow.mockResolvedValue({
+          id: 'w1',
+          totalSpent: BigInt(0),
+          txCount: 0,
+        });
+
+        await getPolicyEvaluationEngine().recordUsage(walletId, userId, BigInt(100));
+
+        const callsByType = new Map(
+          mockPolicyRepo.findOrCreateUsageWindow.mock.calls.map(([arg]) => [arg.windowType, arg]),
+        );
+
+        expect(callsByType.get('hourly')?.windowStart.toISOString()).toBe('2026-03-08T02:00:00.000Z');
+        expect(callsByType.get('hourly')?.windowEnd.toISOString()).toBe('2026-03-08T03:00:00.000Z');
+        expect(callsByType.get('daily')?.windowStart.toISOString()).toBe('2026-03-08T00:00:00.000Z');
+        expect(callsByType.get('daily')?.windowEnd.toISOString()).toBe('2026-03-09T00:00:00.000Z');
+        expect(callsByType.get('weekly')?.windowStart.toISOString()).toBe('2026-03-08T00:00:00.000Z');
+        expect(callsByType.get('weekly')?.windowEnd.toISOString()).toBe('2026-03-15T00:00:00.000Z');
+        expect(callsByType.get('monthly')?.windowStart.toISOString()).toBe('2026-03-01T00:00:00.000Z');
+        expect(callsByType.get('monthly')?.windowEnd.toISOString()).toBe('2026-04-01T00:00:00.000Z');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('exercises hourly window bounds via velocity evaluation', async () => {
       mockVaultPolicyService.getActivePoliciesForWallet.mockResolvedValue([
         makePolicy({
@@ -38,8 +82,8 @@ export function registerPolicyWindowBoundsTests(context: PolicyEvaluationEngineT
       const call = mockPolicyRepo.findUsageWindow.mock.calls[0][0];
       expect(call.windowType).toBe('hourly');
       expect(call.windowStart).toBeInstanceOf(Date);
-      expect(call.windowStart.getMinutes()).toBe(0);
-      expect(call.windowStart.getSeconds()).toBe(0);
+      expect(call.windowStart.getUTCMinutes()).toBe(0);
+      expect(call.windowStart.getUTCSeconds()).toBe(0);
     });
 
     it('exercises daily window bounds via spending_limit evaluation', async () => {
@@ -67,7 +111,7 @@ export function registerPolicyWindowBoundsTests(context: PolicyEvaluationEngineT
       const call = mockPolicyRepo.findUsageWindow.mock.calls[0][0];
       expect(call.windowType).toBe('daily');
       expect(call.windowStart).toBeInstanceOf(Date);
-      expect(call.windowStart.getHours()).toBe(0);
+      expect(call.windowStart.getUTCHours()).toBe(0);
     });
 
     it('exercises weekly window bounds via spending_limit evaluation', async () => {
@@ -95,7 +139,7 @@ export function registerPolicyWindowBoundsTests(context: PolicyEvaluationEngineT
       const call = mockPolicyRepo.findUsageWindow.mock.calls[0][0];
       expect(call.windowType).toBe('weekly');
       expect(call.windowStart).toBeInstanceOf(Date);
-      expect(call.windowStart.getDay()).toBe(0);
+      expect(call.windowStart.getUTCDay()).toBe(0);
     });
 
     it('exercises monthly window bounds via spending_limit evaluation', async () => {
@@ -123,8 +167,8 @@ export function registerPolicyWindowBoundsTests(context: PolicyEvaluationEngineT
       const call = mockPolicyRepo.findUsageWindow.mock.calls[0][0];
       expect(call.windowType).toBe('monthly');
       expect(call.windowStart).toBeInstanceOf(Date);
-      // Monthly window: start should be first of month
-      expect(call.windowStart.getDate()).toBe(1);
+      // Monthly window: start should be first of month in UTC
+      expect(call.windowStart.getUTCDate()).toBe(1);
     });
 
     it('exercises daily window bounds via recordUsage (spending_limit)', async () => {
@@ -222,7 +266,7 @@ export function registerPolicyWindowBoundsTests(context: PolicyEvaluationEngineT
 
       const call = mockPolicyRepo.findOrCreateUsageWindow.mock.calls[0][0];
       expect(call.windowType).toBe('monthly');
-      expect(call.windowStart.getDate()).toBe(1);
+      expect(call.windowStart.getUTCDate()).toBe(1);
     });
   });
 }

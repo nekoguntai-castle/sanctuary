@@ -319,5 +319,48 @@ describe("blockHeight utils", () => {
       expect(await getBlockTimestamp(498, "mainnet")).toBe(surviving);
       expect(getBlockHeader).toHaveBeenCalledTimes(5);
     });
+
+    it("invalidates cached block timestamps above the reorg anchor even on equal-height or higher-height reorgs", async () => {
+      const {
+        getBlockTimestamp,
+        setAuthoritativeBlockHeight,
+      } = await loadModule();
+      const makeHeader = (unix: number) => {
+        const ts = Buffer.alloc(4);
+        ts.writeUInt32LE(unix, 0);
+        return "00".repeat(68) + ts.toString("hex") + "00".repeat(8);
+      };
+      const getBlockHeader = vi.fn()
+        .mockResolvedValueOnce(makeHeader(1_700_000_001)) // surviving anchor 498
+        .mockResolvedValueOnce(makeHeader(1_700_000_100)) // orphaned 499
+        .mockResolvedValueOnce(makeHeader(1_700_000_200)) // orphaned 500
+        .mockResolvedValueOnce(makeHeader(1_700_000_998)) // post-reorg 499
+        .mockResolvedValueOnce(makeHeader(1_700_000_999)); // post-reorg 500
+      mockGetNodeClient.mockResolvedValue({ getBlockHeader });
+
+      setAuthoritativeBlockHeight(500, "mainnet");
+      const anchor = await getBlockTimestamp(498, "mainnet");
+      await expect(getBlockTimestamp(499, "mainnet")).resolves.toEqual(new Date(1_700_000_100 * 1000));
+      await expect(getBlockTimestamp(500, "mainnet")).resolves.toEqual(new Date(1_700_000_200 * 1000));
+
+      // Higher-height reorg from 500 -> 501 with common ancestor at 498 replaces 499+
+      setAuthoritativeBlockHeight(501, "mainnet", 499);
+
+      expect(await getBlockTimestamp(498, "mainnet")).toBe(anchor);
+      await expect(getBlockTimestamp(499, "mainnet")).resolves.toEqual(new Date(1_700_000_998 * 1000));
+      await expect(getBlockTimestamp(500, "mainnet")).resolves.toEqual(new Date(1_700_000_999 * 1000));
+      expect(getBlockHeader).toHaveBeenCalledTimes(5);
+
+      expect(() => setAuthoritativeBlockHeight(501, "mainnet", -1)).toThrow(
+        "Timestamp invalidation height must be a non-negative safe integer",
+      );
+
+      // Lower-height reorg with a higher explicit invalidation floor still invalidates down to the new height
+      const block500Again = await getBlockTimestamp(500, "mainnet");
+      expect(block500Again).toEqual(new Date(1_700_000_999 * 1000));
+      setAuthoritativeBlockHeight(499, "mainnet", 501);
+      getBlockHeader.mockResolvedValueOnce(makeHeader(1_700_001_111));
+      await expect(getBlockTimestamp(500, "mainnet")).resolves.toEqual(new Date(1_700_001_111 * 1000));
+    });
   });
 });

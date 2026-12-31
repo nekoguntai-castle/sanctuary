@@ -181,7 +181,29 @@ export function registerUpdateTransactionConfirmationsContracts() {
       { id: 't-reorged', txid: 'tx-reorged', oldConfirmations: 4,
         newConfirmations: 2, data: { confirmations: 2 } },
       { id: 't-unconfirmed', txid: 'tx-unconfirmed', oldConfirmations: 1,
-        newConfirmations: 0, data: { confirmations: 0, rbfStatus: 'active' } },
+        newConfirmations: 0, data: { confirmations: 0, rbfStatus: 'active', blockHeight: null, blockTime: null } },
+    ]);
+  });
+
+  it('clears stale blockHeight and blockTime on reorg downgrade even if confirmations were already zero, without emitting a 0->0 update', async () => {
+    mockPrismaClient.systemSetting.findUnique.mockResolvedValue({ value: '100' });
+    mockPrismaClient.transaction.findMany.mockResolvedValue([
+      { id: 't-stale-unconfirmed', txid: 'tx-stale-unconfirmed', blockHeight: 103, confirmations: 0 },
+    ]);
+    const onCommit = vi.fn();
+
+    const updates = await updateTransactionConfirmationsAtHeight('wallet-1', 101, undefined, onCommit);
+
+    expect(updates).toEqual([]);
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(committedTransactionPatches()).toEqual([
+      {
+        id: 't-stale-unconfirmed',
+        txid: 'tx-stale-unconfirmed',
+        oldConfirmations: 0,
+        newConfirmations: 0,
+        data: { confirmations: 0, blockHeight: null, blockTime: null },
+      },
     ]);
   });
 

@@ -14,17 +14,23 @@ import { SystemSettingSchemas } from '../../../../utils/safeJson';
 import { executeInChunks } from './batchUpdates';
 import type { ConfirmationUpdate, PopulateFieldsCommitHandler } from './types';
 
-function deriveConfirmationRbfStatus(
+function deriveConfirmationPatchData(
   oldConfirmations: number,
   newConfirmations: number,
-): { rbfStatus: 'confirmed' | 'active' } | Record<string, never> {
+): Record<string, unknown> {
+  const data: Record<string, unknown> = {
+    confirmations: newConfirmations,
+  };
   if (oldConfirmations === 0 && newConfirmations > 0) {
-    return { rbfStatus: 'confirmed' };
+    data.rbfStatus = 'confirmed';
+  } else if (oldConfirmations > 0 && newConfirmations === 0) {
+    data.rbfStatus = 'active';
   }
-  if (oldConfirmations > 0 && newConfirmations === 0) {
-    return { rbfStatus: 'active' };
+  if (newConfirmations === 0) {
+    data.blockHeight = null;
+    data.blockTime = null;
   }
-  return {};
+  return data;
 }
 
 function assertNotAborted(signal?: AbortSignal): void {
@@ -78,7 +84,7 @@ async function updatePersistedConfirmations(
   const updates = transactions.flatMap((tx) => {
     if (!tx.blockHeight) return [];
     const newConfirmations = Math.max(0, currentHeight - tx.blockHeight + 1);
-    if (newConfirmations === tx.confirmations) return [];
+    if (newConfirmations === tx.confirmations && newConfirmations > 0) return [];
     return [{
       id: tx.id,
       txid: tx.txid,
@@ -91,30 +97,36 @@ async function updatePersistedConfirmations(
   await executeInChunks(
     updates.map(update => ({
       ...update,
-      data: {
-        confirmations: update.newConfirmations,
-        ...deriveConfirmationRbfStatus(update.oldConfirmations, update.newConfirmations),
-      },
+      data: deriveConfirmationPatchData(update.oldConfirmations, update.newConfirmations),
     })),
     walletId,
-    committed => onCommit?.({
-      updated: 0,
-      confirmationUpdates: committed.map(update => ({
-        txid: update.txid,
-        oldConfirmations: update.oldConfirmations,
-        newConfirmations: update.newConfirmations,
-      })),
-    }),
+    committed => {
+      const confirmationUpdates = committed
+        .filter(update => update.oldConfirmations !== update.newConfirmations)
+        .map(update => ({
+          txid: update.txid,
+          oldConfirmations: update.oldConfirmations,
+          newConfirmations: update.newConfirmations,
+        }));
+      if (confirmationUpdates.length > 0) {
+        onCommit?.({
+          updated: 0,
+          confirmationUpdates,
+        });
+      }
+    },
     signal,
     undefined,
     true,
   );
 
-  return updates.map(({ txid, oldConfirmations, newConfirmations }) => ({
-    txid,
-    oldConfirmations,
-    newConfirmations,
-  }));
+  return updates
+    .filter(update => update.oldConfirmations !== update.newConfirmations)
+    .map(({ txid, oldConfirmations, newConfirmations }) => ({
+      txid,
+      oldConfirmations,
+      newConfirmations,
+    }));
 }
 
 /**

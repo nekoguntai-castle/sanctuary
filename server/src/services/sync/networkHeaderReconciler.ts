@@ -358,7 +358,11 @@ export function createNetworkHeaderReconciler(
     if (finalized.continuation) {
       return { status: 'progressed', state: finalized.continuation };
     }
-    dependencies.setAuthoritativeHeight(state.targetHeight, state.network);
+    dependencies.setAuthoritativeHeight(
+      state.targetHeight,
+      state.network,
+      state.anchorHeight + 1,
+    );
     return { status: 'complete', height: state.targetHeight, hash: state.targetHash };
   }
 

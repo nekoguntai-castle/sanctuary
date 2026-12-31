@@ -232,7 +232,7 @@ describe('networkHeaderReconciler', () => {
       hash: hashBlockHeader(headers[3]),
     });
     expect(harness.repository.finalize).toHaveBeenCalledOnce();
-    expect(harness.setAuthoritativeHeight).toHaveBeenCalledWith(3, 'regtest');
+    expect(harness.setAuthoritativeHeight).toHaveBeenCalledWith(3, 'regtest', 1);
     expect(fetch.mock.calls.every(([, count]) => count <= 2)).toBe(true);
   });
 
@@ -414,7 +414,7 @@ describe('networkHeaderReconciler', () => {
     await expect(harness.reconciler.attempt(harness.state, rangeFetcher(headers)))
       .resolves.toMatchObject({ status: 'complete' });
     expect(harness.repository.finalize).toHaveBeenCalledOnce();
-    expect(harness.setAuthoritativeHeight).toHaveBeenCalledWith(1, 'regtest');
+    expect(harness.setAuthoritativeHeight).toHaveBeenCalledWith(1, 'regtest', 1);
   });
 
   it('keeps a persistent retry failure unresolved without blocking later retry IDs', async () => {
@@ -528,7 +528,7 @@ describe('networkHeaderReconciler', () => {
       });
 
     expect(harness.repository.finalize).toHaveBeenCalledOnce();
-    expect(harness.setAuthoritativeHeight).toHaveBeenCalledWith(1, 'regtest');
+    expect(harness.setAuthoritativeHeight).toHaveBeenCalledWith(1, 'regtest', 1);
   });
 
   it('does not let repeated observations bypass persisted failure backoff', async () => {

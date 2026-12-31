@@ -78,7 +78,11 @@ export interface NetworkHeaderReconcilerDependencies {
   ): Promise<{
     failures: Array<{ walletId: string; error: unknown }>;
   }>;
-  setAuthoritativeHeight(height: number, network: NetworkType): void;
+  setAuthoritativeHeight(
+    height: number,
+    network: NetworkType,
+    invalidateTimestampsFromHeight?: number,
+  ): void;
   now?: () => Date;
   pageSize?: number;
   attemptTimeoutMs?: number;

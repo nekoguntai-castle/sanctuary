@@ -68,14 +68,25 @@ export function setCachedBlockHeight(
 export function setAuthoritativeBlockHeight(
   height: number,
   network: Network = "mainnet",
+  invalidateTimestampsFromHeight?: number,
 ): void {
   if (!Number.isSafeInteger(height) || height < 0) {
     throw new Error("Authoritative block height must be a non-negative safe integer");
   }
+  if (
+    invalidateTimestampsFromHeight !== undefined
+    && (!Number.isSafeInteger(invalidateTimestampsFromHeight) || invalidateTimestampsFromHeight < 0)
+  ) {
+    throw new Error("Timestamp invalidation height must be a non-negative safe integer");
+  }
   const previous = cachedBlockHeights.get(network);
   cachedBlockHeights.set(network, { height, time: Date.now() });
-  if (previous && height < previous.height) {
-    invalidateBlockTimestampCache(network, height);
+  const reorgFloor = previous && height < previous.height ? height : undefined;
+  const invalidationHeight = invalidateTimestampsFromHeight !== undefined && reorgFloor !== undefined
+    ? Math.min(invalidateTimestampsFromHeight, reorgFloor)
+    : (invalidateTimestampsFromHeight ?? reorgFloor);
+  if (invalidationHeight !== undefined) {
+    invalidateBlockTimestampCache(network, invalidationHeight);
   }
   log.debug(`Authoritative block height for ${network} set to ${height}`);
 }

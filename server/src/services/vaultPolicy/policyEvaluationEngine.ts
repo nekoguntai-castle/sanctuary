@@ -58,6 +58,7 @@ interface EvaluationState {
   outputs?: PolicyEvaluationInput['outputs'];
   replacedAmount?: bigint;
   isReplacementBump?: boolean;
+  now: Date;
   triggered: PolicyEvaluationResult['triggered'];
   limits: NonNullable<PolicyEvaluationResult['limits']>;
   blocked: boolean;
@@ -67,6 +68,7 @@ interface UsageRecordContext {
   walletId: string;
   userId: string;
   amount: bigint;
+  now: Date;
 }
 
 /**
@@ -169,6 +171,7 @@ const createEvaluationState = (input: EvaluationInput): EvaluationState => ({
   outputs: input.outputs,
   replacedAmount: input.replacedAmount,
   isReplacementBump: input.isReplacementBump,
+  now: new Date(),
   triggered: [],
   limits: {},
   blocked: false,
@@ -221,6 +224,7 @@ const applySpendingLimitPolicy = async (
     state.walletId,
     state.userId,
     state.amount,
+    state.now,
     state.isReplacementBump ? state.replacedAmount ?? BigInt(0) : undefined
   );
 
@@ -297,6 +301,7 @@ const applyVelocityPolicy = async (
     config as unknown as VelocityConfig,
     state.walletId,
     state.userId,
+    state.now,
     state.isReplacementBump ?? false
   );
 
@@ -440,7 +445,7 @@ export async function recordUsage(
   userId: string,
   amount: bigint
 ): Promise<void> {
-  const context: UsageRecordContext = { walletId, userId, amount };
+  const context: UsageRecordContext = { walletId, userId, amount, now: new Date() };
   const policies = await getActivePoliciesForUsage(walletId);
 
   for (const policy of policies) {
@@ -465,6 +470,7 @@ export async function recordUsage(
 export async function reserveEnforcedUsage(
   input: ReserveUsageInput
 ): Promise<ReserveUsageOutcome> {
+  const now = new Date();
   const policies = await getActivePoliciesForUsage(input.walletId);
   const reservations: UsageReservation[] = [];
 
@@ -472,7 +478,7 @@ export async function reserveEnforcedUsage(
     for (const policy of policies) {
       if (policy.enforcement === 'monitor') continue;
 
-      const ok = await reservePolicyWindows(policy, input, reservations);
+      const ok = await reservePolicyWindows(policy, input, reservations, now);
       if (!ok) {
         await releaseReservations(reservations);
         return { ok: false, reservations: [] };
@@ -515,7 +521,8 @@ const releaseReservations = async (
 const reservePolicyWindows = async (
   policy: VaultPolicy,
   input: ReserveUsageInput,
-  reservations: UsageReservation[]
+  reservations: UsageReservation[],
+  now: Date
 ): Promise<boolean> => {
   const config = policy.config as Record<string, unknown>;
 
@@ -524,7 +531,8 @@ const reservePolicyWindows = async (
       policy,
       config as unknown as SpendingLimitConfig,
       input,
-      reservations
+      reservations,
+      now
     );
   }
 
@@ -538,7 +546,8 @@ const reservePolicyWindows = async (
       policy,
       config as unknown as VelocityConfig,
       input,
-      reservations
+      reservations,
+      now
     );
   }
 
@@ -549,7 +558,8 @@ const reserveSpendingLimitWindows = async (
   policy: VaultPolicy,
   config: SpendingLimitConfig,
   input: ReserveUsageInput,
-  reservations: UsageReservation[]
+  reservations: UsageReservation[],
+  now: Date
 ): Promise<boolean> => {
   const scopedUserId = getScopedUsageUserId(config.scope, input.userId);
   const reserveAmount = input.isReplacementBump
@@ -559,7 +569,7 @@ const reserveSpendingLimitWindows = async (
     const windowId = await reserveWindow(policy, input.walletId, scopedUserId, check.type, {
       amount: reserveAmount,
       spendLimit: BigInt(check.limit),
-    });
+    }, now);
     if (!windowId) return false;
     reservations.push({ windowId, amount: reserveAmount });
   }
@@ -570,14 +580,15 @@ const reserveVelocityWindows = async (
   policy: VaultPolicy,
   config: VelocityConfig,
   input: ReserveUsageInput,
-  reservations: UsageReservation[]
+  reservations: UsageReservation[],
+  now: Date
 ): Promise<boolean> => {
   const scopedUserId = getScopedUsageUserId(config.scope, input.userId);
   for (const check of usageWindowChecks(policy)) {
     const windowId = await reserveWindow(policy, input.walletId, scopedUserId, check.type, {
       amount: BigInt(0),
       txLimit: check.limit,
-    });
+    }, now);
     if (!windowId) return false;
     reservations.push({ windowId, amount: BigInt(0) });
   }
@@ -589,9 +600,10 @@ const reserveWindow = async (
   walletId: string,
   userId: string | undefined,
   type: WindowType,
-  guard: WindowReservationGuard
+  guard: WindowReservationGuard,
+  now: Date
 ): Promise<string | null> => {
-  const { start, end } = getWindowBounds(type);
+  const { start, end } = getWindowBounds(type, now);
   const window = await policyRepository.findOrCreateUsageWindow({
     policyId: policy.id,
     walletId,
@@ -622,7 +634,7 @@ const recordPolicyUsage = async (
   if (policy.enforcement !== 'monitor') return;
   try {
     for (const record of getUsageWindowRecords(policy, context)) {
-      await recordUsageWindow(policy, context.walletId, record);
+      await recordUsageWindow(policy, context.walletId, record, context.now);
     }
   } catch (error) {
     log.error('Failed to record policy usage', {
@@ -694,9 +706,10 @@ const getScopedUsageUserId = (
 const recordUsageWindow = async (
   policy: VaultPolicy,
   walletId: string,
-  record: UsageWindowRecord
+  record: UsageWindowRecord,
+  now: Date
 ): Promise<void> => {
-  const { start, end } = getWindowBounds(record.type);
+  const { start, end } = getWindowBounds(record.type, now);
   const window = await policyRepository.findOrCreateUsageWindow({
     policyId: policy.id,
     walletId,
@@ -724,6 +737,7 @@ async function evaluateSpendingLimit(
   walletId: string,
   userId: string,
   amount: bigint,
+  now: Date,
   // Present only for a verified RBF bump. The per-transaction limit is an
   // authorization threshold on the transaction's real value and must stay
   // on the full `amount` (reframing a 1.5 BTC bump of a 1.0 BTC original as
@@ -756,7 +770,7 @@ async function evaluateSpendingLimit(
   if (config.monthly && config.monthly > 0) windowChecks.push({ type: 'monthly', limit: config.monthly, key: 'monthly' });
 
   for (const check of windowChecks) {
-    const { start } = getWindowBounds(check.type);
+    const { start } = getWindowBounds(check.type, now);
     const window = await policyRepository.findUsageWindow({
       policyId: policy.id,
       walletId,
@@ -879,6 +893,7 @@ async function evaluateVelocity(
   config: VelocityConfig,
   walletId: string,
   userId: string,
+  now: Date,
   // A verified RBF bump is the same logical transaction as the original it
   // replaces: velocity's txCount comparison is amount-independent and would
   // otherwise count the bump as an extra transaction, so it is skipped
@@ -893,7 +908,7 @@ async function evaluateVelocity(
   if (config.maxPerWeek && config.maxPerWeek > 0) checks.push({ type: 'weekly', limit: config.maxPerWeek, label: 'weekly' });
 
   for (const check of checks) {
-    const { start } = getWindowBounds(check.type);
+    const { start } = getWindowBounds(check.type, now);
     const window = await policyRepository.findUsageWindow({
       policyId: policy.id,
       walletId,
@@ -919,33 +934,37 @@ async function evaluateVelocity(
 // HELPERS
 // ========================================
 
-function getWindowBounds(type: WindowType): { start: Date; end: Date } {
-  const now = new Date();
+function getWindowBounds(type: WindowType, now: Date): { start: Date; end: Date } {
+  const year = now.getUTCFullYear();
+  const month = now.getUTCMonth();
+  const date = now.getUTCDate();
 
   switch (type) {
     case 'hourly': {
-      const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours());
-      const end = new Date(start);
-      end.setHours(end.getHours() + 1);
-      return { start, end };
+      const hour = now.getUTCHours();
+      return {
+        start: new Date(Date.UTC(year, month, date, hour)),
+        end: new Date(Date.UTC(year, month, date, hour + 1)),
+      };
     }
     case 'daily': {
-      const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-      const end = new Date(start);
-      end.setDate(end.getDate() + 1);
-      return { start, end };
+      return {
+        start: new Date(Date.UTC(year, month, date)),
+        end: new Date(Date.UTC(year, month, date + 1)),
+      };
     }
     case 'weekly': {
-      const day = now.getDay();
-      const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - day);
-      const end = new Date(start);
-      end.setDate(end.getDate() + 7);
-      return { start, end };
+      const day = now.getUTCDay();
+      return {
+        start: new Date(Date.UTC(year, month, date - day)),
+        end: new Date(Date.UTC(year, month, date - day + 7)),
+      };
     }
     case 'monthly': {
-      const start = new Date(now.getFullYear(), now.getMonth(), 1);
-      const end = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-      return { start, end };
+      return {
+        start: new Date(Date.UTC(year, month, 1)),
+        end: new Date(Date.UTC(year, month + 1, 1)),
+      };
     }
   }
 }
