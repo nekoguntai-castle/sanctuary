@@ -9,7 +9,8 @@
 import { Router, type Request } from 'express';
 import { version as gatewayVersion } from '../../package.json';
 import { config } from '../config';
-import { getBackendLinkStatus } from '../services/backendEvents';
+import { getDroppedAuditCount } from '../middleware/requestLogger';
+import { getBackendLinkStatus, getDroppedEventCount } from '../services/backendEvents';
 import { getPushProviderStatus } from '../services/push/readiness';
 
 const GATEWAY_NAME = 'Sanctuary Gateway';
@@ -41,14 +42,25 @@ export function createStatusRouter(isLocalRequest: (req: Request) => boolean = i
       name: GATEWAY_NAME,
       version: gatewayVersion,
       timestamp: new Date().toISOString(),
+      trustProxy: config.trustProxy,
+      tls: {
+        enabled: config.tls.enabled,
+      },
       push: {
         ready:
           backendLink.state === 'authenticated' &&
           (providers.fcm.state === 'valid' || providers.apns.state === 'valid'),
         fcm: providers.fcm,
-        apns: providers.apns,
+        apns: {
+          ...providers.apns,
+          environment: config.apns.production ? 'production' : 'sandbox',
+        },
       },
       backendLink: backendLink.state,
+      dropped: {
+        auditEvents: getDroppedAuditCount(),
+        backendEvents: getDroppedEventCount(),
+      },
       // Event timing reveals wallet activity, so it is only returned to a
       // caller inside the container (docker exec), never to the public port.
       ...(isLocalRequest(req) ? { lastBackendEventAt: backendLink.lastEventAt } : {}),

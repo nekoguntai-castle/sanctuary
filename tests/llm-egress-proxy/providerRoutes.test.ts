@@ -241,4 +241,39 @@ describe("LLM egress proxy provider routes", () => {
       3000,
     );
   });
+
+  it("applies approved-LAN semantics to custom LAN endpoints in /detect-ollama matching /detect-provider", async () => {
+    const { app, routes } = makeApp();
+    const deps = makeDeps();
+    registerProviderRoutes(app as any, deps as any);
+
+    mocks.listOllamaModels
+      .mockRejectedValueOnce(new Error("no host service"))
+      .mockRejectedValueOnce(new Error("no localhost service"))
+      .mockResolvedValueOnce([{ name: "qwen2.5", size: 0, modifiedAt: "" }]);
+
+    const res = makeResponse();
+    await routes.post.get("/detect-ollama")!(
+      {
+        body: {
+          customEndpoints: [
+            "http://192.168.1.50:11434",
+            "http://169.254.169.254:80",
+          ],
+        },
+      },
+      res,
+    );
+
+    expect(mocks.listOllamaModels).toHaveBeenNthCalledWith(
+      3,
+      "http://192.168.1.50:11434",
+      3000,
+    );
+    expect(res.json).toHaveBeenCalledWith({
+      found: true,
+      endpoint: "http://192.168.1.50:11434",
+      models: ["qwen2.5"],
+    });
+  });
 });

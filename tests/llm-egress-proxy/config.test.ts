@@ -87,4 +87,43 @@ describe("LLM egress proxy config", () => {
       allowPublicHttps: true,
     });
   });
+
+  it.each(["1", "0", "yes", "no", "maybe"])(
+    "rejects invalid LLM_EGRESS_PROXY_ALLOW_PUBLIC_HTTPS=%s at startup",
+    (value) => {
+      expect(() =>
+        loadProxyConfig({ LLM_EGRESS_PROXY_ALLOW_PUBLIC_HTTPS: value }),
+      ).toThrow(/LLM_EGRESS_PROXY_ALLOW_PUBLIC_HTTPS/);
+      expect(() =>
+        readEndpointPolicyEnv({ LLM_EGRESS_PROXY_ALLOW_PUBLIC_HTTPS: value }),
+      ).toThrow(/LLM_EGRESS_PROXY_ALLOW_PUBLIC_HTTPS/);
+    },
+  );
+
+  it.each([
+    ["bare IPv4 without /32", "192.168.1.5"],
+    ["IPv6 CIDR", "fd00::/8"],
+    ["IPv6 loopback CIDR", "::1/128"],
+    ["out-of-range prefix", "10.0.0.0/33"],
+    ["malformed CIDR", "not-a-cidr/24"],
+  ])("rejects invalid LLM_EGRESS_PROXY_ALLOWED_CIDRS (%s: %s)", (_label, cidr) => {
+    expect(() =>
+      loadProxyConfig({ LLM_EGRESS_PROXY_ALLOWED_CIDRS: cidr }),
+    ).toThrow(/LLM_EGRESS_PROXY_ALLOWED_CIDRS/);
+    expect(() =>
+      readEndpointPolicyEnv({ LLM_EGRESS_PROXY_ALLOWED_CIDRS: cidr }),
+    ).toThrow(/LLM_EGRESS_PROXY_ALLOWED_CIDRS/);
+  });
+
+  it("fails fast in production when LLM_EGRESS_PROXY_SECRET is missing", () => {
+    expect(() => loadProxyConfig({ NODE_ENV: "production" })).toThrow(
+      /LLM_EGRESS_PROXY_SECRET/,
+    );
+    expect(() =>
+      loadProxyConfig({
+        NODE_ENV: "production",
+        LLM_EGRESS_PROXY_SECRET: "configured-secret",
+      }),
+    ).not.toThrow();
+  });
 });

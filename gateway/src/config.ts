@@ -67,12 +67,16 @@ export const config = {
 
   // TLS/HTTPS configuration
   tls: {
-    enabled: process.env.TLS_ENABLED === 'true',
+    enabled: parseBooleanEnv(process.env.TLS_ENABLED, false, 'TLS_ENABLED'),
     certPath: getTrimmedEnv(process.env.TLS_CERT_PATH, '/app/config/ssl/fullchain.pem'),
     keyPath: getTrimmedEnv(process.env.TLS_KEY_PATH, '/app/config/ssl/privkey.pem'),
     caPath: getTrimmedEnv(process.env.TLS_CA_PATH, ''), // Optional CA certificate chain
     minVersion: getTrimmedEnv(process.env.TLS_MIN_VERSION, 'TLSv1.2') as 'TLSv1.2' | 'TLSv1.3',
-    allowInsecureProductionHttp: process.env.GATEWAY_ALLOW_INSECURE_PRODUCTION_HTTP === 'true',
+    allowInsecureProductionHttp: parseBooleanEnv(
+      process.env.GATEWAY_ALLOW_INSECURE_PRODUCTION_HTTP,
+      false,
+      'GATEWAY_ALLOW_INSECURE_PRODUCTION_HTTP',
+    ),
   },
 
   // Backend connection (internal network)
@@ -108,7 +112,7 @@ export const config = {
     teamId: process.env.APNS_TEAM_ID || '',
     privateKey: getApnsPrivateKey(),
     bundleId: getTrimmedEnv(process.env.APNS_BUNDLE_ID, 'com.sanctuary.app'),
-    production: parseBooleanEnv(process.env.APNS_PRODUCTION, false),
+    production: parseBooleanEnv(process.env.APNS_PRODUCTION, false, 'APNS_PRODUCTION'),
   },
 
   // Logging

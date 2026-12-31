@@ -10,13 +10,27 @@ import request from 'supertest';
 import { version as packageVersion } from '../../../package.json';
 
 const mocks = vi.hoisted(() => ({
+  config: {
+    nodeEnv: 'test',
+    trustProxy: 1 as boolean | number | string,
+    tls: { enabled: true },
+    apns: { production: false },
+  },
   providers: vi.fn(),
   link: vi.fn(),
+  droppedAuditEvents: vi.fn(),
+  droppedBackendEvents: vi.fn(),
 }));
 
-vi.mock('../../../src/config', () => ({ config: { nodeEnv: 'test' } }));
+vi.mock('../../../src/config', () => ({ config: mocks.config }));
 vi.mock('../../../src/services/push/readiness', () => ({ getPushProviderStatus: mocks.providers }));
-vi.mock('../../../src/services/backendEvents', () => ({ getBackendLinkStatus: mocks.link }));
+vi.mock('../../../src/services/backendEvents', () => ({
+  getBackendLinkStatus: mocks.link,
+  getDroppedEventCount: mocks.droppedBackendEvents,
+}));
+vi.mock('../../../src/middleware/requestLogger', () => ({
+  getDroppedAuditCount: mocks.droppedAuditEvents,
+}));
 
 import { createStatusRouter, isLoopbackRequest } from '../../../src/routes/status';
 
@@ -26,8 +40,13 @@ function app(isLocalRequest?: (req: Request) => boolean) {
 
 describe('gateway status routes', () => {
   beforeEach(() => {
+    mocks.config.trustProxy = 1;
+    mocks.config.tls.enabled = true;
+    mocks.config.apns.production = false;
     mocks.providers.mockReturnValue({ fcm: { state: 'valid' }, apns: { state: 'absent' } });
     mocks.link.mockReturnValue({ state: 'authenticated', lastEventAt: '2026-12-08T10:00:00.000Z' });
+    mocks.droppedAuditEvents.mockReturnValue(2);
+    mocks.droppedBackendEvents.mockReturnValue(3);
   });
 
   it('reports the package version in /info', async () => {
@@ -36,14 +55,22 @@ describe('gateway status routes', () => {
     expect(res.body.version).not.toBe('0.1.0');
   });
 
-  it('reports provider, link and version state to a local caller', async () => {
+  it('reports provider, link, apns environment, trustProxy, tls, and dropped counters to a local caller', async () => {
+    mocks.config.apns.production = true;
     const res = await request(app(() => true)).get('/status').expect(200);
     expect(res.body).toEqual({
       name: 'Sanctuary Gateway',
       version: packageVersion,
       timestamp: expect.any(String),
-      push: { ready: true, fcm: { state: 'valid' }, apns: { state: 'absent' } },
+      trustProxy: 1,
+      tls: { enabled: true },
+      push: {
+        ready: true,
+        fcm: { state: 'valid' },
+        apns: { state: 'absent', environment: 'production' },
+      },
       backendLink: 'authenticated',
+      dropped: { auditEvents: 2, backendEvents: 3 },
       lastBackendEventAt: '2026-12-08T10:00:00.000Z',
     });
   });
@@ -52,6 +79,7 @@ describe('gateway status routes', () => {
     const res = await request(app(() => false)).get('/status').expect(200);
     expect(res.body).not.toHaveProperty('lastBackendEventAt');
     expect(res.body.backendLink).toBe('authenticated');
+    expect(res.body.push.apns.environment).toBe('sandbox');
   });
 
   it('treats a supertest loopback connection as local by default', async () => {
@@ -81,7 +109,7 @@ describe('gateway status routes', () => {
     expect(res.body.push).toEqual({
       ready: false,
       fcm: { state: 'invalid', reason: 'not_a_file' },
-      apns: { state: 'absent' },
+      apns: { state: 'absent', environment: 'sandbox' },
     });
   });
 

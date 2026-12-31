@@ -12,6 +12,7 @@ import {
   wsConstructorSpy,
   wsInstances,
 } from './backendEventsTestHarness';
+import { getDroppedEventCount } from '../../../../src/services/backendEvents';
 
 describe('Backend Events Service lifecycle', () => {
   setupBackendEventsTestHarness();
@@ -437,6 +438,7 @@ describe('Backend Events Service lifecycle', () => {
       const ws = wsInstances[0];
       ws.simulateMessage({ type: 'auth_success' });
 
+      const droppedBefore = getDroppedEventCount();
       const overflowCount = 3;
       const acceptedCount = maxConcurrentEvents + maxQueuedEvents;
       for (let i = 0; i < acceptedCount + overflowCount; i++) {
@@ -463,7 +465,9 @@ describe('Backend Events Service lifecycle', () => {
         type: 'transaction',
         walletId: 'wallet-1',
         queueSize: maxQueuedEvents,
+        droppedCount: droppedBefore + 1,
       });
+      expect(getDroppedEventCount()).toBe(droppedBefore + overflowCount);
 
       let stopped = false;
       const stopping = stopBackendEvents().then(() => { stopped = true; });

@@ -116,6 +116,32 @@ export function ipv4ToNumber(ip: string): number {
   );
 }
 
+/** Validate an operator-configured IPv4 CIDR entry at startup/config read. */
+export function assertValidIpv4Cidr(
+  cidr: string,
+  envName = "LLM_EGRESS_PROXY_ALLOWED_CIDRS",
+): void {
+  if (cidr.includes(":")) {
+    throw new Error(
+      `Invalid ${envName} entry "${cidr}": IPv6 CIDRs are not supported; specify an IPv4 CIDR (for example 192.168.1.0/24)`,
+    );
+  }
+  const parts = cidr.split("/");
+  if (parts.length !== 2 || !parts[1] || !/^\d+$/.test(parts[1])) {
+    throw new Error(
+      `Invalid ${envName} entry "${cidr}": expected an IPv4 CIDR with prefix length (use /32 for a single host)`,
+    );
+  }
+  const [baseIp, prefixText] = parts;
+  const base = ipv4ToNumber(baseIp);
+  const prefixLength = Number(prefixText);
+  if (Number.isNaN(base) || !Number.isInteger(prefixLength) || prefixLength < 0 || prefixLength > 32) {
+    throw new Error(
+      `Invalid ${envName} entry "${cidr}": expected a valid IPv4 address and /0../32 prefix length`,
+    );
+  }
+}
+
 /** Invalid CIDRs return false so malformed configuration cannot broaden egress. */
 export function cidrContainsIpv4(cidr: string, ip: string): boolean {
   const [baseIp, prefixLengthText, extra] = cidr.split("/");

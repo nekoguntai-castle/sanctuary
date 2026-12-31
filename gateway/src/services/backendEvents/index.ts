@@ -71,6 +71,11 @@ let pendingStop: Promise<void> | null = null;
 let restartAfterStop = false;
 const pendingEventQueue: BackendEvent[] = [];
 const inFlightEvents = new Set<Promise<void>>();
+let droppedEventCount = 0;
+
+export function getDroppedEventCount(): number {
+  return droppedEventCount;
+}
 
 function flushEventQueue(): void {
   while (
@@ -105,10 +110,12 @@ function enqueueEvent(event: BackendEvent): void {
   }
 
   if (pendingEventQueue.length >= MAX_QUEUED_EVENTS) {
+    droppedEventCount += 1;
     log.warn('Dropping backend event: event queue full', {
       type: event.type,
       walletId: event.walletId,
       queueSize: pendingEventQueue.length,
+      droppedCount: droppedEventCount,
     });
     return;
   }

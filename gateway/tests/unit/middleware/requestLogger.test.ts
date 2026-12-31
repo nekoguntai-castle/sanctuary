@@ -44,6 +44,7 @@ import {
   requestLogger,
   logSecurityEvent,
   drainPendingAuditRequests,
+  getDroppedAuditCount,
   MAX_CONCURRENT_AUDIT_REQUESTS,
   MAX_PENDING_AUDIT_REQUESTS,
 } from '../../../src/middleware/requestLogger';
@@ -495,10 +496,12 @@ describe('logSecurityEvent', () => {
       });
     });
 
+    const droppedBefore = getDroppedAuditCount();
     const totalEvents = MAX_CONCURRENT_AUDIT_REQUESTS + MAX_PENDING_AUDIT_REQUESTS + 5;
     for (let i = 0; i < totalEvents; i++) {
       logSecurityEvent(`FLOOD_${i}`, { ip: '198.51.100.1' });
     }
+    expect(getDroppedAuditCount()).toBe(droppedBefore + 5);
 
     expect(maxObservedConcurrency).toBe(MAX_CONCURRENT_AUDIT_REQUESTS);
     expect(mockFetch).toHaveBeenCalledTimes(MAX_CONCURRENT_AUDIT_REQUESTS);

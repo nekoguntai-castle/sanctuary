@@ -62,6 +62,10 @@ const pendingAuditQueue: PendingAuditEvent[] = [];
 const inFlightAuditRequests = new Set<Promise<void>>();
 let droppedAuditCount = 0;
 
+export function getDroppedAuditCount(): number {
+  return droppedAuditCount;
+}
+
 /**
  * Send audit event to backend
  *

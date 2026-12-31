@@ -25,6 +25,7 @@ import { registerConfigRoutes } from "./configRoutes";
 import { registerLabelQueryRoutes } from "./labelQueryRoutes";
 import { registerProviderRoutes } from "./providerRoutes";
 import { registerInsightRoutes } from "./insightRoutes";
+import { registerStatusRoutes } from "./statusRoutes";
 import { stopRateLimitCleanup } from "./rateLimit";
 import type { ConfigBody } from "./requestSchemas";
 
@@ -58,15 +59,9 @@ app.use((req: Request, _res: Response, next: NextFunction) => {
   next();
 });
 
-app.get("/health", (_req: Request, res: Response) => {
-  res.json({
-    status: "ok",
-    service: "sanctuary-llm-egress-proxy",
-    aiEnabled: aiConfig.enabled,
-    aiEndpoint: aiConfig.endpoint ? "(configured)" : "(not configured)",
-    credentialConfigured: Boolean(aiConfig.apiKey),
-    timestamp: new Date().toISOString(),
-  });
+registerStatusRoutes(app, {
+  secretConfigured: !IS_AUTO_GENERATED_SECRET,
+  getAiConfig,
 });
 
 app.use(requireLlmEgressProxySecret(CONFIG_SECRET));

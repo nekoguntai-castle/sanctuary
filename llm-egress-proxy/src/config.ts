@@ -5,6 +5,8 @@
  * LLM egress proxy service.
  */
 
+import { assertValidIpv4Cidr } from "./ipPolicy";
+
 export type ProxyLogLevel = "debug" | "info" | "warn" | "error";
 
 export interface ProxyConfig {
@@ -41,6 +43,27 @@ function readTrimmedEnv(
   }
   const trimmed = raw.trim();
   return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function parseStrictBooleanEnv(
+  env: NodeJS.ProcessEnv,
+  name: string,
+  fallback: boolean,
+): boolean {
+  const raw = readTrimmedEnv(env, name);
+  if (raw === undefined) {
+    return fallback;
+  }
+  const normalized = raw.toLowerCase();
+  if (normalized === "true") {
+    return true;
+  }
+  if (normalized === "false") {
+    return false;
+  }
+  throw new Error(
+    `Invalid ${name}: expected "true" or "false", received "${raw}"`,
+  );
 }
 
 function parsePositiveIntEnv(
@@ -94,20 +117,37 @@ function parseEnvList(value: string | undefined): string[] {
 export function readEndpointPolicyEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): EndpointPolicyEnvOptions {
+  const allowedCidrs = parseEnvList(env.LLM_EGRESS_PROXY_ALLOWED_CIDRS);
+  for (const cidr of allowedCidrs) {
+    assertValidIpv4Cidr(cidr, "LLM_EGRESS_PROXY_ALLOWED_CIDRS");
+  }
   return {
     allowedHosts: parseEnvList(env.LLM_EGRESS_PROXY_ALLOWED_HOSTS),
-    allowedCidrs: parseEnvList(env.LLM_EGRESS_PROXY_ALLOWED_CIDRS),
-    allowPublicHttps: env.LLM_EGRESS_PROXY_ALLOW_PUBLIC_HTTPS === "true",
+    allowedCidrs,
+    allowPublicHttps: parseStrictBooleanEnv(
+      env,
+      "LLM_EGRESS_PROXY_ALLOW_PUBLIC_HTTPS",
+      false,
+    ),
   };
 }
 
 export function loadProxyConfig(
   env: NodeJS.ProcessEnv = process.env,
 ): ProxyConfig {
+  // Validate egress policy env eagerly so typos fail at startup.
+  readEndpointPolicyEnv(env);
+  const configSecret = readTrimmedEnv(env, "LLM_EGRESS_PROXY_SECRET");
+  const nodeEnv = readTrimmedEnv(env, "NODE_ENV")?.toLowerCase() ?? "development";
+  if (nodeEnv === "production" && !configSecret) {
+    throw new Error(
+      "Invalid LLM_EGRESS_PROXY_SECRET: secret is required when NODE_ENV=production",
+    );
+  }
   return {
     port: parsePositiveIntEnv(env, "PORT", 3100, 65535),
     backendUrl: readTrimmedEnv(env, "BACKEND_URL") ?? "http://backend:3001",
-    configSecret: readTrimmedEnv(env, "LLM_EGRESS_PROXY_SECRET"),
+    configSecret,
     logLevel: parseLogLevel(env),
     rateLimitWindowMs: parsePositiveIntEnv(
       env,

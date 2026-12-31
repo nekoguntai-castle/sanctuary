@@ -145,8 +145,12 @@ function normalizePrivateKey(value: string | undefined) {
   return value.replace(/\\n/g, '\n');
 }
 
-export function parseBooleanEnv(value: string | undefined, fallback = false) {
-  if (value === undefined || value === '') {
+export function parseBooleanEnv(
+  value: string | undefined,
+  fallback = false,
+  name = 'boolean environment variable',
+): boolean {
+  if (value === undefined || value.trim() === '') {
     return fallback;
   }
 
@@ -157,7 +161,12 @@ export function parseBooleanEnv(value: string | undefined, fallback = false) {
   if (normalized === 'false' || normalized === '0') {
     return false;
   }
-  return fallback;
+  throw new Error(`Invalid ${name} "${value}": expected true, false, 1, or 0`);
+}
+
+function readNonEmptyStringField(fields: Record<string, unknown>, key: string): string | undefined {
+  const value = fields[key];
+  return typeof value === 'string' && value.trim().length > 0 ? value : undefined;
 }
 
 function readFcmServiceAccount(): FcmServiceAccount {
@@ -176,11 +185,13 @@ function readFcmServiceAccount(): FcmServiceAccount {
       throw new Error('service account JSON is not an object');
     }
     const fields = parsed as Record<string, unknown>;
-    return {
-      projectId: typeof fields.project_id === 'string' ? fields.project_id : undefined,
-      privateKey: typeof fields.private_key === 'string' ? fields.private_key : undefined,
-      clientEmail: typeof fields.client_email === 'string' ? fields.client_email : undefined,
-    };
+    const projectId = readNonEmptyStringField(fields, 'project_id');
+    const privateKey = readNonEmptyStringField(fields, 'private_key');
+    const clientEmail = readNonEmptyStringField(fields, 'client_email');
+    if (!projectId || !privateKey || !clientEmail) {
+      throw new Error('service account JSON is missing required fields');
+    }
+    return { projectId, privateKey, clientEmail };
   } catch {
     pushCredentialFiles.fcm = { state: 'invalid', reason: 'malformed' };
     return {};

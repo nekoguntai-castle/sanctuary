@@ -137,6 +137,8 @@ describe('push credential file status', () => {
     ['a JSON array', '[]'],
     ['a JSON scalar', '"service-account"'],
     ['JSON null', 'null'],
+    ['an empty JSON object', '{}'],
+    ['a JSON object missing required fields', JSON.stringify({ project_id: 'only-project' })],
   ])('classifies a service account holding %s as malformed', async (_label, contents) => {
     process.env.FCM_SERVICE_ACCOUNT_PATH = file('fcm.json', contents);
     const env = await loadEnv();

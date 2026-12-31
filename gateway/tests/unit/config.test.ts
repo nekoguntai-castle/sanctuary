@@ -96,10 +96,14 @@ describe('Gateway Config', () => {
         expect(config.tls.enabled).toBe(true);
       });
 
-      it('should not enable TLS for non-true values', async () => {
+      it('should reject unrecognized boolean TLS_ENABLED values at startup', async () => {
         process.env.TLS_ENABLED = 'yes';
-        const { config } = await import('../../src/config');
-        expect(config.tls.enabled).toBe(false);
+        await expect(import('../../src/config')).rejects.toThrow(/TLS_ENABLED/);
+      });
+
+      it('should reject unrecognized boolean GATEWAY_ALLOW_INSECURE_PRODUCTION_HTTP values at startup', async () => {
+        process.env.GATEWAY_ALLOW_INSECURE_PRODUCTION_HTTP = 'yes';
+        await expect(import('../../src/config')).rejects.toThrow(/GATEWAY_ALLOW_INSECURE_PRODUCTION_HTTP/);
       });
 
       it('should use default certificate path', async () => {
@@ -456,10 +460,9 @@ describe('Gateway Config', () => {
         expect(config.apns.production).toBe(false);
       });
 
-      it('should fall back for invalid APNS_PRODUCTION values', async () => {
-        process.env.APNS_PRODUCTION = 'maybe';
-        const { config } = await import('../../src/config');
-        expect(config.apns.production).toBe(false);
+      it.each(['yes', 'maybe', 'on'])('should reject unrecognized APNS_PRODUCTION=%s instead of silently defaulting to sandbox', async (value) => {
+        process.env.APNS_PRODUCTION = value;
+        await expect(import('../../src/config')).rejects.toThrow(/APNS_PRODUCTION/);
       });
     });
 

@@ -66,10 +66,13 @@ export function registerProviderRoutes(app: Express, deps: ProviderRouteDeps) {
       "http://host.docker.internal:11434",
       "http://localhost:11434",
     ];
+    const customCandidates: string[] = [];
 
     let blockedEndpointCount = 0;
     for (const ep of body.customEndpoints ?? []) {
-      const decision = evaluateProviderEndpoint(ep);
+      const decision = await withApprovedProviderEndpoint(ep, async () =>
+        evaluateProviderEndpoint(ep),
+      );
       if (!decision.allowed) {
         blockedEndpointCount++;
         deps.log.warn("Skipping disallowed custom Ollama endpoint", {
@@ -77,15 +80,19 @@ export function registerProviderRoutes(app: Express, deps: ProviderRouteDeps) {
         });
         continue;
       }
-      if (!endpoints.includes(ep)) {
-        endpoints.push(ep);
+      if (!endpoints.includes(ep) && !customCandidates.includes(ep)) {
+        customCandidates.push(ep);
       }
     }
 
-    for (const endpoint of endpoints) {
+    for (const endpoint of [...endpoints, ...customCandidates]) {
       try {
         deps.log.debug(`Checking Ollama`, { endpoint });
-        const models = await listOllamaModels(endpoint, 3000);
+        const models = customCandidates.includes(endpoint)
+          ? await withApprovedProviderEndpoint(endpoint, () =>
+              listOllamaModels(endpoint, 3000),
+            )
+          : await listOllamaModels(endpoint, 3000);
         deps.log.info("Found Ollama", { endpoint });
         return res.json({
           found: true,
