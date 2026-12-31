@@ -97,6 +97,10 @@ describe('auth password routes', () => {
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ message: 'Password changed successfully' });
+    const setCookies = response.headers['set-cookie'] as unknown as string[] | undefined;
+    expect(setCookies?.some((cookie) => cookie.startsWith('sanctuary_access=;'))).toBe(true);
+    expect(setCookies?.some((cookie) => cookie.startsWith('sanctuary_refresh=;'))).toBe(true);
+    expect(setCookies?.some((cookie) => cookie.startsWith('sanctuary_csrf=;'))).toBe(true);
 
     expect(mocks.verifyPassword).toHaveBeenCalledWith('CurrentPass123!', 'stored-hash');
     expect(mocks.hashPassword).toHaveBeenCalledWith('NewStrongPass456!');

@@ -23,7 +23,10 @@
  * - Passwords: ✗ NEVER (security)
  */
 
+import crypto from 'node:crypto';
 import { Router, Request, Response, NextFunction } from 'express';
+import { getConfig } from '../config';
+import { LLM_EGRESS_PROXY_SERVICE_SECRET_HEADER } from '../services/ai/llmEgressProxyClient';
 import { authenticate, requireAuthenticatedUser } from '../middleware/auth';
 import { walletRepository, transactionRepository, labelRepository, utxoRepository, addressRepository } from '../repositories';
 import { buildWalletAccessWhere } from '../repositories/accessControl';
@@ -81,6 +84,21 @@ const restrictToInternalNetwork = (req: Request, res: Response, next: NextFuncti
   if (!isPrivateIp(clientIp)) {
     log.warn('Blocked access to internal AI endpoint from non-private IP', { ip: clientIp });
     return res.status(403).json({ error: 'Access denied: internal endpoint' });
+  }
+
+  const expectedSecret = getConfig().ai.llmEgressProxySecret;
+  if (expectedSecret) {
+    const provided = req.headers[LLM_EGRESS_PROXY_SERVICE_SECRET_HEADER.toLowerCase()];
+    const providedStr = typeof provided === 'string' ? provided : '';
+    const expectedBuf = Buffer.from(expectedSecret, 'utf8');
+    const providedBuf = Buffer.from(providedStr, 'utf8');
+    if (
+      providedBuf.length !== expectedBuf.length ||
+      !crypto.timingSafeEqual(providedBuf, expectedBuf)
+    ) {
+      log.warn('Blocked access to internal AI endpoint with invalid proxy secret', { ip: clientIp });
+      return res.status(403).json({ error: 'Access denied: invalid internal proxy secret' });
+    }
   }
 
   next();
@@ -232,10 +250,9 @@ router.get('/wallet/:id/utxo-health', asyncHandler(async (req, res) => {
     });
   } catch (error) {
     log.error('Failed to get UTXO health', { walletId: id, error: getErrorMessage(error) });
-    res.json({
-      totalUtxos: 0, dustCount: 0, dustValueSats: 0, totalValueSats: 0,
-      avgUtxoSizeSats: 0, consolidationCandidates: 0,
-      distribution: { dust: 0, small: 0, total: 0 },
+    res.status(503).json({
+      error: 'Service Unavailable',
+      message: 'Failed to retrieve UTXO health profile',
     });
   }
 }));
@@ -288,7 +305,10 @@ router.get('/wallet/:id/fee-history', asyncHandler(async (req, res) => {
     });
   } catch (error) {
     log.error('Failed to get fee history', { walletId: id, error: getErrorMessage(error) });
-    res.json({ snapshots: [], trend: 'stable', currentEconomy: null, snapshotCount: 0 });
+    res.status(503).json({
+      error: 'Service Unavailable',
+      message: 'Failed to retrieve fee history',
+    });
   }
 }));
 

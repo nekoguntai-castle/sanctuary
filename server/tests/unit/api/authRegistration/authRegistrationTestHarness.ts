@@ -178,11 +178,15 @@ vi.mock('../../../../src/utils/jwt', async (importOriginal) => {
       sessionVersion: 0,
       sessionFamilyId: 'session-family-123',
     }),
-    decodeToken: vi.fn().mockReturnValue({
-      jti: 'token-jti',
-      exp: Math.floor(Date.now() / 1000) + 3600,
-      userId: 'test-user-id',
-      sessionFamilyId: 'session-family-123',
+    decodeToken: vi.fn(() => {
+      const now = Math.floor(Date.now() / 1000);
+      return {
+        jti: 'token-jti',
+        iat: now,
+        exp: now + 3600,
+        userId: 'test-user-id',
+        sessionFamilyId: 'session-family-123',
+      };
     }),
     getTokenLineage: vi.fn().mockReturnValue({
       jti: 'token-jti',

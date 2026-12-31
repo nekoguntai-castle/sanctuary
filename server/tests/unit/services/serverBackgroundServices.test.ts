@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   startSync: vi.fn(),
   stopSync: vi.fn(),
   cleanupExportSnapshots: vi.fn(),
+  cleanupAdminBackups: vi.fn(),
   startCaptureParticipant: vi.fn(),
   stopCaptureParticipant: vi.fn(),
 }));
@@ -47,6 +48,10 @@ vi.mock('../../../src/services/transactionExport/exportSnapshot', () => ({
   cleanupOrphanedExportSnapshots: mocks.cleanupExportSnapshots,
 }));
 
+vi.mock('../../../src/services/backupService/stagingCleanup', () => ({
+  cleanupOrphanedAdminBackups: mocks.cleanupAdminBackups,
+}));
+
 vi.mock('../../../src/services/supportPackage/captureRuntime', () => ({
   startCaptureParticipant: mocks.startCaptureParticipant,
   stopCaptureParticipant: mocks.stopCaptureParticipant,
@@ -73,6 +78,7 @@ describe('serverBackgroundServices', () => {
     expect(registered.map(service => service.name)).toEqual([
       'support-capture-participant',
       'transaction-export-cleanup',
+      'admin-backup-cleanup',
       'token-revocation',
       'notifications',
     ]);
@@ -87,6 +93,7 @@ describe('serverBackgroundServices', () => {
     expect(registered.map(service => service.name)).toEqual([
       'support-capture-participant',
       'transaction-export-cleanup',
+      'admin-backup-cleanup',
       'token-revocation',
       'notifications',
       'worker-heartbeat',
@@ -123,6 +130,7 @@ describe('serverBackgroundServices', () => {
     const byName = new Map(registered.map(service => [service.name, service]));
 
     await byName.get('transaction-export-cleanup')?.start();
+    await byName.get('admin-backup-cleanup')?.start();
     await byName.get('support-capture-participant')?.start();
     await byName.get('support-capture-participant')?.stop();
     await byName.get('token-revocation')?.start();
@@ -138,6 +146,7 @@ describe('serverBackgroundServices', () => {
     expect(mocks.startCaptureParticipant).toHaveBeenCalledWith('api');
     expect(mocks.stopCaptureParticipant).toHaveBeenCalledTimes(1);
     expect(mocks.cleanupExportSnapshots).toHaveBeenCalledTimes(1);
+    expect(mocks.cleanupAdminBackups).toHaveBeenCalledTimes(1);
     expect(mocks.shutdownRevocationService).toHaveBeenCalledTimes(1);
     expect(mocks.startNotifications).toHaveBeenCalledTimes(1);
     expect(mocks.stopNotifications).toHaveBeenCalledTimes(1);

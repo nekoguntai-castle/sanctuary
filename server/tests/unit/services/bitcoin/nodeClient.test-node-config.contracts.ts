@@ -365,9 +365,10 @@ export function registerNodeClientTestConfigTests(
   });
 
   it("fails closed without dialling when the saved proxy password cannot be decrypted", async () => {
-    // Three base64 parts look encrypted; the 3-byte auth tag makes decrypt throw.
+    // Valid 16-byte IV + 16-byte auth tag shape looks encrypted; invalid auth tag makes decrypt throw.
+    const fakeCiphertext = `${Buffer.alloc(16, 1).toString("base64")}:${Buffer.alloc(16, 2).toString("base64")}:cccc`;
     mockPrismaClient.nodeConfig.findFirst.mockResolvedValueOnce(
-      storedProxyRow({ proxyPassword: "aaaa:bbbb:cccc" }),
+      storedProxyRow({ proxyPassword: fakeCiphertext }),
     );
 
     const result = await testNodeConfig({

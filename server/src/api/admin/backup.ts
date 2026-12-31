@@ -20,6 +20,7 @@ import { getEncryptionKeyMaterial } from '../../config/operationalEnv';
 import { createLogger } from '../../utils/logger';
 import { getErrorMessage } from '../../utils/errors';
 import { backupService, SanctuaryBackup } from '../../services/backupService';
+import { ADMIN_BACKUP_STAGING_PREFIX } from '../../services/backupService/stagingCleanup';
 import { auditService, AuditAction, AuditCategory } from '../../services/auditService';
 import { verifyAdminPassword } from '../../services/adminCredentialService';
 import {
@@ -31,7 +32,7 @@ import {
 import { parseAdminRequestBody } from './requestValidation';
 
 const router = Router();
-export const ADMIN_BACKUP_STAGING_PREFIX = '.sanctuary-admin-backup-';
+export { ADMIN_BACKUP_STAGING_PREFIX };
 const log = createLogger('ADMIN_BACKUP:ROUTE');
 
 // Large body parser for backup/restore operations (200MB for large wallets)

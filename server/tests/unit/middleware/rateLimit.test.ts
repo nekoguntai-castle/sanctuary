@@ -523,5 +523,24 @@ describe('Rate Limit Middleware', () => {
       expect(second).not.toHaveBeenCalled();
       expect(mockNext).toHaveBeenCalledWith(expect.any(Error));
     });
+
+    it('settles and blocks when a middleware ends the response without calling next', async () => {
+      const { EventEmitter } = await import('node:events');
+      const resEmitter = Object.assign(new EventEmitter(), mockRes);
+      const first = vi.fn((_req, res, next) => {
+        res.headersSent = true;
+        res.emit('finish');
+        // Subsequent next() after response finish must be ignored by settled guard
+        next();
+      });
+      const second = vi.fn((_req, _res, next) => next());
+      const middleware = combineRateLimits(first as any, second as any);
+
+      await middleware(mockReq as Request, resEmitter as unknown as Response, mockNext);
+
+      expect(first).toHaveBeenCalled();
+      expect(second).not.toHaveBeenCalled();
+      expect(mockNext).not.toHaveBeenCalled();
+    });
   });
 });

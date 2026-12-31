@@ -200,7 +200,7 @@ describe('AI Internal Intelligence Endpoints', () => {
       await expect(handler(req as any, res as any, vi.fn())).rejects.toThrow('Wallet not found');
     });
 
-    it('returns default empty data on service error', async () => {
+    it('returns 503 Service Unavailable on service error instead of fabricated zeroed data', async () => {
       mockWalletFindFirst.mockResolvedValueOnce({ id: 'wallet-1' } as any);
       mockGetUtxoHealthProfile.mockRejectedValueOnce(new Error('UTXO service unavailable'));
 
@@ -212,14 +212,11 @@ describe('AI Internal Intelligence Endpoints', () => {
 
       await handler(req as any, res as any, vi.fn());
 
-      const body = getResponse().body;
-      expect(body.totalUtxos).toBe(0);
-      expect(body.dustCount).toBe(0);
-      expect(body.dustValueSats).toBe(0);
-      expect(body.totalValueSats).toBe(0);
-      expect(body.avgUtxoSizeSats).toBe(0);
-      expect(body.consolidationCandidates).toBe(0);
-      expect(body.distribution).toEqual({ dust: 0, small: 0, total: 0 });
+      expect(getResponse().statusCode).toBe(503);
+      expect(getResponse().body).toEqual({
+        error: 'Service Unavailable',
+        message: 'Failed to retrieve UTXO health profile',
+      });
     });
   });
 
@@ -287,7 +284,7 @@ describe('AI Internal Intelligence Endpoints', () => {
       await expect(handler(req as any, res as any, vi.fn())).rejects.toThrow('Wallet not found');
     });
 
-    it('returns default empty data on service error', async () => {
+    it('returns 503 Service Unavailable on service error instead of fabricated empty history', async () => {
       mockWalletFindFirst.mockResolvedValueOnce({ id: 'wallet-1' } as any);
       mockGetRecentFees.mockRejectedValueOnce(new Error('Redis unavailable'));
 
@@ -299,11 +296,11 @@ describe('AI Internal Intelligence Endpoints', () => {
 
       await handler(req as any, res as any, vi.fn());
 
-      const body = getResponse().body;
-      expect(body.snapshots).toEqual([]);
-      expect(body.trend).toBe('stable');
-      expect(body.currentEconomy).toBeNull();
-      expect(body.snapshotCount).toBe(0);
+      expect(getResponse().statusCode).toBe(503);
+      expect(getResponse().body).toEqual({
+        error: 'Service Unavailable',
+        message: 'Failed to retrieve fee history',
+      });
     });
 
     it('detects falling fee trend', async () => {

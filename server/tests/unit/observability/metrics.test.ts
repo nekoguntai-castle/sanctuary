@@ -88,6 +88,16 @@ describe('observability/metrics', () => {
     expect(normalizePath(path)).toBe(
       '/api/wallets/:id/devices/:id/address/:address/tx/:txid'
     );
+
+    // Non-mainnet addresses (testnet, signet, regtest bech32 & base58) must also collapse to :address
+    expect(normalizePath('/api/v1/bitcoin/address/tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx'))
+      .toBe('/api/v1/bitcoin/address/:address');
+    expect(normalizePath('/api/v1/bitcoin/address/bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080'))
+      .toBe('/api/v1/bitcoin/address/:address');
+    expect(normalizePath('/api/v1/bitcoin/address/mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn'))
+      .toBe('/api/v1/bitcoin/address/:address');
+    expect(normalizePath('/api/v1/bitcoin/address/2MzQwSSnBHWHqSAqtTVQ6v47XtaisrJa1Vc'))
+      .toBe('/api/v1/bitcoin/address/:address');
   });
 
   it('records circuit breaker, cache operations, and queue depth metrics', async () => {

@@ -182,6 +182,28 @@ export function registerAiInternalNetworkContracts(): void {
 
         expect(res.status).toBe(403);
       });
+
+      it('should require matching X-LLM-Egress-Proxy-Secret when configured', async () => {
+        const { getConfig } = await import('../../../../src/config');
+        const aiConfig = getConfig().ai;
+        const previousSecret = aiConfig.llmEgressProxySecret;
+        aiConfig.llmEgressProxySecret = 'internal-shared-secret';
+        try {
+          const missing = await internalRequestWithIp('10.0.0.1');
+          expect(missing.status).toBe(403);
+          expect(missing.body.error).toBe('Access denied: invalid internal proxy secret');
+
+          const wrong = await internalRequestWithIp('10.0.0.1')
+            .set('X-LLM-Egress-Proxy-Secret', 'wrong-secret-same-len!');
+          expect(wrong.status).toBe(403);
+
+          const valid = await internalRequestWithIp('10.0.0.1')
+            .set('X-LLM-Egress-Proxy-Secret', 'internal-shared-secret');
+          expect(valid.status).not.toBe(403);
+        } finally {
+          aiConfig.llmEgressProxySecret = previousSecret;
+        }
+      });
     });
   });
 }

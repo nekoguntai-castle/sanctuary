@@ -33,12 +33,18 @@ describe('strict environment enums', () => {
     ['BITCOIN_NETWORK', 'Testnet4', 'mainnet, testnet3, testnet4, signet, regtest, testnet'],
     ['BITCOIN_NETWORK', 'main', 'mainnet, testnet3, testnet4, signet, regtest, testnet'],
     ['ELECTRUM_PROTOCOL', 'tls', 'tcp, ssl'],
+    ['LOG_LEVEL', 'warning', 'error, warn, info, debug, trace'],
   ])('rejects %s=%s and names the accepted values', async (name, value, accepted) => {
     process.env[name] = value;
 
     await expect(import('../../src/config')).rejects.toThrow(
       `Invalid ${name} "${value}": expected one of ${accepted}`,
     );
+  });
+
+  it('normalizes valid LOG_LEVEL values case-insensitively', async () => {
+    process.env.LOG_LEVEL = 'DEBUG';
+    expect((await loadConfig()).logging.level).toBe('debug');
   });
 
   it('keeps the defaults when the variables are unset or empty', async () => {

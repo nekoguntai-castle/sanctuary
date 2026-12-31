@@ -281,12 +281,18 @@ const parseBitcoinNetwork = (): NetworkType => {
 const parseElectrumProtocol = (): ElectrumProtocol =>
   parseEnumEnv('ELECTRUM_PROTOCOL', ElectrumProtocolSchema.options, 'ssl');
 
+const LOG_LEVELS = ['error', 'warn', 'info', 'debug', 'trace'] as const;
+
 const parseLogLevel = (): LogLevel => {
-  const level = process.env.LOG_LEVEL?.toLowerCase();
-  if (level === 'error' || level === 'warn' || level === 'info' || level === 'debug' || level === 'trace') {
-    return level;
+  const raw = process.env.LOG_LEVEL;
+  if (!raw) {
+    return 'info';
   }
-  return 'info';
+  const level = raw.toLowerCase();
+  if ((LOG_LEVELS as readonly string[]).includes(level)) {
+    return level as LogLevel;
+  }
+  throw new Error(`Invalid LOG_LEVEL "${raw}": expected one of ${LOG_LEVELS.join(', ')}`);
 };
 
 // =============================================================================

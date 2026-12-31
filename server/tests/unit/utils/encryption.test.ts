@@ -229,10 +229,13 @@ describe('Encryption Utilities', async () => {
       expect(isEncrypted('dGVzdA==::')).toBe(false);
     });
 
-    it('should return true for valid base64 format with colons', async () => {
+    it('should return true for valid strict AES-256-GCM base64 format with 16-byte IV and auth tag', async () => {
       const { isEncrypted } = await getEncryptionModule();
-      // Valid base64 parts
-      expect(isEncrypted('dGVzdA==:dGVzdA==:dGVzdA==')).toBe(true);
+      const iv16 = Buffer.alloc(16, 1).toString('base64');
+      const tag16 = Buffer.alloc(16, 2).toString('base64');
+      expect(isEncrypted(`${iv16}:${tag16}:dGVzdA==`)).toBe(true);
+      // Short base64 parts that cannot hold a 16-byte IV/tag must NOT be misclassified
+      expect(isEncrypted('dGVzdA==:dGVzdA==:dGVzdA==')).toBe(false);
     });
   });
 
@@ -265,10 +268,12 @@ describe('Encryption Utilities', async () => {
 
     it('should handle strings that look like encrypted but are not valid', async () => {
       const { isEncrypted, decryptIfEncrypted } = await getEncryptionModule();
-      // This has the format but invalid content
-      const fakeEncrypted = 'YWJj:ZGVm:Z2hp';
+      // Valid 16-byte IV + 16-byte auth tag + body shape, but invalid auth tag
+      const iv16 = Buffer.alloc(16, 3).toString('base64');
+      const tag16 = Buffer.alloc(16, 4).toString('base64');
+      const fakeEncrypted = `${iv16}:${tag16}:Z2hp`;
 
-      // isEncrypted returns true because format matches
+      // isEncrypted returns true because strict AES-GCM format matches
       expect(isEncrypted(fakeEncrypted)).toBe(true);
 
       // But decryption will fail, so this should throw
@@ -317,15 +322,20 @@ describe('Encryption Utilities', async () => {
       }
     });
 
-    it('reuses cached key on repeated validation with same salt', async () => {
+    it('reuses cached key on repeated validation with same key and salt, and rejects invalid key changes', async () => {
       const originalKey = process.env.ENCRYPTION_KEY;
-      const { validateEncryptionKey } = await getUninitializedModule();
+      try {
+        const { validateEncryptionKey } = await getUninitializedModule();
 
-      await expect(validateEncryptionKey()).resolves.not.toThrow();
-      process.env.ENCRYPTION_KEY = 'short';
-      await expect(validateEncryptionKey()).resolves.not.toThrow();
-
-      process.env.ENCRYPTION_KEY = originalKey;
+        await expect(validateEncryptionKey()).resolves.not.toThrow();
+        await expect(validateEncryptionKey()).resolves.not.toThrow();
+        process.env.ENCRYPTION_KEY = 'short';
+        await expect(validateEncryptionKey()).rejects.toThrow(
+          'ENCRYPTION_KEY environment variable must be set and at least 32 characters long',
+        );
+      } finally {
+        process.env.ENCRYPTION_KEY = originalKey;
+      }
     });
   });
 
@@ -473,6 +483,27 @@ describe('Encryption Utilities', async () => {
         } else {
           delete process.env.ENCRYPTION_SALT;
         }
+      }
+    });
+
+    it('should invalidate key cache when ENCRYPTION_KEY changes and reject non-ciphertext colons in isEncrypted', async () => {
+      const savedKey = process.env.ENCRYPTION_KEY;
+      try {
+        process.env.ENCRYPTION_KEY = 'a'.repeat(40);
+        const mod = await getEncryptionModule();
+
+        expect(mod.isEncrypted('user:region:pass123')).toBe(false);
+        expect(mod.isEncrypted('a:b:c')).toBe(false);
+
+        const encrypted = mod.encrypt('secret-value');
+        expect(mod.isEncrypted(encrypted)).toBe(true);
+
+        process.env.ENCRYPTION_KEY = 'b'.repeat(40);
+        await mod.validateEncryptionKey();
+        expect(() => mod.decrypt(encrypted)).toThrow();
+      } finally {
+        if (savedKey) process.env.ENCRYPTION_KEY = savedKey;
+        else delete process.env.ENCRYPTION_KEY;
       }
     });
   });

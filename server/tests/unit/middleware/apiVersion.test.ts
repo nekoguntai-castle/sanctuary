@@ -89,6 +89,16 @@ describe('API Version Middleware', () => {
         expect(mockReq.apiVersion).toEqual({ major: 2, minor: 0 });
       });
 
+      it('should parse URL version when mounted under /api baseUrl', () => {
+        mockReq = createMockRequest({ baseUrl: '/api', path: '/v2/wallets' });
+        const middleware = apiVersionMiddleware({ defaultVersion: 1, currentVersion: 2 });
+
+        middleware(mockReq, mockRes, mockNext);
+
+        expect(mockReq.apiVersion).toEqual({ major: 2, minor: 0 });
+        expect(mockNext).toHaveBeenCalled();
+      });
+
       it('should parse version with minor from Accept header', () => {
         mockReq.headers = { accept: 'application/vnd.sanctuary.v2.1+json' };
         const middleware = apiVersionMiddleware({ currentVersion: 3 });

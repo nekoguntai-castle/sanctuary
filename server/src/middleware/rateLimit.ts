@@ -287,6 +287,21 @@ export function combineRateLimits(...middlewares: RequestHandler[]): RequestHand
       let error: Error | undefined;
 
       await new Promise<void>((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          res.off?.('finish', onEnd);
+          res.off?.('close', onEnd);
+          resolve();
+        };
+        const onEnd = () => {
+          blocked = true;
+          finish();
+        };
+        res.once?.('finish', onEnd);
+        res.once?.('close', onEnd);
+
         middleware(req, res, ((err?: unknown) => {
           if (err) {
             /* v8 ignore next -- express-rate-limit passes Error instances when it errors */
@@ -296,7 +311,7 @@ export function combineRateLimits(...middlewares: RequestHandler[]): RequestHand
           if (res.headersSent) {
             blocked = true;
           }
-          resolve();
+          finish();
         }) as NextFunction);
       });
 

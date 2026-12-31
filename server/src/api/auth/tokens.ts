@@ -28,6 +28,7 @@ import {
   clearAuthCookies,
   setAuthCookies,
 } from '../../middleware/csrf';
+import { getAccessTokenExpiresInSeconds } from './sessionResponse';
 import { LogoutSchema } from '../schemas/auth';
 
 const router = Router();
@@ -163,7 +164,7 @@ router.post('/refresh', validate({ body: RefreshBodySchema }), asyncHandler(asyn
   });
 
   res.json({
-    expiresIn: 3600, // 1 hour in seconds
+    expiresIn: getAccessTokenExpiresInSeconds(newAccessToken),
   });
 }));
 

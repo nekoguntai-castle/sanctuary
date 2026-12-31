@@ -6,13 +6,23 @@ import {
   type HardwareWalletAttestationForClient,
 } from '../../services/hardwareWalletCapabilities';
 import * as refreshTokenService from '../../services/refreshTokenService';
-import { generateToken, getTokenLineage } from '../../utils/jwt';
+import { decodeToken, generateToken, getTokenLineage } from '../../utils/jwt';
 
-// Public response hint for the JWT access-token TTL configured in utils/jwt.
-// setAuthCookies derives the authoritative cookie/header expiry from the
-// signed token's exp claim, so this value must stay aligned with that signing
-// configuration but is not itself used for auth decisions.
-const ACCESS_TOKEN_EXPIRES_IN_SECONDS = 3600;
+// Fallback hint if a signed token cannot be decoded (defensive only).
+const FALLBACK_ACCESS_TOKEN_EXPIRES_IN_SECONDS = 3600;
+
+/**
+ * Derive `expiresIn` (seconds) directly from the signed access token's `exp`/`iat`
+ * claims so JSON responses stay aligned with `JWT_EXPIRES_IN`.
+ */
+export function getAccessTokenExpiresInSeconds(accessToken: string): number {
+  const decoded = decodeToken(accessToken);
+  if (typeof decoded?.exp === 'number') {
+    const baseSeconds = typeof decoded.iat === 'number' ? decoded.iat : Math.floor(Date.now() / 1000);
+    return Math.max(0, decoded.exp - baseSeconds);
+  }
+  return FALLBACK_ACCESS_TOKEN_EXPIRES_IN_SECONDS;
+}
 
 type ClientInfo = {
   ipAddress?: string;
@@ -109,7 +119,7 @@ export async function prepareAuthSession(
     accessToken,
     refreshToken,
     responseBody: {
-      expiresIn: ACCESS_TOKEN_EXPIRES_IN_SECONDS,
+      expiresIn: getAccessTokenExpiresInSeconds(accessToken),
       user: buildAuthSessionUser(user, {
         usingDefaultPassword: options.usingDefaultPassword,
       }),

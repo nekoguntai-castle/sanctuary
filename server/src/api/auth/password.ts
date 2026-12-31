@@ -20,6 +20,7 @@ import { getErrorMessage } from '../../utils/errors';
 import { validate } from '../../middleware/validate';
 import { ChangePasswordPresenceSchema } from '../schemas/auth';
 import { requireAuthenticatedUser } from '../../middleware/auth';
+import { clearAuthCookies } from '../../middleware/csrf';
 
 const router = Router();
 const log = createLogger('AUTH_PASSWORD:ROUTE');
@@ -121,6 +122,8 @@ export function createPasswordRouter(passwordChangeLimiter: RequestHandler): Rou
     await auditService.logFromRequest(req, AuditAction.PASSWORD_CHANGE, AuditCategory.AUTH, {
       details: { userId: user.id },
     });
+
+    clearAuthCookies(res);
 
     res.json({
       message: 'Password changed successfully',

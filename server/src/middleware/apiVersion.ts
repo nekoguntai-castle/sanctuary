@@ -185,9 +185,9 @@ export function apiVersionMiddleware(
       if (version) source = 'query';
     }
 
-    // 4. URL path version
+    // 4. URL path version (include baseUrl so mounting under app.use('/api', ...) matches /api/v1/...)
     if (!version) {
-      version = parseUrlVersion(req.path);
+      version = parseUrlVersion(`${req.baseUrl || ''}${req.path}`);
       if (version) source = 'url-path';
     }
 

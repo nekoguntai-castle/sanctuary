@@ -18,7 +18,7 @@ import {
 
 const UUID_SEGMENT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NUMERIC_SEGMENT = /^\d+$/;
-const BITCOIN_ADDRESS_SEGMENT = /^(1|3|bc1)[a-zA-HJ-NP-Z0-9]{25,62}$/;
+const BITCOIN_ADDRESS_SEGMENT = /^(?:(?:1|3|m|n|2)[a-km-zA-HJ-NP-Z1-9]{25,34}|(?:bc1|tb1|bcrt1)[a-z0-9]{25,87})$/i;
 const TXID_SEGMENT = /^[a-f0-9]{64}$/i;
 
 /**

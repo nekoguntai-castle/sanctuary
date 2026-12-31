@@ -5,6 +5,7 @@
  */
 
 import { Router } from 'express';
+import { SANCTUARY_REFRESH_COOKIE_NAME } from '../../middleware/csrf';
 import { hashToken } from '../../utils/jwt';
 import { auditService, AuditAction, AuditCategory, getClientInfo } from '../../services/auditService';
 import * as refreshTokenService from '../../services/refreshTokenService';
@@ -21,12 +22,19 @@ const router = Router();
 router.get('/sessions', asyncHandler(async (req, res) => {
   const userId = requireAuthenticatedUser(req).userId;
 
-  // Get current token hash to mark the current session
-  // Client can send refresh token via X-Refresh-Token header to identify current session
+  // Identify the current session from the HttpOnly refresh cookie first,
+  // falling back to X-Refresh-Token for header-based clients (mobile/gateway).
   let currentTokenHash: string | undefined;
-  const refreshTokenHeader = req.headers['x-refresh-token'];
-  if (typeof refreshTokenHeader === 'string' && refreshTokenHeader) {
-    currentTokenHash = hashToken(refreshTokenHeader);
+  const cookieRefreshToken = req.cookies?.[SANCTUARY_REFRESH_COOKIE_NAME];
+  const headerRefreshToken = req.headers['x-refresh-token'];
+  const refreshToken =
+    typeof cookieRefreshToken === 'string' && cookieRefreshToken
+      ? cookieRefreshToken
+      : typeof headerRefreshToken === 'string' && headerRefreshToken
+        ? headerRefreshToken
+        : undefined;
+  if (refreshToken) {
+    currentTokenHash = hashToken(refreshToken);
   }
 
   const sessions = await refreshTokenService.getUserSessions(userId, currentTokenHash);

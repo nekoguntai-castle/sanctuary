@@ -32,6 +32,7 @@ function getEncryptionSalt(): string {
 }
 
 let encryptionKeyCache: Buffer | null = null;
+let encryptionRawKeyCache: string | null = null;
 let encryptionSaltCache: string | null = null;
 let encryptionKeyCheckValueCache: string | null = null;
 
@@ -208,18 +209,21 @@ export function probeCiphertext(value: string): CiphertextProbeResult {
   }
 }
 
+function hasEncryptedFormat(value: string): boolean {
+  const parts = value.split(':');
+  if (parts.length !== 3) return false;
+  const [iv, authTag, body] = parts.map(decodeStrictBase64);
+  if (!iv || !authTag || !body) return false;
+  return iv.length === IV_LENGTH && authTag.length === AUTH_TAG_LENGTH;
+}
+
 /**
- * Check if a string appears to be encrypted (matches our format)
+ * Check if a string appears to be encrypted (matches our strict AES-256-GCM format:
+ * canonical base64, 16-byte IV, 16-byte auth tag, non-empty ciphertext body).
  */
 export function isEncrypted(value: string): boolean {
   if (!value) return false;
-
-  const parts = value.split(':');
-  if (parts.length !== 3) return false;
-
-  // Check each part is valid base64
-  const base64Regex = /^[A-Za-z0-9+/]*={0,2}$/;
-  return parts.every((p) => p.length > 0 && base64Regex.test(p));
+  return hasEncryptedFormat(value);
 }
 
 /**
@@ -240,23 +244,30 @@ export function decryptIfEncrypted(value: string): string {
  */
 export async function validateEncryptionKey(): Promise<void> {
   const currentSalt = getEncryptionSalt();
+  const key = process.env.ENCRYPTION_KEY;
 
-  // If salt changed, invalidate the key cache
-  if (encryptionSaltCache !== null && encryptionSaltCache !== currentSalt) {
+  if (!key || key.length < 32) {
+    encryptionKeyCache = null;
+    encryptionRawKeyCache = null;
+    encryptionKeyCheckValueCache = null;
+    throw new Error(
+      'ENCRYPTION_KEY environment variable must be set and at least 32 characters long'
+    );
+  }
+
+  // Invalidate derived key cache whenever either ENCRYPTION_KEY or ENCRYPTION_SALT changes
+  if (
+    (encryptionSaltCache !== null && encryptionSaltCache !== currentSalt) ||
+    (encryptionRawKeyCache !== null && encryptionRawKeyCache !== key)
+  ) {
     encryptionKeyCache = null;
     encryptionKeyCheckValueCache = null;
   }
   encryptionSaltCache = currentSalt;
+  encryptionRawKeyCache = key;
 
   if (encryptionKeyCache) {
     return;
-  }
-
-  const key = process.env.ENCRYPTION_KEY;
-  if (!key || key.length < 32) {
-    throw new Error(
-      'ENCRYPTION_KEY environment variable must be set and at least 32 characters long'
-    );
   }
 
   encryptionKeyCache = await scryptAsync(key, currentSalt, 32);

@@ -584,6 +584,39 @@ export function registerAuthProfileSessionsTests(): void {
       expect(mockGetUserSessions).toHaveBeenCalledWith('test-user-id', 'hashed-token');
     });
 
+    it('should mark current session from sanctuary_refresh cookie before header fallback', async () => {
+      const { getUserSessions } = await import('../../../../src/services/refreshTokenService');
+      const { hashToken } = await import('../../../../src/utils/jwt');
+      const mockGetUserSessions = vi.mocked(getUserSessions);
+      const mockHashToken = vi.mocked(hashToken);
+
+      mockGetUserSessions.mockResolvedValue([]);
+
+      await request(app)
+        .get('/api/v1/auth/sessions')
+        .set('Cookie', ['sanctuary_refresh=cookie-refresh-token'])
+        .set('X-Refresh-Token', 'header-refresh-token');
+
+      expect(mockHashToken).toHaveBeenCalledWith('cookie-refresh-token');
+      expect(mockGetUserSessions).toHaveBeenCalledWith('test-user-id', 'hashed-token');
+    });
+
+    it('derives expiresIn from signed JWT exp/iat claims with safe fallback', async () => {
+      const { decodeToken } = await import('../../../../src/utils/jwt');
+      const { getAccessTokenExpiresInSeconds } = await import('../../../../src/api/auth/sessionResponse');
+      const mockDecode = vi.mocked(decodeToken);
+
+      mockDecode.mockReturnValueOnce({ iat: 1000, exp: 1900 } as any);
+      expect(getAccessTokenExpiresInSeconds('tok-15m')).toBe(900);
+
+      const now = Math.floor(Date.now() / 1000);
+      mockDecode.mockReturnValueOnce({ exp: now + 600 } as any);
+      expect(getAccessTokenExpiresInSeconds('tok-exp-only')).toBeGreaterThanOrEqual(598);
+
+      mockDecode.mockReturnValueOnce(null);
+      expect(getAccessTokenExpiresInSeconds('tok-invalid')).toBe(3600);
+    });
+
     it('should show Unknown Device when deviceName is missing', async () => {
       const { getUserSessions } = await import('../../../../src/services/refreshTokenService');
       const mockGetUserSessions = vi.mocked(getUserSessions);
