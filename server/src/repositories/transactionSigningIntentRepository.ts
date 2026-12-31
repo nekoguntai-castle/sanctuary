@@ -66,9 +66,12 @@ export const SIGNING_INTENT_SUPERSESSION_CONFLICT = 'SIGNING_INTENT_SUPERSESSION
 export const SIGNING_INTENT_SUPERSESSION_DRAFT_BOUND = 'SIGNING_INTENT_SUPERSESSION_DRAFT_BOUND';
 export const PAYJOIN_ORIGINAL_RESTORE_CONFLICT = 'PAYJOIN_ORIGINAL_RESTORE_CONFLICT';
 
-export const create = async (
+export type SigningIntentCreateDbClient = Pick<typeof prisma, 'transactionSigningIntent' | 'draftTransaction'>;
+
+const persistSigningIntentRow = async (
+  tx: SigningIntentCreateDbClient,
   data: CreateTransactionSigningIntentRecord,
-): Promise<TransactionSigningIntent> => prisma.$transaction(async tx => {
+): Promise<TransactionSigningIntent> => {
   const created = await tx.transactionSigningIntent.create({
     data: {
       walletId: data.walletId,
@@ -112,14 +115,30 @@ export const create = async (
     if (boundDraft) throw new Error(SIGNING_INTENT_SUPERSESSION_DRAFT_BOUND);
   }
   return created;
-});
+};
 
-export const findById = (id: string): Promise<TransactionSigningIntent | null> =>
-  prisma.transactionSigningIntent.findUnique({ where: { id } });
+export const create = async (
+  data: CreateTransactionSigningIntentRecord,
+  client?: SigningIntentCreateDbClient,
+): Promise<TransactionSigningIntent> => (
+  client
+    ? persistSigningIntentRow(client, data)
+    : prisma.$transaction(tx => persistSigningIntentRow(tx, data))
+);
+
+export const findById = (
+  id: string,
+  client?: SigningIntentDraftLockDbClient,
+): Promise<TransactionSigningIntent | null> =>
+  (client ?? prisma).transactionSigningIntent.findUnique({ where: { id } });
 
 /** The payjoin replacement whose supersession link points at an intent, if any. */
-export const findPayjoinReplacementFor = (walletId: string, intentId: string) =>
-  prisma.transactionSigningIntent.findFirst({
+export const findPayjoinReplacementFor = (
+  walletId: string,
+  intentId: string,
+  client?: SigningIntentDraftLockDbClient,
+) =>
+  (client ?? prisma).transactionSigningIntent.findFirst({
     where: { walletId, supersededById: intentId, source: 'payjoin' },
     select: { id: true },
   });
@@ -136,10 +155,10 @@ const BROADCAST_NOT_STARTED = { consumedAt: null, broadcastState: 'ready' } as c
  * intent of the wallet whose broadcast has not started; the self-assignment of
  * supersededById is a no-op write that takes the row lock `create` takes when
  * it supersedes the intent and claimBroadcast takes when it claims it, so the
- * writers serialize (C-D9). A claim that committed first leaves the intent
- * non-`ready`, so no draft binds a broadcast in flight; a draft that committed
- * first is archived by the accepted broadcast's persistence, which looks drafts
- * up by intent. Returns false when nothing matched.
+ * writers serialize (C-D9). Also re-checks under the row lock that no parked
+ * payjoin replacement points at this intent (closing the restorePayjoinOriginal
+ * -> createDraft TOCTOU). Returns false when nothing matched or a payjoin
+ * replacement exists.
  */
 export const lockDraftableIntent = async (
   intentId: string,
@@ -156,7 +175,9 @@ export const lockDraftableIntent = async (
     },
     data: { supersededById: null },
   });
-  return locked.count === 1;
+  if (locked.count !== 1) return false;
+  const replacement = await findPayjoinReplacementFor(walletId, intentId, client);
+  return replacement === null;
 };
 
 /** Whether a current intent's broadcast is claimed, uncertain, accepted or complete (why a draft lock failed). */

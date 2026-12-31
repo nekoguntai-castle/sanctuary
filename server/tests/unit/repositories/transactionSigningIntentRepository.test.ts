@@ -155,6 +155,18 @@ describe('transactionSigningIntentRepository', () => {
     expect(mocks.updateMany.mock.invocationCallOrder[0]).toBeLessThan(mocks.findDraft.mock.invocationCallOrder[0]);
   });
 
+  it('creates an intent on an external transaction client without opening a nested transaction', async () => {
+    const extCreate = vi.fn().mockResolvedValue(record);
+    const extClient = {
+      transactionSigningIntent: { create: extCreate, updateMany: vi.fn() },
+      draftTransaction: { findFirst: vi.fn() },
+    };
+
+    await expect(create(record, extClient as never)).resolves.toEqual(record);
+    expect(extCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
   it('loads an intent by its unique identifier', async () => {
     mocks.findUnique.mockResolvedValueOnce(record);
     await expect(findById('intent-1')).resolves.toEqual(record);
@@ -512,7 +524,8 @@ describe('payjoin original restoration', () => {
   });
 
   it('row-locks a current non-payjoin intent through the draft transaction with a no-op write', async () => {
-    const tx = { transactionSigningIntent: { updateMany: vi.fn().mockResolvedValueOnce({ count: 1 }) } };
+    const findFirst = vi.fn().mockResolvedValueOnce(null);
+    const tx = { transactionSigningIntent: { updateMany: vi.fn().mockResolvedValueOnce({ count: 1 }), findFirst } };
 
     await expect(lockDraftableIntent('original-1', 'wallet-1', tx as never)).resolves.toBe(true);
     expect(tx.transactionSigningIntent.updateMany).toHaveBeenCalledWith({
@@ -526,7 +539,23 @@ describe('payjoin original restoration', () => {
       },
       data: { supersededById: null },
     });
+    expect(findFirst).toHaveBeenCalledWith({
+      where: { walletId: 'wallet-1', supersededById: 'original-1', source: 'payjoin' },
+      select: { id: true },
+    });
     expect(mocks.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('refuses to lock a restored original that has a parked payjoin replacement under row lock (C-D9)', async () => {
+    const findFirst = vi.fn().mockResolvedValueOnce({ id: 'replacement-1' });
+    const tx = { transactionSigningIntent: { updateMany: vi.fn().mockResolvedValueOnce({ count: 1 }), findFirst } };
+
+    await expect(lockDraftableIntent('original-1', 'wallet-1', tx as never)).resolves.toBe(false);
+    expect(tx.transactionSigningIntent.updateMany).toHaveBeenCalledTimes(1);
+    expect(findFirst).toHaveBeenCalledWith({
+      where: { walletId: 'wallet-1', supersededById: 'original-1', source: 'payjoin' },
+      select: { id: true },
+    });
   });
 
   it('reports whether a current intent has a broadcast claimed, uncertain or accepted', async () => {

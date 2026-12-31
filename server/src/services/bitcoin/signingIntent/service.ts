@@ -1,6 +1,10 @@
 import * as bitcoin from 'bitcoinjs-lib';
 import { InvalidInputError } from '../../../errors/ApiError';
-import { transactionSigningIntentRepository } from '../../../repositories/transactionSigningIntentRepository';
+import {
+  transactionSigningIntentRepository,
+  type SigningIntentCreateDbClient,
+  type SigningIntentDraftLockDbClient,
+} from '../../../repositories/transactionSigningIntentRepository';
 import { draftSigningIntentRepository } from '../../../repositories/draftSigningIntentRepository';
 import { isBitcoinNetwork } from '../networks';
 import {
@@ -103,9 +107,10 @@ export const prepareSigningIntent = async (
  */
 export const persistSigningIntent = async (
   prepared: PreparedSigningIntent,
+  client?: SigningIntentCreateDbClient,
 ): Promise<IssuedSigningIntent> => {
   const { input, signingContext, snapshot } = prepared;
-  const record = await transactionSigningIntentRepository.create({
+  const payload = {
     walletId: input.walletId,
     createdByUserId: input.createdByUserId,
     network: input.network,
@@ -118,7 +123,10 @@ export const persistSigningIntent = async (
     unsignedPsbtSha256: prepared.unsignedPsbtSha256,
     expiresAt: input.expiresAt ?? new Date(Date.now() + DEFAULT_INTENT_LIFETIME_MS),
     supersedesIntentId: input.supersedesIntentId,
-  });
+  };
+  const record = client
+    ? await transactionSigningIntentRepository.create(payload, client)
+    : await transactionSigningIntentRepository.create(payload);
   return {
     handle: { intentId: record.id, intentDigest: record.snapshotDigest, signingContext },
     snapshot,
@@ -128,8 +136,9 @@ export const persistSigningIntent = async (
 /** Prepares and persists an intent, returning only its handle (safe to spread into a response). */
 export const createSigningIntent = async (
   input: CreateSigningIntentInput,
+  client?: SigningIntentCreateDbClient,
 ): Promise<IssuedSigningIntentHandle> => (
-  await persistSigningIntent(await prepareSigningIntent(input))
+  await persistSigningIntent(await prepareSigningIntent(input), client)
 ).handle;
 
 const invalidIntent = (message: string, reason = 'missing_intent'): InvalidInputError =>
@@ -210,9 +219,15 @@ const assertIntentLive = async (
 export const loadSigningIntent = async (
   handle: SigningIntentHandle,
   walletId: string,
-  options: { allowConsumedBroadcastReplay?: boolean; allowLiveDraftExtension?: boolean } = {},
+  options: {
+    allowConsumedBroadcastReplay?: boolean;
+    allowLiveDraftExtension?: boolean;
+    client?: SigningIntentDraftLockDbClient;
+  } = {},
 ): Promise<SigningIntentEnvelope> => {
-  const record = await transactionSigningIntentRepository.findById(handle.intentId);
+  const record = options.client
+    ? await transactionSigningIntentRepository.findById(handle.intentId, options.client)
+    : await transactionSigningIntentRepository.findById(handle.intentId);
   if (!record) throw invalidIntent('Signing intent was not found');
   assertStoredIntentScope(record, handle, walletId);
   const broadcastReplay = resolveAuthenticatedReplay(
@@ -262,6 +277,9 @@ export const findDraftBySigningIntent = (
 export const hasPayjoinReplacement = async (
   walletId: string,
   intentId: string,
+  client?: SigningIntentDraftLockDbClient,
 ): Promise<boolean> => (
-  await transactionSigningIntentRepository.findPayjoinReplacementFor(walletId, intentId)
+  client
+    ? await transactionSigningIntentRepository.findPayjoinReplacementFor(walletId, intentId, client)
+    : await transactionSigningIntentRepository.findPayjoinReplacementFor(walletId, intentId)
 ) !== null;

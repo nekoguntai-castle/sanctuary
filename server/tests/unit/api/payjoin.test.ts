@@ -4,7 +4,8 @@
  * Tests for BIP78 Payjoin API endpoints using supertest.
  * These tests are SECURITY-CRITICAL for Bitcoin transaction privacy.
  */
-import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
+import { initializeDistributedLock, shutdownDistributedLock } from '../../../src/infrastructure/distributedLock';
 import express, { Express, Request, Response, NextFunction } from 'express';
 import request from 'supertest';
 import * as bitcoin from 'bitcoinjs-lib';
@@ -384,11 +385,16 @@ describe('Payjoin API Routes', () => {
   let app: Express;
 
   beforeAll(() => {
+    initializeDistributedLock('local');
     app = express();
     app.use(express.json());
     app.use(express.urlencoded({ extended: true }));
     app.use('/api/v1/payjoin', payjoinRouter);
     app.use(errorHandler);
+  });
+
+  afterAll(() => {
+    shutdownDistributedLock();
   });
 
   beforeEach(() => {

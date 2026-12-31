@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   enforceAgentFundingPolicy: vi.fn(),
   evaluateRejectedFundingAttemptAlert: vi.fn(),
   evaluatePolicies: vi.fn(),
+  recordPolicyEvaluationEvents: vi.fn(),
   logWarn: vi.fn(),
   markAgentFundingDraftCreated: vi.fn(),
   markFundingOverrideUsed: vi.fn(),
@@ -95,6 +96,7 @@ vi.mock('../../../src/utils/logger', () => ({
 vi.mock('../../../src/services/vaultPolicy', () => ({
   policyEvaluationEngine: {
     evaluatePolicies: mocks.evaluatePolicies,
+    recordPolicyEvaluationEvents: mocks.recordPolicyEvaluationEvents,
   },
 }));
 
@@ -533,5 +535,46 @@ describe('agentApiService', () => {
     })).rejects.toThrow('Funding wallet not found');
     expect(mocks.createSigningIntent).not.toHaveBeenCalled();
     expect(mocks.createDraft).not.toHaveBeenCalled();
+  });
+
+  it('keeps signing intent creation inside tx and defers policy event logging until after commit', async () => {
+    const txClient = { tx: 'agent-funding-tx' };
+    mocks.withAgentFundingTransaction.mockImplementationOnce(async (_agentId, fn) => fn(txClient));
+    mocks.enforceAgentFundingPolicy.mockResolvedValueOnce({ overrideId: 'override-1' });
+    mocks.evaluatePolicies.mockResolvedValueOnce({
+      allowed: true,
+      triggered: [{ policyId: 'pol-1', policyName: 'Mon', type: 'spending_limit', action: 'monitored', reason: 'info' }],
+    });
+    mocks.markFundingOverrideUsed.mockRejectedValueOnce(new InvalidInputError('Agent funding override is no longer usable'));
+
+    await expect(submitAgentFundingDraft({
+      context: agentContext,
+      fundingWalletId: 'funding-wallet',
+      body: baseFundingDraftBody,
+    })).rejects.toThrow('no longer usable');
+
+    expect(mocks.evaluatePolicies).toHaveBeenCalledWith(expect.objectContaining({ preview: true }));
+    expect(mocks.createSigningIntent).toHaveBeenCalledWith(expect.any(Object), txClient);
+    expect(mocks.recordPolicyEvaluationEvents).not.toHaveBeenCalled();
+  });
+
+  it('records triggered policy events only after the agent funding transaction commits', async () => {
+    const triggered = [{ policyId: 'pol-1', policyName: 'Mon', type: 'spending_limit', action: 'monitored', reason: 'info' }];
+    mocks.evaluatePolicies.mockResolvedValueOnce({ allowed: true, triggered });
+
+    await submitAgentFundingDraft({
+      context: agentContext,
+      fundingWalletId: 'funding-wallet',
+      body: baseFundingDraftBody,
+    });
+
+    expect(mocks.evaluatePolicies).toHaveBeenCalledWith(expect.objectContaining({ preview: true }));
+    expect(mocks.recordPolicyEvaluationEvents).toHaveBeenCalledWith(expect.objectContaining({
+      walletId: 'funding-wallet',
+      userId: 'user-1',
+      recipient: 'tb1qrecipient',
+      amount: 1000n,
+      triggered,
+    }));
   });
 });

@@ -9,7 +9,7 @@ import { verifyOperationalReceiveAddress } from './agentOperationalAddressServic
 import { enforceAgentFundingPolicy } from './agentFundingPolicy';
 import * as txService from './bitcoin/transactionService';
 import { draftService } from './draftService';
-import { policyEvaluationEngine } from './vaultPolicy';
+import { policyEvaluationEngine, type PolicyEvaluationEventContext } from './vaultPolicy';
 import { assertWalletHardwareCapabilityById } from './hardwareWalletCapabilities';
 import { createSigningIntent } from './bitcoin/signingIntent';
 import { isBitcoinNetwork } from './bitcoin/networks';
@@ -62,6 +62,7 @@ interface AgentDraftSideEffects {
   userId: string;
   draft: SubmittedAgentFundingDraft;
   data: AgentDraftCreatePayload;
+  policyEvents?: PolicyEvaluationEventContext | null;
 }
 
 export interface SubmitAgentFundingDraftResult {
@@ -325,6 +326,7 @@ export async function submitAgentFundingDraft(
         userId: context.userId,
         recipient,
         amount: effectiveAmountSats,
+        preview: true,
       });
 
       if (!vaultPolicyDecision.allowed) {
@@ -343,7 +345,7 @@ export async function submitAgentFundingDraft(
         unsignedPsbtBase64: txData.psbtBase64,
         feePolicy: txData.feePolicy,
         signingContext: txData.signingContext,
-      });
+      }, tx);
 
       const draftData: AgentDraftCreatePayload = {
         recipient,
@@ -412,6 +414,15 @@ export async function submitAgentFundingDraft(
           userId: context.userId,
           draft: createdDraft,
           data: draftData,
+          policyEvents: vaultPolicyDecision.triggered.length > 0
+            ? {
+              walletId: fundingWalletId,
+              userId: context.userId,
+              recipient,
+              amount: effectiveAmountSats,
+              triggered: vaultPolicyDecision.triggered,
+            }
+            : null,
         },
       };
     });
@@ -444,6 +455,9 @@ export async function submitAgentFundingDraft(
   }
 
   if (draftSideEffects) {
+    if (draftSideEffects.policyEvents) {
+      policyEvaluationEngine.recordPolicyEvaluationEvents(draftSideEffects.policyEvents);
+    }
     draftService.dispatchDraftCreatedPostCommitNotifications(
       draftSideEffects.walletId,
       draftSideEffects.userId,

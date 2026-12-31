@@ -3,7 +3,7 @@
  */
 
 export { vaultPolicyService } from './vaultPolicyService';
-export { policyEvaluationEngine } from './policyEvaluationEngine';
+export { policyEvaluationEngine, type PolicyEvaluationEventContext } from './policyEvaluationEngine';
 export { approvalService } from './approvalService';
 export type {
   PolicyType,

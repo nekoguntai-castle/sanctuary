@@ -318,7 +318,7 @@ const persistDraftWithLocks = async (
   if (!await transactionSigningIntentRepository.lockDraftableIntent(data.intentId, walletId, client)) {
     // The lock waited out the superseding transaction, so its successor is
     // committed and visible; only a payjoin replacement is a C-D9 refusal.
-    if (await hasPayjoinReplacement(walletId, data.intentId)) throw payjoinIntentNotDraftable();
+    if (await hasPayjoinReplacement(walletId, data.intentId, client)) throw payjoinIntentNotDraftable();
     if (await transactionSigningIntentRepository.hasStartedBroadcast(data.intentId, walletId, client)) {
       throw intentBroadcastInFlight();
     }
@@ -632,8 +632,12 @@ const withServerPolicyEvaluation = async (
 const assertIntentDraftable = async (
   walletId: string,
   intent: Pick<SigningIntentEnvelope, 'intentId' | 'source'>,
+  client?: CreateDraftDbClient,
 ): Promise<void> => {
-  if (intent.source === 'payjoin' || await hasPayjoinReplacement(walletId, intent.intentId)) {
+  const hasReplacement = client
+    ? await hasPayjoinReplacement(walletId, intent.intentId, client)
+    : await hasPayjoinReplacement(walletId, intent.intentId);
+  if (intent.source === 'payjoin' || hasReplacement) {
     throw payjoinIntentNotDraftable();
   }
 };
@@ -653,11 +657,17 @@ export async function createDraft(
     );
   }
 
-  const intent = await loadSigningIntent(
-    { intentId: data.intentId, intentDigest: data.intentDigest },
-    walletId,
-  );
-  await assertIntentDraftable(walletId, intent);
+  const intent = options.client
+    ? await loadSigningIntent(
+        { intentId: data.intentId, intentDigest: data.intentDigest },
+        walletId,
+        { client: options.client },
+      )
+    : await loadSigningIntent(
+        { intentId: data.intentId, intentDigest: data.intentDigest },
+        walletId,
+      );
+  await assertIntentDraftable(walletId, intent, options.client);
   if (unsignedPsbtSha256(data.psbtBase64) !== intent.unsignedPsbtSha256) {
     throw new InvalidInputError('Draft PSBT does not match the server-issued signing intent');
   }

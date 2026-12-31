@@ -409,23 +409,35 @@ const handlePolicyEvaluationError = (
   }
 };
 
-const logPolicyEvents = (state: EvaluationState): void => {
-  for (const triggered of state.triggered) {
+export interface PolicyEvaluationEventContext {
+  walletId: string;
+  userId: string;
+  recipient: string;
+  amount: bigint;
+  triggered: PolicyEvaluationResult['triggered'];
+}
+
+export function recordPolicyEvaluationEvents(context: PolicyEvaluationEventContext): void {
+  for (const triggered of context.triggered) {
     policyRepository.createPolicyEvent({
       policyId: triggered.policyId,
-      walletId: state.walletId,
-      userId: state.userId,
+      walletId: context.walletId,
+      userId: context.userId,
       eventType: triggered.action === 'monitored' ? 'evaluated' : 'triggered',
       details: {
         action: triggered.action,
         reason: triggered.reason,
-        amount: state.amount.toString(),
-        recipient: state.recipient,
+        amount: context.amount.toString(),
+        recipient: context.recipient,
       },
     }).catch(err => {
       log.warn('Failed to log policy event', { error: err instanceof Error ? err.message : String(err) });
     });
   }
+}
+
+const logPolicyEvents = (state: EvaluationState): void => {
+  recordPolicyEvaluationEvents(state);
 };
 
 const createEvaluationResult = (
@@ -975,6 +987,7 @@ function getWindowBounds(type: WindowType, now: Date): { start: Date; end: Date 
 
 export const policyEvaluationEngine = {
   evaluatePolicies,
+  recordPolicyEvaluationEvents,
   recordUsage,
   reserveEnforcedUsage,
   releasePolicyUsage,

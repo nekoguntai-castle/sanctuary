@@ -125,6 +125,7 @@ describe("Agent Routes funding drafts", () => {
       userId: "user-1",
       recipient: "tb1qrecipient",
       amount: BigInt(10000),
+      preview: true,
     });
     expect(mockCreateTransaction).toHaveBeenCalledWith(
       "funding-wallet",

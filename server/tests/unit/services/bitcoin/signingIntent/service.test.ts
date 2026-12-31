@@ -651,4 +651,39 @@ describe('hasPayjoinReplacement', () => {
 
     await expect(hasPayjoinReplacement('wallet-1', 'intent-1')).resolves.toBe(false);
   });
+
+  it('forwards an external transaction client through create, load, and replacement lookup', async () => {
+    mocks.authenticateIntentPrevouts.mockResolvedValueOnce([{
+      amountSats: '10000',
+      scriptPubKeyHex: '0014' + '22'.repeat(20),
+      role: 'wallet',
+    }]);
+    const extClient = { transactionSigningIntent: {} } as never;
+    const prepared = await prepareSigningIntent({
+      walletId: 'wallet-1',
+      createdByUserId: 'user-1',
+      network: 'testnet3',
+      source: 'standard',
+      unsignedPsbtBase64: psbtBase64(),
+      feePolicy,
+      signingContext,
+    });
+    mocks.create.mockResolvedValueOnce({
+      id: 'intent-ext',
+      snapshotDigest: prepared.snapshotDigest,
+    });
+
+    await persistSigningIntent(prepared, extClient);
+    expect(mocks.create).toHaveBeenCalledWith(expect.any(Object), extClient);
+
+    mocks.findById.mockResolvedValueOnce(null);
+    await expect(
+      loadSigningIntent({ intentId: 'intent-ext', intentDigest: prepared.snapshotDigest }, 'wallet-1', { client: extClient }),
+    ).rejects.toThrow('Signing intent was not found');
+    expect(mocks.findById).toHaveBeenCalledWith('intent-ext', extClient);
+
+    mocks.findPayjoinReplacementFor.mockResolvedValueOnce({ id: 'rep-1' });
+    await expect(hasPayjoinReplacement('wallet-1', 'intent-ext', extClient)).resolves.toBe(true);
+    expect(mocks.findPayjoinReplacementFor).toHaveBeenCalledWith('wallet-1', 'intent-ext', extClient);
+  });
 });

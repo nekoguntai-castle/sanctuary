@@ -25,7 +25,7 @@ export async function stageBroadcastAlerts(tx: PrismaTxClient, data: StagedBroad
 
 export async function listDueBroadcastAlerts(now: Date) {
   const rows = await prisma.broadcastNotification.findMany({
-    where: { availableAt: { lte: now } },
+    where: { leaseToken: null, availableAt: { lte: now } },
     select: { transaction: { select: { txid: true, walletId: true } } },
     orderBy: [{ availableAt: 'asc' }, { transactionId: 'asc' }],
     take: 50,
@@ -36,7 +36,7 @@ export async function listDueBroadcastAlerts(now: Date) {
 export async function claimBroadcastAlert(key: NotificationKey, now: Date) {
   const leaseToken = randomUUID();
   const [alert] = await prisma.broadcastNotification.updateManyAndReturn({
-    where: { transaction: key, availableAt: { lte: now } },
+    where: { transaction: key, leaseToken: null, availableAt: { lte: now } },
     data: { leaseToken, availableAt: new Date(now.getTime() + 120_000) },
   });
   if (!alert) return null;
@@ -53,13 +53,15 @@ export async function claimBroadcastAlert(key: NotificationKey, now: Date) {
 export async function releaseExpiredBroadcastLeases(now: Date): Promise<{ exhausted: number }> {
   const expired = { leaseToken: { not: null }, availableAt: { lte: now } };
   const released = { leaseToken: null, failures: { increment: 1 } };
-  // Order matters: the first statement takes capped rows out of the second's reach.
-  const { count } = await prisma.broadcastNotification.updateMany({
-    where: { ...expired, failures: { gte: MAX_HANDOFF_FAILURES - 1 } },
-    data: { ...released, availableAt: null },
+  return prisma.$transaction(async tx => {
+    // Order matters: the first statement takes capped rows out of the second's reach.
+    const { count } = await tx.broadcastNotification.updateMany({
+      where: { ...expired, failures: { gte: MAX_HANDOFF_FAILURES - 1 } },
+      data: { ...released, availableAt: null },
+    });
+    await tx.broadcastNotification.updateMany({ where: expired, data: released });
+    return { exhausted: count };
   });
-  await prisma.broadcastNotification.updateMany({ where: expired, data: released });
-  return { exhausted: count };
 }
 
 /** Exhausted rows have used every handoff retry and are kept for diagnosis. */
@@ -67,12 +69,31 @@ export function countExhaustedBroadcastAlerts(): Promise<number> {
   return prisma.broadcastNotification.count({ where: { availableAt: null } });
 }
 
-export async function getBroadcastAlertBacklog(): Promise<{ pending: number; exhausted: number }> {
-  const [total, exhausted] = await Promise.all([
-    prisma.broadcastNotification.count(),
+export type BroadcastAlertBacklog = {
+  due: number;
+  leased: number;
+  backedOff: number;
+  abandoned: number;
+  exhausted: number;
+  pending: number;
+};
+
+export async function getBroadcastAlertBacklog(now = new Date()): Promise<BroadcastAlertBacklog> {
+  const [due, leased, backedOff, abandoned, exhausted] = await Promise.all([
+    prisma.broadcastNotification.count({ where: { leaseToken: null, availableAt: { lte: now } } }),
+    prisma.broadcastNotification.count({ where: { leaseToken: { not: null }, availableAt: { gt: now } } }),
+    prisma.broadcastNotification.count({ where: { leaseToken: null, availableAt: { gt: now } } }),
+    prisma.broadcastNotification.count({ where: { leaseToken: { not: null }, availableAt: { lte: now } } }),
     countExhaustedBroadcastAlerts(),
   ]);
-  return { pending: total - exhausted, exhausted };
+  return {
+    due,
+    leased,
+    backedOff,
+    abandoned,
+    exhausted,
+    pending: due + leased + backedOff + abandoned,
+  };
 }
 
 /** Resolves false when the lease was lost, so nothing was settled. */

@@ -11,6 +11,7 @@
  */
 import * as bitcoin from 'bitcoinjs-lib';
 import { ConflictError, ForbiddenError, InvalidInputError } from '../../errors/ApiError';
+import { withLock } from '../../infrastructure';
 import { findAddressStrings } from '../../repositories/addressRepository';
 import {
   SIGNING_INTENT_SUPERSESSION_CONFLICT,
@@ -283,20 +284,34 @@ const mintReplacementIntent = async (
  * an invalid or already-broadcast artifact, an unsupported wallet, a network
  * mismatch, a vault policy refusal, or a supersession that lost a race.
  */
+const PAYJOIN_ATTEMPT_LOCK_TTL_MS = 35_000;
+
 export const attemptPayjoinWithSignedOriginal = async (input: AttemptPayjoinWithSignedOriginalInput) => {
-  const network = normalizeLegacyBitcoinNetwork(input.walletNetwork, 'mainnet');
-  const artifact = await verifySignedOriginal(input, network);
-  const networkObj = getNetwork(network);
-  const bip78Original = buildBip78OriginalPsbt(input.original.unsignedPsbtBase64, artifact.rawTx, networkObj);
-  // BIP78 minfeerate: the receiver must keep the original's own fee rate.
-  const result = await attemptPayjoinSend(bip78Original, input.body.payjoinUrl, networkObj, networkObj, {
-    minFeeRate: artifact.feeRateSatsPerVbyte,
-  });
-  if (!result.success) return fallback(result.error);
-  if (!result.proposalPsbt) return fallback('Payjoin receiver returned no proposal');
-  const inputRoles = derivePayjoinInputRoles(input.original.unsignedPsbtBase64, result.proposalPsbt);
-  const proposal = bitcoin.Psbt.fromBase64(result.proposalPsbt, { network: networkObj });
-  const refusal = await peerInputRefusal(input.walletId, proposal, peerIndexesOf(inputRoles));
-  if (refusal) return fallback(refusal);
-  return mintReplacementIntent(input, network, proposal, inputRoles);
+  const locked = await withLock(
+    `payjoin:attempt:${input.original.intentId}`,
+    PAYJOIN_ATTEMPT_LOCK_TTL_MS,
+    async () => {
+      const network = normalizeLegacyBitcoinNetwork(input.walletNetwork, 'mainnet');
+      const artifact = await verifySignedOriginal(input, network);
+      const networkObj = getNetwork(network);
+      const bip78Original = buildBip78OriginalPsbt(input.original.unsignedPsbtBase64, artifact.rawTx, networkObj);
+      // BIP78 minfeerate: the receiver must keep the original's own fee rate.
+      const result = await attemptPayjoinSend(bip78Original, input.body.payjoinUrl, networkObj, networkObj, {
+        minFeeRate: artifact.feeRateSatsPerVbyte,
+      });
+      if (!result.success) return fallback(result.error);
+      if (!result.proposalPsbt) return fallback('Payjoin receiver returned no proposal');
+      const inputRoles = derivePayjoinInputRoles(input.original.unsignedPsbtBase64, result.proposalPsbt);
+      const proposal = bitcoin.Psbt.fromBase64(result.proposalPsbt, { network: networkObj });
+      const refusal = await peerInputRefusal(input.walletId, proposal, peerIndexesOf(inputRoles));
+      if (refusal) return fallback(refusal);
+      return mintReplacementIntent(input, network, proposal, inputRoles);
+    },
+  );
+  if (!locked.success) {
+    throw new ConflictError('A payjoin attempt is already in flight for this signing intent', undefined, {
+      reason: 'payjoin_attempt_in_flight',
+    });
+  }
+  return locked.result;
 };

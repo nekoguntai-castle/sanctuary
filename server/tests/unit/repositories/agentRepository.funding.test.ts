@@ -132,7 +132,7 @@ describe('agentRepository funding controls', () => {
   });
 
   it('creates, lists, consumes, and revokes funding overrides', async () => {
-    const expiresAt = new Date('2026-04-17T00:00:00.000Z');
+    const expiresAt = new Date(Date.now() + 86_400_000);
     const now = new Date('2026-04-16T00:00:00.000Z');
     const override = {
       id: 'override-1',
@@ -295,10 +295,58 @@ describe('agentRepository funding controls', () => {
     prisma.agentFundingOverride.updateMany.mockResolvedValueOnce({ count: 1 });
     prisma.agentFundingOverride.findUnique.mockResolvedValueOnce({ ...override, status: 'revoked', revokedAt: now });
     await expect(agentRepository.revokeFundingOverride('override-1')).resolves.toMatchObject({ revoked: true });
-    // CAS: a concurrent draft that already used the override keeps it 'used'.
+    // CAS: a concurrent draft that already used the override keeps it 'used', and expired overrides cannot be revoked.
     expect(prisma.agentFundingOverride.updateMany).toHaveBeenLastCalledWith({
-      where: { id: 'override-1', status: 'active', revokedAt: null, usedAt: null },
+      where: {
+        id: 'override-1',
+        status: 'active',
+        revokedAt: null,
+        usedAt: null,
+        expiresAt: { gt: expect.any(Date) },
+      },
       data: { status: 'revoked', revokedAt: expect.any(Date) },
+    });
+
+    const pastOverride = {
+      ...override,
+      status: 'active',
+      expiresAt: new Date('2020-01-01T00:00:00.000Z'),
+    };
+    prisma.agentFundingOverride.updateMany.mockResolvedValueOnce({ count: 0 });
+    prisma.agentFundingOverride.findUnique.mockResolvedValueOnce(pastOverride);
+    await expect(agentRepository.revokeFundingOverride('override-expired')).resolves.toMatchObject({
+      revoked: false,
+      override: { status: 'expired' },
+    });
+
+    prisma.agentFundingOverride.findMany.mockResolvedValueOnce([pastOverride]);
+    await expect(
+      agentRepository.findFundingOverrides({ agentId: 'agent-1', status: 'expired', limit: 10 }),
+    ).resolves.toEqual([{ ...pastOverride, status: 'expired' }]);
+    expect(prisma.agentFundingOverride.findMany).toHaveBeenLastCalledWith({
+      where: {
+        agentId: 'agent-1',
+        OR: [{ status: 'expired' }, { status: 'active', expiresAt: { lte: expect.any(Date) } }],
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 10,
+    });
+
+    prisma.agentFundingOverride.findMany.mockResolvedValueOnce([]);
+    await expect(
+      agentRepository.findFundingOverrides({ agentId: 'agent-1', status: 'revoked', limit: 10 }),
+    ).resolves.toEqual([]);
+    expect(prisma.agentFundingOverride.findMany).toHaveBeenLastCalledWith({
+      where: { agentId: 'agent-1', status: 'revoked' },
+      orderBy: { createdAt: 'desc' },
+      take: 10,
+    });
+
+    prisma.agentFundingOverride.updateMany.mockResolvedValueOnce({ count: 0 });
+    prisma.agentFundingOverride.findUnique.mockResolvedValueOnce(null);
+    await expect(agentRepository.revokeFundingOverride('override-missing')).resolves.toEqual({
+      override: null,
+      revoked: false,
     });
 
     prisma.agentFundingOverride.updateMany.mockResolvedValueOnce({ count: 0 });

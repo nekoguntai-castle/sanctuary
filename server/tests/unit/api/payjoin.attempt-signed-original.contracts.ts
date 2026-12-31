@@ -386,5 +386,27 @@ export function registerPayjoinAttemptSignedOriginalContracts({ getApp, mocks, f
       expect(mocks.attemptPayjoinSend).toHaveBeenCalledOnce();
       expect(mocks.reserveEnforcedUsage).not.toHaveBeenCalled();
     });
+
+    it('rejects a concurrent payjoin attempt on the same signing intent with 409 before sending a duplicate request', async () => {
+      let releaseFirst!: (value: { success: false; isPayjoin: false; error: string }) => void;
+      mocks.attemptPayjoinSend.mockImplementationOnce(
+        () => new Promise(resolve => { releaseFirst = resolve; }),
+      );
+
+      const firstPromise = submit().then(res => res);
+      // Wait for the first request to acquire the per-intent lock and reach attemptPayjoinSend.
+      await vi.waitFor(() => {
+        expect(mocks.attemptPayjoinSend).toHaveBeenCalledTimes(1);
+      });
+
+      const secondRes = await submit();
+      expect(secondRes.status).toBe(409);
+      expect(secondRes.body.details).toMatchObject({ reason: 'payjoin_attempt_in_flight' });
+      expect(mocks.attemptPayjoinSend).toHaveBeenCalledTimes(1);
+
+      releaseFirst({ success: false, isPayjoin: false, error: 'receiver unavailable' });
+      const firstRes = await firstPromise;
+      expect(firstRes.status).toBe(200);
+    });
   });
 }

@@ -192,7 +192,7 @@ export interface FindAgentAlertsFilter {
 
 export interface FindAgentFundingOverridesFilter {
   agentId: string;
-  status?: AgentFundingOverrideStatus;
+  status?: AgentFundingOverrideStatus | 'expired';
   limit: number;
 }
 
@@ -647,16 +647,34 @@ export async function createFundingOverride(
   });
 }
 
+function normalizeFundingOverrideStatus(
+  override: AgentFundingOverride,
+  now: Date,
+): AgentFundingOverride {
+  if (override.status === 'active' && override.expiresAt.getTime() <= now.getTime()) {
+    return { ...override, status: 'expired' };
+  }
+  return override;
+}
+
 export async function findFundingOverrides(filter: FindAgentFundingOverridesFilter): Promise<AgentFundingOverride[]> {
-  return prisma.agentFundingOverride.findMany({
+  const now = new Date();
+  const statusFilter = filter.status === 'expired'
+    ? { OR: [{ status: 'expired' }, { status: 'active', expiresAt: { lte: now } }] }
+    : filter.status === 'active'
+      ? { status: 'active', expiresAt: { gt: now } }
+      : filter.status
+        ? { status: filter.status }
+        : {};
+  const overrides = await prisma.agentFundingOverride.findMany({
     where: {
       agentId: filter.agentId,
-      ...(filter.status && { status: filter.status }),
-      ...(filter.status === 'active' && { expiresAt: { gt: new Date() } }),
+      ...statusFilter,
     },
     orderBy: { createdAt: 'desc' },
     take: filter.limit,
   });
+  return overrides.map(row => normalizeFundingOverrideStatus(row, now));
 }
 
 export async function findFundingOverrideById(id: string): Promise<AgentFundingOverride | null> {
@@ -724,11 +742,13 @@ export async function markFundingOverrideUsed(
 export async function revokeFundingOverride(
   id: string
 ): Promise<{ override: AgentFundingOverride | null; revoked: boolean }> {
+  const now = new Date();
   const { count } = await prisma.agentFundingOverride.updateMany({
-    where: { id, status: 'active', revokedAt: null, usedAt: null },
-    data: { status: 'revoked', revokedAt: new Date() },
+    where: { id, status: 'active', revokedAt: null, usedAt: null, expiresAt: { gt: now } },
+    data: { status: 'revoked', revokedAt: now },
   });
-  const override = await prisma.agentFundingOverride.findUnique({ where: { id } });
+  const raw = await prisma.agentFundingOverride.findUnique({ where: { id } });
+  const override = raw ? normalizeFundingOverrideStatus(raw, now) : null;
   return { override, revoked: count === 1 };
 }
 
