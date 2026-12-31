@@ -7,7 +7,10 @@
 
 import { useState, useMemo, useCallback, useLayoutEffect } from 'react';
 import type { Transaction } from '../../../types';
-import { isTransactionConfirmed } from '@sanctuary/shared/constants/transactions';
+import {
+  matchesConfirmationFilter as matchesSharedConfirmationFilter,
+  type ConfirmationFilter,
+} from '../../../utils/confirmationBuckets';
 import { isConsolidation } from '../../../utils/transaction';
 
 // ---------------------------------------------------------------------------
@@ -15,7 +18,7 @@ import { isConsolidation } from '../../../utils/transaction';
 // ---------------------------------------------------------------------------
 
 export type TxTypeFilter = 'all' | 'received' | 'sent' | 'consolidation';
-export type ConfirmationFilter = 'all' | 'confirmed' | 'unconfirmed' | 'deep';
+export type { ConfirmationFilter };
 export type DatePreset = 'all' | '7d' | '30d' | 'this_month' | 'last_month' | 'custom';
 
 export interface TransactionFilters {
@@ -112,25 +115,14 @@ const matchesDateFilter = (
 const matchesConfirmationFilter = (
   tx: Transaction,
   confirmations: ConfirmationFilter,
-  confirmationThreshold: number,
-  deepConfirmationThreshold: number
-): boolean => {
-  switch (confirmations) {
-    case 'all':
-      return true;
-    case 'unconfirmed':
-      return !isTransactionConfirmed(tx);
-    case 'confirmed':
-      return tx.confirmations >= confirmationThreshold;
-    case 'deep':
-      return tx.confirmations >= deepConfirmationThreshold;
-  }
-
-  // Defensive fallback — the switch above is exhaustive over ConfirmationFilter,
-  // so TypeScript narrows this branch to `never`. Unreachable at runtime.
-  /* c8 ignore next */
-  return true;
-};
+  confirmationThreshold?: number,
+  deepConfirmationThreshold?: number
+): boolean => matchesSharedConfirmationFilter(
+  tx.confirmations,
+  confirmations,
+  confirmationThreshold,
+  deepConfirmationThreshold,
+);
 
 const matchesLabelFilter = (tx: Transaction, labelId: string | null): boolean => {
   if (!labelId) {
@@ -145,8 +137,8 @@ const matchesTransactionFilters = (
   filters: TransactionFilters,
   walletAddresses: string[],
   dateRange: DateRange | null,
-  confirmationThreshold: number,
-  deepConfirmationThreshold: number
+  confirmationThreshold?: number,
+  deepConfirmationThreshold?: number
 ): boolean => {
   return (
     matchesTypeFilter(tx, filters.type, walletAddresses) &&
@@ -169,8 +161,8 @@ export function useTransactionFilters({
   transactions,
   walletAddresses,
   ownershipKey,
-  confirmationThreshold = 1,
-  deepConfirmationThreshold = 3,
+  confirmationThreshold,
+  deepConfirmationThreshold,
 }: UseTransactionFiltersParams): UseTransactionFiltersReturn {
   const [filters, setFilters] = useState<TransactionFilters>(DEFAULT_FILTERS);
 

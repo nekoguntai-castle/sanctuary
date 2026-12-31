@@ -268,7 +268,7 @@ describe('TransactionFilterBar', () => {
 
     const options = confirmSelect.querySelectorAll('option');
     const optionValues = Array.from(options).map((o) => o.value);
-    expect(optionValues).toEqual(['all', 'unconfirmed', 'confirmed', 'deep']);
+    expect(optionValues).toEqual(['all', 'unconfirmed', 'confirming', 'confirmed', 'deep']);
   });
 
   it('calls onConfirmationChange when confirmations dropdown changes', () => {

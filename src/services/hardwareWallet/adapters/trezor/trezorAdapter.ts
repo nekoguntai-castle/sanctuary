@@ -172,10 +172,11 @@ export class TrezorAdapter implements DeviceAdapter {
    * Connect to a Trezor device
    */
   async connect(): Promise<HardwareWalletDevice> {
-    // Captured before any await so a disconnect() (or a newer connect())
-    // that lands during this attempt is detected before the session is
-    // committed below, instead of resurrecting a stale connection.
-    const myGeneration = this.connectGeneration;
+    // Increment before any await so an overlapping connect() or disconnect()
+    // invalidates this attempt before the session is committed below, and clear
+    // any stale connectedDevice immediately if the reconnect fails.
+    const myGeneration = ++this.connectGeneration;
+    this.clearSelectedSession();
 
     await this.ensureInitialized();
 
@@ -308,7 +309,23 @@ export class TrezorAdapter implements DeviceAdapter {
   async disconnect(): Promise<void> {
     this.connectGeneration++;
     this.clearSelectedSession();
+    this.client.cancel?.();
     log.info('Trezor disconnected');
+  }
+
+  /**
+   * Dispose Trezor Connect singleton state on terminal session logout.
+   */
+  async dispose(): Promise<void> {
+    this.connectGeneration++;
+    this.connection = {
+      initialized: false,
+      connected: false,
+    };
+    this.connectedDevice = null;
+    this.client.cancel?.();
+    await this.client.dispose?.();
+    log.info('Trezor Connect disposed');
   }
 
   /**

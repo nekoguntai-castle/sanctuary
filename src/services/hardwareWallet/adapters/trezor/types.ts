@@ -161,6 +161,8 @@ export interface TrezorSignTransactionParams {
 /** The Connect operations Sanctuary uses, in Sanctuary's own types. */
 export interface TrezorConnectClient {
   init(): Promise<void>;
+  cancel?(): void;
+  dispose?(): Promise<void>;
   getFeatures(): Promise<TrezorCallResult<TrezorFeatures>>;
   getDeviceState(params: { device: TrezorDeviceIdentity }): Promise<TrezorCallResult<TrezorDeviceState>>;
   getPublicKey(params: {

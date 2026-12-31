@@ -138,6 +138,7 @@ export class BitBoxAdapter implements DeviceAdapter {
     }
 
     const generation = ++this.connectGeneration;
+    this.connectedDevice = null;
 
     // Close existing connection
     if (this.connection) {

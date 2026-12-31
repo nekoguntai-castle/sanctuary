@@ -195,9 +195,11 @@ export class LedgerAdapter implements DeviceAdapter {
       throw new Error('WebUSB is not supported. Please use Chrome/Edge on HTTPS.');
     }
 
-    // Captured before any await so a disconnect() that lands during this
-    // attempt is detected before the new transport is committed below.
-    const myGeneration = this.connectGeneration;
+    // Increment before any await so a concurrent connect() or disconnect()
+    // invalidates this attempt before the new transport is committed below, and
+    // clear any stale connectedDevice immediately before reconnecting.
+    const myGeneration = ++this.connectGeneration;
+    this.connectedDevice = null;
 
     // Close existing connection
     if (this.connection) {

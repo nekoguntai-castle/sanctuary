@@ -130,6 +130,12 @@ export interface DeviceAdapter {
   disconnect(): Promise<void>;
 
   /**
+   * Optional terminal teardown invoked on session logout (e.g., disposing
+   * singleton iframes/workers such as Trezor Connect).
+   */
+  dispose?(): Promise<void>;
+
+  /**
    * Get extended public key from the device
    * @param path BIP32 derivation path
    */

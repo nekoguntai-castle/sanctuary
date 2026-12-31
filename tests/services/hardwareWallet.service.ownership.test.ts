@@ -646,11 +646,93 @@ describe('HardwareWalletService connection ownership', () => {
     await flushPromises();
     const disconnectPromise = service.disconnect();
     await expect(disconnectPromise).resolves.toBeUndefined();
+    // Disconnect cancels the in-flight connecting adapter immediately without
+    // waiting for connect() to resolve.
+    expect(adapter.disconnect).toHaveBeenCalledTimes(1);
     resolveConnect?.(device);
 
     await expect(connectPromise).rejects.toThrow(/superseded/i);
     expect(service.isConnected()).toBe(false);
-    expect(adapter.disconnect).toHaveBeenCalledTimes(1);
+    expect(adapter.disconnect).toHaveBeenCalledTimes(2);
+  });
+
+  it('swallows in-flight adapter disconnect errors cleanly during disconnect()', async () => {
+    const service = new HardwareWalletService();
+    let resolveConnect: ((value: HardwareWalletDevice) => void) | undefined;
+    const { adapter, device } = createMockAdapter('coldcard', {
+      connect: vi.fn(
+        () => new Promise<HardwareWalletDevice>((resolve) => {
+          resolveConnect = resolve;
+        }),
+      ),
+      disconnect: vi.fn().mockRejectedValueOnce(new Error('usb busy')).mockResolvedValue(undefined),
+    });
+    service.registerAdapter(adapter);
+
+    const connectPromise = service.connect('coldcard');
+    await flushPromises();
+    await expect(service.disconnect()).resolves.toBeUndefined();
+    resolveConnect?.(device);
+    await expect(connectPromise).rejects.toThrow(/superseded/i);
+  });
+
+  it('disposes loaded adapters on terminal logout disconnect({ dispose: true }) and tolerates errors', async () => {
+    const service = new HardwareWalletService();
+    const { adapter } = createMockAdapter('trezor', {
+      dispose: vi.fn().mockRejectedValueOnce(new Error('dispose failed')).mockResolvedValue(undefined),
+    });
+    const { adapter: plainAdapter } = createMockAdapter('coldcard');
+    service.registerAdapter(adapter);
+    service.registerAdapter(plainAdapter);
+
+    await expect(service.disconnect({ dispose: true })).resolves.toBeUndefined();
+    expect(adapter.dispose).toHaveBeenCalledTimes(1);
+
+    // Also disposes when an in-flight connect() is active
+    let resolveConnect: ((value: HardwareWalletDevice) => void) | undefined;
+    adapter.connect = vi.fn(
+      () => new Promise<HardwareWalletDevice>((resolve) => {
+        resolveConnect = resolve;
+      }),
+    );
+    const pendingConnect = service.connect('trezor');
+    await flushPromises();
+    await expect(service.disconnect({ dispose: true })).resolves.toBeUndefined();
+    expect(adapter.disconnect).toHaveBeenCalled();
+    expect(adapter.dispose).toHaveBeenCalledTimes(2);
+    resolveConnect?.({
+      id: 'trezor-1',
+      type: 'trezor',
+      name: 'Trezor Safe 3',
+      model: 'Trezor Safe 3',
+      connected: true,
+      fingerprint: 'aabbccdd',
+    });
+    await expect(pendingConnect).rejects.toThrow(/superseded/i);
+  });
+
+  it('evaluates static support and default-type resolution across adapters and lazy loaders', async () => {
+    const service = new HardwareWalletService();
+    vi.stubGlobal('window', { isSecureContext: true });
+    vi.stubGlobal('navigator', { usb: {}, hid: {}, serial: {} });
+    try {
+      const { adapter } = createMockAdapter('ledger');
+      service.registerAdapterLoader('ledger', async () => adapter);
+
+      expect(service.isSupported('ledger')).toBe(true);
+      expect(service.isSupported('coldcard')).toBe(false);
+      expect(service.isSupported()).toBe(true);
+
+      // Single registered lazy loader resolves when type is omitted
+      const device = await service.connect();
+      expect(device.type).toBe('ledger');
+
+      // Adding a second lazy loader makes omitted type ambiguous
+      service.registerAdapterLoader('trezor', async () => createMockAdapter('trezor').adapter);
+      await expect(service.connect()).rejects.toThrow(/multiple adapters/i);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
 });

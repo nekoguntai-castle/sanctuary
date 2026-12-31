@@ -1,5 +1,6 @@
 import type { Transaction } from '../../../types';
 import { isTransactionInBlock } from '@sanctuary/shared/constants/transactions';
+import { getConfirmationBucket } from '../../../utils/confirmationBuckets';
 import { isConsolidation } from '../../../utils/transaction';
 
 export type ConfirmationStatus = {
@@ -22,12 +23,17 @@ export type DetailCard = {
 
 export function getConfirmationStatus(
   confirmations: number | undefined,
-  confirmationThreshold: number,
-  deepConfirmationThreshold: number
+  confirmationThreshold?: number,
+  deepConfirmationThreshold?: number
 ): ConfirmationStatus {
   const safeConfirmations = confirmations ?? 0;
+  const bucket = getConfirmationBucket(
+    safeConfirmations,
+    confirmationThreshold,
+    deepConfirmationThreshold,
+  );
 
-  if (safeConfirmations >= deepConfirmationThreshold) {
+  if (bucket === 'deep') {
     return {
       icon: 'shield',
       label: `${safeConfirmations.toLocaleString()} Confirmations (Final)`,
@@ -35,7 +41,7 @@ export function getConfirmationStatus(
     };
   }
 
-  if (safeConfirmations >= confirmationThreshold) {
+  if (bucket === 'confirmed') {
     return {
       icon: 'check',
       label: `${safeConfirmations}/${deepConfirmationThreshold} Confirmations`,
@@ -43,11 +49,19 @@ export function getConfirmationStatus(
     };
   }
 
-  if (safeConfirmations > 0) {
+  if (bucket === 'confirming') {
     return {
       icon: 'clock',
       label: `Confirming (${safeConfirmations}/${deepConfirmationThreshold})`,
       className: 'bg-primary-100 text-primary-800 dark:bg-primary-500/20 dark:text-primary-300',
+    };
+  }
+
+  if (bucket === 'threshold_pending') {
+    return {
+      icon: 'clock',
+      label: `${safeConfirmations.toLocaleString()} Confirmation${safeConfirmations === 1 ? '' : 's'}`,
+      className: 'bg-sanctuary-100 text-sanctuary-700 dark:bg-sanctuary-800 dark:text-sanctuary-300',
     };
   }
 

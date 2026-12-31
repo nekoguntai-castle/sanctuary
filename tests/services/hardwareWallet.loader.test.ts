@@ -33,7 +33,41 @@ describe('hardwareWallet loader', () => {
 
     disconnectHardwareWalletIfLoaded();
     expect(disconnectSpy).toHaveBeenCalledTimes(2);
+    expect(disconnectSpy).toHaveBeenLastCalledWith({ dispose: true });
     await Promise.resolve();
     await Promise.resolve();
+  });
+
+  it('disconnects and disposes a lazy runtime if logout occurs while loadHardwareWalletRuntime is in flight', async () => {
+    vi.resetModules();
+    const disconnect = vi.fn().mockResolvedValue(undefined);
+    let resolveRuntime!: () => void;
+    const runtimeGate = new Promise<void>((resolve) => {
+      resolveRuntime = resolve;
+    });
+
+    vi.doMock('../../src/services/hardwareWallet/runtime', async () => {
+      await runtimeGate;
+      return {
+        hardwareWalletService: { disconnect },
+      };
+    });
+
+    try {
+      const {
+        loadHardwareWalletRuntime,
+        disconnectHardwareWalletIfLoaded,
+      } = await import('../../src/services/hardwareWallet/loader');
+
+      const pendingLoad = loadHardwareWalletRuntime();
+      disconnectHardwareWalletIfLoaded();
+      expect(disconnect).not.toHaveBeenCalled();
+
+      resolveRuntime();
+      await pendingLoad;
+      expect(disconnect).toHaveBeenCalledWith({ dispose: true });
+    } finally {
+      vi.doUnmock('../../src/services/hardwareWallet/runtime');
+    }
   });
 });

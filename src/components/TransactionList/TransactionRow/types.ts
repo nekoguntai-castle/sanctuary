@@ -18,8 +18,8 @@ export interface TransactionRowProps {
   txWallet: Wallet | undefined;
   showWalletBadge: boolean;
   walletBalance: number | undefined;
-  confirmationThreshold: number;
-  deepConfirmationThreshold: number;
+  confirmationThreshold?: number;
+  deepConfirmationThreshold?: number;
   onWalletClick?: (walletId: string) => void;
   onTxClick: (tx: Transaction, options?: TxClickOptions) => void;
 }

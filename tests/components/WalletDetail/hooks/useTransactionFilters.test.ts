@@ -344,8 +344,8 @@ describe('useTransactionFilters', () => {
       expect(ids).not.toContain('sx'); // confirmations: 2
     });
 
-    it('confirmed: uses default threshold of 1', () => {
-      const { result } = renderFilters();
+    it('confirmed: uses configured threshold of 1', () => {
+      const { result } = renderFilters(allTransactions, WALLET_ADDRESSES, 1, 3);
       act(() => result.current.setConfirmationFilter('confirmed'));
 
       const ids = result.current.filteredTransactions.map(tx => tx.id);
@@ -356,6 +356,28 @@ describe('useTransactionFilters', () => {
       // Unconfirmed excluded
       expect(ids).not.toContain('ux');
       expect(ids).not.toContain('px');
+    });
+
+    it('confirming: matches transactions between 1 and confirmationThreshold - 1 so none vanish', () => {
+      const { result } = renderFilters(allTransactions, WALLET_ADDRESSES, 3, 6);
+      act(() => result.current.setConfirmationFilter('confirming'));
+
+      const ids = result.current.filteredTransactions.map(tx => tx.id);
+      // txSent (2) and txMultiLabel (1) are in-block but below confirmationThreshold=3
+      expect(ids).toEqual(['sx', 'ml']);
+    });
+
+    it('waits for network thresholds instead of applying hardcoded 1/3 defaults while loading', () => {
+      const { result } = renderFilters(allTransactions, WALLET_ADDRESSES, undefined, undefined);
+
+      act(() => result.current.setConfirmationFilter('confirmed'));
+      expect(result.current.filteredTransactions).toHaveLength(allTransactions.length);
+
+      act(() => result.current.setConfirmationFilter('confirming'));
+      expect(result.current.filteredTransactions).toHaveLength(allTransactions.length);
+
+      act(() => result.current.setConfirmationFilter('deep'));
+      expect(result.current.filteredTransactions).toHaveLength(allTransactions.length);
     });
 
     it('confirmed: uses custom threshold', () => {
@@ -375,8 +397,8 @@ describe('useTransactionFilters', () => {
       expect(ids).not.toContain('ml');
     });
 
-    it('deep: uses default threshold of 3', () => {
-      const { result } = renderFilters();
+    it('deep: uses configured threshold of 3', () => {
+      const { result } = renderFilters(allTransactions, WALLET_ADDRESSES, 1, 3);
       act(() => result.current.setConfirmationFilter('deep'));
 
       const ids = result.current.filteredTransactions.map(tx => tx.id);
@@ -452,7 +474,7 @@ describe('useTransactionFilters', () => {
 
   describe('combined filters', () => {
     it('applies type + confirmation filters together', () => {
-      const { result } = renderFilters();
+      const { result } = renderFilters(allTransactions, WALLET_ADDRESSES, 1, 3);
 
       act(() => {
         result.current.setTypeFilter('received');

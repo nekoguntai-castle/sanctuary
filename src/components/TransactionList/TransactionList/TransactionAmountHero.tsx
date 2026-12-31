@@ -5,8 +5,8 @@ import { getConfirmationStatus } from './detailsModel';
 
 type TransactionAmountHeroProps = {
   selectedTx: Transaction;
-  confirmationThreshold: number;
-  deepConfirmationThreshold: number;
+  confirmationThreshold?: number;
+  deepConfirmationThreshold?: number;
 };
 
 export function TransactionAmountHero({

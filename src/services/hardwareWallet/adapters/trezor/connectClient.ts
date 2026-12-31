@@ -118,6 +118,8 @@ type ConnectWebSdk = typeof TrezorConnect;
  */
 export interface TrezorConnectSdk<Settings> {
   init(settings: Settings): Promise<unknown>;
+  cancel?: ConnectWebSdk['cancel'];
+  dispose?: ConnectWebSdk['dispose'];
   getFeatures: ConnectWebSdk['getFeatures'];
   getDeviceState: ConnectWebSdk['getDeviceState'];
   getPublicKey: ConnectWebSdk['getPublicKey'];
@@ -132,6 +134,12 @@ export const createConnectClient = <Settings>(
 ): TrezorConnectClient => ({
   async init() {
     await sdk.init(initSettings());
+  },
+  cancel() {
+    sdk.cancel?.();
+  },
+  async dispose() {
+    await sdk.dispose?.();
   },
   async getFeatures() {
     return normalizeConnectResult(await sdk.getFeatures());

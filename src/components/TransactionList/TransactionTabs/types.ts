@@ -18,8 +18,8 @@ export interface TransactionPanelSharedProps {
   copied: boolean;
   canEdit: boolean;
   aiEnabled: boolean;
-  confirmationThreshold: number;
-  deepConfirmationThreshold: number;
+  confirmationThreshold?: number;
+  deepConfirmationThreshold?: number;
   format: (sats: number, options?: { forceSats?: boolean }) => string;
   onCopyToClipboard: (text: string) => Promise<void>;
   onLabelsChange?: () => void;

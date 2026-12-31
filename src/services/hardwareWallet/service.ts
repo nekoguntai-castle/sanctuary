@@ -31,6 +31,7 @@ import type {
   XpubResult,
 } from './types';
 import { validatePsbtSigningRequest } from './psbtAccountBinding';
+import { isDeviceTypeSupported } from './environment';
 import {
   HARDWARE_WALLET_CAPABILITY_MANIFEST_ID,
   resolveHardwareWalletCapability,
@@ -148,6 +149,7 @@ export class HardwareWalletService {
   private adapters: Map<DeviceType, DeviceAdapter> = new Map();
   private adapterLoaders: Map<DeviceType, AdapterLoader> = new Map();
   private activeAdapter: DeviceAdapter | null = null;
+  private connectingAdapter: DeviceAdapter | null = null;
   private approvedConnection: ApprovedConnection | null = null;
   private activeLease: HardwareWalletConnectionLease | null = null;
   private revokedLeases = new WeakSet<object>();
@@ -207,15 +209,19 @@ export class HardwareWalletService {
 
   /**
    * Check if a device type is supported
-   * @param type Optional device type - if not specified, checks if any adapter is available
+   * @param type Optional device type - if not specified, checks if any registered adapter or loader is supported
    */
   isSupported(type?: DeviceType): boolean {
     if (type) {
       const adapter = this.adapters.get(type);
-      return adapter ? adapter.isSupported() : false;
+      if (adapter) return adapter.isSupported();
+      return this.adapterLoaders.has(type) ? isDeviceTypeSupported(type) : false;
     }
-    // Check if any adapter is supported
-    return Array.from(this.adapters.values()).some((a) => a.isSupported());
+    const registeredTypes = new Set<DeviceType>([
+      ...this.adapters.keys(),
+      ...this.adapterLoaders.keys(),
+    ]);
+    return Array.from(registeredTypes).some((registeredType) => this.isSupported(registeredType));
   }
 
   /**
@@ -348,11 +354,14 @@ export class HardwareWalletService {
     }
     let resolvedType = type;
 
-    // If no type specified and only one adapter, use it
+    // If no type specified and only one adapter/loader is registered, use it
     if (!resolvedType) {
-      if (this.adapters.size === 1) {
-        // size === 1 guarantees the iterator yields a value
-        resolvedType = this.adapters.keys().next().value as DeviceType;
+      const registeredTypes = new Set<DeviceType>([
+        ...this.adapters.keys(),
+        ...this.adapterLoaders.keys(),
+      ]);
+      if (registeredTypes.size === 1) {
+        resolvedType = registeredTypes.values().next().value as DeviceType;
       } else {
         throw new Error('Device type must be specified when multiple adapters are registered');
       }
@@ -388,6 +397,7 @@ export class HardwareWalletService {
     }
 
     let device: HardwareWalletDevice;
+    this.connectingAdapter = adapter;
     try {
       device = await adapter.connect(options);
     } catch (error) {
@@ -396,6 +406,8 @@ export class HardwareWalletService {
         'Error cleaning up failed hardware wallet connect',
       ).catch(() => undefined);
       throw error;
+    } finally {
+      this.connectingAdapter = null;
     }
     let fingerprint: string;
     let connectedRow: HardwareWalletCapabilityRow;
@@ -486,20 +498,61 @@ export class HardwareWalletService {
     });
   }
 
+  private async disposeAdapter(adapter: DeviceAdapter): Promise<void> {
+    if (!adapter.dispose) return;
+    try {
+      await adapter.dispose();
+    } catch (error) {
+      log.warn(`Error disposing hardware wallet adapter: ${adapter.displayName}`, { error });
+      return;
+    }
+  }
+
+  private async disposeLoadedAdapters(): Promise<void> {
+    for (const adapter of this.adapters.values()) {
+      await this.disposeAdapter(adapter);
+    }
+  }
+
   /**
-   * Disconnect from the current device
+   * Disconnect from the current device (and cancel any in-flight connect).
+   * Pass `{ dispose: true }` on terminal session logout to tear down adapter
+   * singletons such as Trezor Connect.
    */
-  disconnect(): Promise<void> {
+  disconnect(options?: { dispose?: boolean }): Promise<void> {
     ++this.connectGeneration;
-    if (!this.activeAdapter && !this.pendingCleanupAdapter) return Promise.resolve();
+    const inFlightAdapter = this.connectingAdapter;
+    const dispose = options?.dispose === true;
+    if (!this.activeAdapter && !this.pendingCleanupAdapter && !inFlightAdapter && !dispose) {
+      return Promise.resolve();
+    }
+
+    if (inFlightAdapter) {
+      // Do not wait behind connectionQueue: performConnect is currently holding
+      // the queue while awaiting adapter.connect(). Cancel the connecting
+      // adapter immediately so disconnect() never deadlocks on a hung prompt.
+      const cancelPromise = this.cleanupAdapterForOwnership(
+        inFlightAdapter,
+        'Error cancelling in-flight hardware wallet connect',
+      ).catch(() => undefined);
+      if (dispose) {
+        return cancelPromise.then(() => this.disposeLoadedAdapters());
+      }
+      return cancelPromise;
+    }
+
     return this.enqueueConnectionOperation(async () => {
       const adapter = this.clearActiveConnection() ?? this.pendingCleanupAdapter;
-      if (!adapter) return;
-      await this.cleanupAdapterForOwnership(
-        adapter,
-        'Error disconnecting hardware wallet',
-      );
-      log.info(`Disconnected from ${adapter.displayName}`);
+      if (adapter) {
+        await this.cleanupAdapterForOwnership(
+          adapter,
+          'Error disconnecting hardware wallet',
+        );
+        log.info(`Disconnected from ${adapter.displayName}`);
+      }
+      if (dispose) {
+        await this.disposeLoadedAdapters();
+      }
     });
   }
 

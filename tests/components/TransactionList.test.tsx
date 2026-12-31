@@ -326,11 +326,29 @@ describe('TransactionList - Confirmations Display', () => {
     const { TransactionList } = await import('../../src/components/TransactionList');
     const transactions = [createMockTransaction({ confirmations: 3 })];
 
-    render(<TransactionList transactions={transactions} confirmationThreshold={1} />);
+    render(
+      <TransactionList
+        transactions={transactions}
+        confirmationThreshold={1}
+        deepConfirmationThreshold={6}
+      />
+    );
 
     // Should show check or shield icon for confirmed
     const confirmIcon = screen.queryByTestId('check-circle-icon') || screen.queryByTestId('shield-check-icon');
     expect(confirmIcon).toBeInTheDocument();
+  });
+
+  it('should avoid flashing hardcoded 1/3 thresholds while network thresholds are loading', async () => {
+    const { TransactionList } = await import('../../src/components/TransactionList');
+    const transactions = [createMockTransaction({ confirmations: 2 })];
+
+    render(<TransactionList transactions={transactions} />);
+
+    expect(screen.queryByTestId('check-circle-icon')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('shield-check-icon')).not.toBeInTheDocument();
+    expect(screen.queryByText('2/3')).not.toBeInTheDocument();
+    expect(screen.getByText('2')).toBeInTheDocument();
   });
 
   it('should show deeply confirmed status for transactions above threshold', async () => {

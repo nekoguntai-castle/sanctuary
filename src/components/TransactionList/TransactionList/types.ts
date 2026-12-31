@@ -23,8 +23,8 @@ export interface TransactionDetailsContentProps {
   labelMutationError: string | null;
   canEdit: boolean;
   aiEnabled: boolean;
-  confirmationThreshold: number;
-  deepConfirmationThreshold: number;
+  confirmationThreshold?: number;
+  deepConfirmationThreshold?: number;
   format: (sats: number, options?: { forceSats?: boolean }) => string;
   onClose: () => void;
   onLabelsChange?: () => void;

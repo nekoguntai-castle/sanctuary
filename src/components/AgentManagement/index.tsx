@@ -109,10 +109,17 @@ function buildUpdatePayload(form: AgentFormState): UpdateWalletAgentRequest {
   };
 }
 
+interface CreatedAgentKeyState {
+  agentId: string;
+  key: CreatedAgentApiKey;
+}
+
 export function AgentManagement() {
   const navigate = useNavigate();
   const currentUser = useCurrentUser();
   const createOwner = useLatestRequest();
+  const updateOwner = useLatestRequest();
+  const keyOwner = useLatestRequest();
   const [agents, setAgents] = useState<WalletAgentMetadata[]>([]);
   const [options, setOptions] = useState<AgentManagementOptions>(EMPTY_OPTIONS);
   const [loading, setLoading] = useState(true);
@@ -123,7 +130,7 @@ export function AgentManagement() {
   const [editingAgent, setEditingAgent] = useState<WalletAgentMetadata | null>(null);
   const [keyAgent, setKeyAgent] = useState<WalletAgentMetadata | null>(null);
   const [overrideAgent, setOverrideAgent] = useState<WalletAgentMetadata | null>(null);
-  const [createdKey, setCreatedKey] = useState<CreatedAgentApiKey | null>(null);
+  const [createdKey, setCreatedKey] = useState<CreatedAgentKeyState | null>(null);
   const [copiedKey, setCopiedKey] = useState(false);
 
   const loadData = async (
@@ -200,11 +207,24 @@ export function AgentManagement() {
 
   const handleUpdateAgent = async (form: AgentFormState) => {
     if (!editingAgent) return;
-    await runAction(`update-${editingAgent.id}`, async () => {
-      await adminApi.updateWalletAgent(editingAgent.id, buildUpdatePayload(form));
-      setEditingAgent(null);
-      await loadData(undefined, { background: true });
-    });
+    const targetAgentId = editingAgent.id;
+    const token = updateOwner.begin();
+    const isCurrent = () => updateOwner.isCurrent(token);
+    const actionKey = `update-${targetAgentId}`;
+    setBusyAction(actionKey);
+    setActionError(null);
+    try {
+      await adminApi.updateWalletAgent(targetAgentId, buildUpdatePayload(form));
+      if (!isCurrent()) return;
+      setEditingAgent(current => (current?.id === targetAgentId ? null : current));
+      await loadData(isCurrent, { background: true });
+    } catch (error) {
+      if (isCurrent()) setActionError(extractErrorMessage(error, 'Agent action failed'));
+    } finally {
+      if (isCurrent()) {
+        setBusyAction(current => (current === actionKey ? null : current));
+      }
+    }
   };
 
   const handleRevokeAgent = async (agent: WalletAgentMetadata) => {
@@ -217,7 +237,13 @@ export function AgentManagement() {
 
   const handleCreateKey = async (name: string, expiresAt: string) => {
     if (!keyAgent) return;
-    await runAction(`key-${keyAgent.id}`, async () => {
+    const targetAgentId = keyAgent.id;
+    const token = keyOwner.begin();
+    const isCurrent = () => keyOwner.isCurrent(token);
+    const actionKey = `key-${targetAgentId}`;
+    setBusyAction(actionKey);
+    setActionError(null);
+    try {
       const trimmedExpiresAt = expiresAt.trim();
       const payload: adminApi.CreateAgentApiKeyRequest = {
         name: name.trim(),
@@ -232,11 +258,18 @@ export function AgentManagement() {
         payload.expiresAt = parsedExpiresAt.toISOString();
       }
 
-      const key = await adminApi.createAgentApiKey(keyAgent.id, payload);
-      setCreatedKey(key);
+      const key = await adminApi.createAgentApiKey(targetAgentId, payload);
+      if (!isCurrent()) return;
+      setCreatedKey({ agentId: targetAgentId, key });
       setCopiedKey(false);
-      await loadData(undefined, { background: true });
-    });
+      await loadData(isCurrent, { background: true });
+    } catch (error) {
+      if (isCurrent()) setActionError(extractErrorMessage(error, 'Agent action failed'));
+    } finally {
+      if (isCurrent()) {
+        setBusyAction(current => (current === actionKey ? null : current));
+      }
+    }
   };
 
   const handleRevokeKey = async (agent: WalletAgentMetadata, keyId: string) => {
@@ -248,14 +281,14 @@ export function AgentManagement() {
   };
 
   const handleCopyCreatedKey = async () => {
-    if (!createdKey?.apiKey) return;
+    if (!createdKey?.key.apiKey) return;
     if (!navigator.clipboard?.writeText) {
       setActionError('Clipboard is not available in this browser');
       return;
     }
 
     try {
-      await navigator.clipboard.writeText(createdKey.apiKey);
+      await navigator.clipboard.writeText(createdKey.key.apiKey);
       setCopiedKey(true);
     } catch (error) {
       setActionError(extractErrorMessage(error, 'Failed to copy agent API key'));
@@ -318,9 +351,13 @@ export function AgentManagement() {
                 key={agent.id}
                 agent={agent}
                 busyAction={busyAction}
-                onEdit={setEditingAgent}
+                onEdit={selected => {
+                  updateOwner.invalidate();
+                  setEditingAgent(selected);
+                }}
                 onRevoke={handleRevokeAgent}
                 onOpenKeys={selected => {
+                  keyOwner.invalidate();
                   setKeyAgent(selected);
                   setCreatedKey(null);
                   setCopiedKey(false);
@@ -356,7 +393,10 @@ export function AgentManagement() {
           currentUserId={currentUser?.id}
           options={options}
           isSaving={busyAction === `update-${editingAgent.id}`}
-          onClose={() => setEditingAgent(null)}
+          onClose={() => {
+            updateOwner.invalidate();
+            setEditingAgent(null);
+          }}
           onSubmit={handleUpdateAgent}
         />
       )}
@@ -364,10 +404,12 @@ export function AgentManagement() {
       {keyAgent && (
         <AgentKeyModal
           agent={keyAgent}
-          createdKey={createdKey}
+          createdKey={createdKey && createdKey.agentId === keyAgent.id ? createdKey.key : null}
           copiedKey={copiedKey}
           isSaving={busyAction === `key-${keyAgent.id}`}
           onClose={() => {
+            if (busyAction === `key-${keyAgent.id}`) return;
+            keyOwner.invalidate();
             setKeyAgent(null);
             setCreatedKey(null);
             setCopiedKey(false);
@@ -412,7 +454,13 @@ function AgentKeyModal({
   const [expiresAt, setExpiresAt] = useState('');
 
   return (
-    <ModalWrapper title={`Issue key for ${agent.name}`} onClose={onClose} maxWidth="lg" headerBorder>
+    <ModalWrapper
+      title={`Issue key for ${agent.name}`}
+      onClose={onClose}
+      closeDisabled={isSaving}
+      maxWidth="lg"
+      headerBorder
+    >
       {createdKey ? (
         <div className="space-y-4">
           <div className="rounded-lg border border-success-200 dark:border-success-800 bg-success-50 dark:bg-success-900/20 p-3 text-sm text-success-700">
@@ -459,7 +507,7 @@ function AgentKeyModal({
             </span>
           </div>
           <div className="flex justify-end gap-3">
-            <Button variant="secondary" onClick={onClose}>
+            <Button variant="secondary" onClick={onClose} disabled={isSaving}>
               Cancel
             </Button>
             <Button onClick={() => onCreate(name, expiresAt)} isLoading={isSaving} disabled={!name.trim()}>

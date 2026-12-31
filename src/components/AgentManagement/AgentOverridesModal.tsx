@@ -2,6 +2,7 @@ import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { Loader2, ShieldCheck } from 'lucide-react';
 import * as adminApi from '../../api/admin';
 import type { AgentFundingOverrideMetadata, WalletAgentMetadata } from '../../api/admin';
+import { useLatestRequest } from '../../hooks/useLatestRequest';
 import { extractErrorMessage } from '../../utils/errorHandler';
 import { Button } from '../ui/Button';
 import { ErrorAlert } from '../ui/ErrorAlert';
@@ -59,6 +60,8 @@ function getActiveOverrideCount(overrides: AgentFundingOverrideMetadata[]): numb
 }
 
 function useAgentOverrideModalState(agentId: string) {
+  const loadOwner = useLatestRequest();
+  const mutationOwner = useLatestRequest();
   const [overrides, setOverrides] = useState<AgentFundingOverrideMetadata[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -66,20 +69,29 @@ function useAgentOverrideModalState(agentId: string) {
   const [form, setForm] = useState<OverrideFormState>(EMPTY_OVERRIDE_FORM);
 
   const loadOverrides = useCallback(async () => {
+    const token = loadOwner.begin();
+    const isCurrent = () => loadOwner.isCurrent(token);
     setLoading(true);
     setError(null);
     try {
-      setOverrides(await adminApi.getAgentFundingOverrides(agentId));
+      const nextOverrides = await adminApi.getAgentFundingOverrides(agentId);
+      if (!isCurrent()) return;
+      setOverrides(nextOverrides);
     } catch (loadError) {
+      if (!isCurrent()) return;
       setError(extractErrorMessage(loadError, 'Failed to load funding overrides'));
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
-  }, [agentId]);
+  }, [agentId, loadOwner]);
 
   useEffect(() => {
+    mutationOwner.invalidate();
+    setOverrides([]);
+    setForm(EMPTY_OVERRIDE_FORM);
+    setBusyAction(null);
     void loadOverrides();
-  }, [loadOverrides]);
+  }, [loadOverrides, mutationOwner]);
 
   const updateFormField = useCallback(
     <Key extends keyof OverrideFormState>(key: Key, value: OverrideFormState[Key]) => {
@@ -96,32 +108,42 @@ function useAgentOverrideModalState(agentId: string) {
       return;
     }
 
+    const token = mutationOwner.begin();
+    const isCurrent = () => mutationOwner.isCurrent(token);
     setBusyAction('create-override');
     setError(null);
     try {
       await adminApi.createAgentFundingOverride(agentId, payload);
+      if (!isCurrent()) return;
       setForm(EMPTY_OVERRIDE_FORM);
       await loadOverrides();
     } catch (createError) {
-      setError(extractErrorMessage(createError, 'Failed to create funding override'));
+      if (isCurrent()) {
+        setError(extractErrorMessage(createError, 'Failed to create funding override'));
+      }
     } finally {
-      setBusyAction(null);
+      if (isCurrent()) setBusyAction(null);
     }
-  }, [agentId, form, loadOverrides]);
+  }, [agentId, form, loadOverrides, mutationOwner]);
 
   const handleRevoke = useCallback(async (override: AgentFundingOverrideMetadata) => {
     if (!confirm('Revoke this funding override?')) return;
+    const token = mutationOwner.begin();
+    const isCurrent = () => mutationOwner.isCurrent(token);
     setBusyAction(`revoke-override-${override.id}`);
     setError(null);
     try {
       await adminApi.revokeAgentFundingOverride(agentId, override.id);
+      if (!isCurrent()) return;
       await loadOverrides();
     } catch (revokeError) {
-      setError(extractErrorMessage(revokeError, 'Failed to revoke funding override'));
+      if (isCurrent()) {
+        setError(extractErrorMessage(revokeError, 'Failed to revoke funding override'));
+      }
     } finally {
-      setBusyAction(null);
+      if (isCurrent()) setBusyAction(null);
     }
-  }, [agentId, loadOverrides]);
+  }, [agentId, loadOverrides, mutationOwner]);
 
   return {
     overrides,

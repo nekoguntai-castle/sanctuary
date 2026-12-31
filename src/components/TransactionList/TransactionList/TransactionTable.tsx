@@ -11,8 +11,8 @@ type TransactionTableProps = {
   tableHeight: number;
   showWalletBadge: boolean;
   walletBalance?: number;
-  confirmationThreshold: number;
-  deepConfirmationThreshold: number;
+  confirmationThreshold?: number;
+  deepConfirmationThreshold?: number;
   highlightedTxId?: string;
   getWallet: (id: string) => Wallet | undefined;
   getTxTypeInfo: (tx: Transaction) => { isReceive: boolean; isConsolidation: boolean };

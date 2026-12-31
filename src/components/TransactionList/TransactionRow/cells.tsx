@@ -13,7 +13,7 @@ import { isMultisigType, type Transaction, type Wallet } from "../../../types";
 import { Amount } from "../../Amount";
 import { LabelBadges } from "../../LabelSelector";
 import type { ClickableCellProps, TransactionCellProps } from "./types";
-import { isTransactionConfirmed } from "@sanctuary/shared/constants/transactions";
+import { getConfirmationBucket } from "../../../utils/confirmationBuckets";
 
 const MULTISIG_BADGE_CLASS =
   "bg-warning-100 text-warning-800 border border-warning-200 dark:bg-warning-500/10 dark:border-warning-500/20";
@@ -159,22 +159,28 @@ function ConfirmationStatus({
   confirmations,
   deepConfirmationThreshold,
 }: {
-  confirmationThreshold: number;
+  confirmationThreshold?: number;
   confirmations: number;
-  deepConfirmationThreshold: number;
+  deepConfirmationThreshold?: number;
 }) {
-  if (confirmations >= deepConfirmationThreshold) {
+  const bucket = getConfirmationBucket(
+    confirmations,
+    confirmationThreshold,
+    deepConfirmationThreshold,
+  );
+
+  if (bucket === "deep") {
     return (
       <>
         <ShieldCheck className="w-3.5 h-3.5 mr-1 text-indigo-500" />
         <span className="text-indigo-600 dark:text-indigo-400">
-          {confirmations?.toLocaleString() || ""}
+          {confirmations.toLocaleString()}
         </span>
       </>
     );
   }
 
-  if (confirmations >= confirmationThreshold) {
+  if (bucket === "confirmed") {
     return (
       <>
         <CheckCircle2 className="w-3.5 h-3.5 mr-1 text-success-500" />
@@ -185,11 +191,20 @@ function ConfirmationStatus({
     );
   }
 
-  if (isTransactionConfirmed({ confirmations })) {
+  if (bucket === "confirming") {
     return (
       <span className="inline-flex items-center text-primary-600 dark:text-primary-400">
         <Clock className="w-3.5 h-3.5 mr-1" />
         {confirmations}/{deepConfirmationThreshold}
+      </span>
+    );
+  }
+
+  if (bucket === "threshold_pending") {
+    return (
+      <span className="inline-flex items-center text-sanctuary-600 dark:text-sanctuary-400">
+        <Clock className="w-3.5 h-3.5 mr-1" />
+        {confirmations.toLocaleString()}
       </span>
     );
   }
@@ -309,8 +324,8 @@ export function TransactionConfirmationsCell({
   onTxClick,
   tx,
 }: TransactionCellProps & {
-  confirmationThreshold: number;
-  deepConfirmationThreshold: number;
+  confirmationThreshold?: number;
+  deepConfirmationThreshold?: number;
 }) {
   return (
     <ClickableCell

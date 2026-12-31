@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const sdk = vi.hoisted(() => ({
   init: vi.fn(),
+  cancel: vi.fn(),
+  dispose: vi.fn(),
   getFeatures: vi.fn(),
   getDeviceState: vi.fn(),
   getPublicKey: vi.fn(),
@@ -13,6 +15,8 @@ const sdk = vi.hoisted(() => ({
 vi.mock('@trezor/connect-web', () => ({
   default: {
     init: sdk.init,
+    cancel: sdk.cancel,
+    dispose: sdk.dispose,
     getFeatures: sdk.getFeatures,
     getDeviceState: sdk.getDeviceState,
     getPublicKey: sdk.getPublicKey,
@@ -282,6 +286,17 @@ describe('Trezor Connect boundary client', () => {
         { address: 'bc1q', amount: '1', script_type: 'PAYTOADDRESS' },
       ]);
       expect(call.coin).toBe('test');
+    });
+
+    it('forwards cancel and dispose to the underlying Connect SDK', async () => {
+      sdk.dispose.mockResolvedValueOnce(undefined);
+      const client = createConnectWebClient();
+
+      client.cancel?.();
+      await client.dispose?.();
+
+      expect(sdk.cancel).toHaveBeenCalledTimes(1);
+      expect(sdk.dispose).toHaveBeenCalledTimes(1);
     });
   });
 });

@@ -130,6 +130,7 @@ export const TransactionFilterBar: React.FC<TransactionFilterBarProps> = ({
         >
           <option value="all">All Status</option>
           <option value="unconfirmed">Unconfirmed</option>
+          <option value="confirming">Confirming</option>
           <option value="confirmed">Confirmed</option>
           <option value="deep">Deeply Confirmed</option>
         </select>

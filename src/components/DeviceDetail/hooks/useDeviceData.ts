@@ -93,8 +93,8 @@ export function useDeviceData(id: string | undefined) {
   const routeLoading = loadedOwnershipKey === ownershipKey ? loading : true;
   // Only a failed load carries a message; not-found stays a null device.
   const loadError = loadedOwnershipKey === ownershipKey ? loadErrorState : null;
-  const isOwner = device?.isOwner ?? true;
-  const userRole = device?.userRole ?? 'owner';
+  const isOwner = device?.isOwner ?? false;
+  const userRole = device?.userRole ?? 'viewer';
 
   const ownsRoute = useCallback((token: RouteToken): boolean => (
     ownership.isRouteOwner(token)

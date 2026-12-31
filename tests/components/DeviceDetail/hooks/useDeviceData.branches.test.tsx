@@ -119,6 +119,8 @@ describe('useDeviceData branch coverage', () => {
       'Device ownership fields missing from API response',
       expect.any(Object)
     );
+    expect(result.current.isOwner).toBe(false);
+    expect(result.current.userRole).toBe('viewer');
     expect(result.current.wallets).toEqual([
       { id: 'w1', name: 'Wallet One', type: WalletType.MULTI_SIG },
       { id: 'w2', name: 'Wallet Two', type: WalletType.SINGLE_SIG },
