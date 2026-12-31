@@ -409,11 +409,12 @@ describe('webhookRepository', () => {
         id: 'delivery-1',
         OR: [
           { attemptLeaseToken: null },
-          { attemptLeaseExpiresAt: { lt: expect.any(Date) } },
+          { attemptLeaseExpiresAt: { lte: expect.any(Date) } },
         ],
       },
       data: expect.objectContaining({
         status: 'pending',
+        retiredReason: null,
         attemptCount: 0,
         attemptLeaseToken: null,
         attemptLeaseExpiresAt: null,
@@ -484,9 +485,10 @@ describe('webhookRepository', () => {
     mockTx.$queryRaw.mockResolvedValueOnce([{ id: 'endpoint-1' }]);
     mockTx.$queryRaw.mockResolvedValueOnce([{
       endpointUrl: 'https://new.example/hook',
+      endpointIdentityVersionCurrent: 1,
       targetUrl: 'https://example.com/hook',
-      status: 'delivered',
-      lastError: null,
+      endpointIdentityVersion: 1,
+      retiredReason: null,
     }]);
 
     const result = await webhookRepository.markDeliveryPendingForReplay('delivery-1');
@@ -500,9 +502,10 @@ describe('webhookRepository', () => {
     mockTx.$queryRaw.mockResolvedValueOnce([{
       endpointUrl: 'https://example.com/hook',
       endpointEnabled: false,
+      endpointIdentityVersionCurrent: 1,
       targetUrl: 'https://example.com/hook',
-      status: 'dead',
-      lastError: 'HTTP 500',
+      endpointIdentityVersion: 1,
+      retiredReason: null,
     }]);
 
     const result = await webhookRepository.markDeliveryPendingForReplay('delivery-1');
@@ -513,8 +516,7 @@ describe('webhookRepository', () => {
 
   it('refuses a delivery retired by an endpoint change', async () => {
     queueReplayRows({
-      status: 'dead',
-      lastError: webhookRepository.DELIVERY_ENDPOINT_CHANGED_REASON,
+      retiredReason: webhookRepository.WEBHOOK_DELIVERY_RETIRED_ENDPOINT_CHANGED,
     });
 
     const result = await webhookRepository.markDeliveryPendingForReplay('delivery-1');
@@ -542,7 +544,7 @@ describe('webhookRepository', () => {
   });
 
   it('still replays a same-URL dead delivery that was not retired by an endpoint change', async () => {
-    queueReplayRows({ status: 'dead', lastError: 'HTTP 500' });
+    queueReplayRows({ retiredReason: webhookRepository.WEBHOOK_DELIVERY_RETIRED_BACKUP_RESTORE });
     mockTx.webhookDelivery.updateMany.mockResolvedValueOnce({ count: 1 });
     mockTx.webhookDelivery.findUniqueOrThrow.mockResolvedValueOnce(makeDelivery({ status: 'pending' }));
 
@@ -551,22 +553,17 @@ describe('webhookRepository', () => {
     expect(result).toEqual({ count: 1, delivery: makeDelivery({ status: 'pending' }) });
     expect(mockTx.webhookDelivery.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ id: 'delivery-1' }),
-      data: expect.objectContaining({ status: 'pending', lastError: null }),
+      data: expect.objectContaining({ status: 'pending', retiredReason: null, lastError: null }),
     }));
   });
 
-  // Characterises the known gap documented on isReplayRefused: nothing on a
-  // delivered row records which signing secret it was sent under, so a
-  // secret-only rotation (same URL) does not make it non-replayable.
-  it('does not refuse a delivered same-URL delivery, which a secret-only rotation leaves unretired', async () => {
-    queueReplayRows({ status: 'delivered' });
-    mockTx.webhookDelivery.updateMany.mockResolvedValueOnce({ count: 1 });
-    mockTx.webhookDelivery.findUniqueOrThrow.mockResolvedValueOnce(makeDelivery({ status: 'pending' }));
+  it('refuses a previously delivered same-URL delivery after secret-only rotation bumped identityVersion', async () => {
+    queueReplayRows({ endpointIdentityVersion: 1, endpointIdentityVersionCurrent: 2 });
 
     const result = await webhookRepository.markDeliveryPendingForReplay('delivery-1');
 
-    expect(result.refusal).toBeUndefined();
-    expect(result.count).toBe(1);
+    expect(result).toEqual({ count: 0, delivery: null, refusal: 'endpoint_identity_changed' });
+    expect(mockTx.webhookDelivery.updateMany).not.toHaveBeenCalled();
   });
 
   it('share-locks the endpoint row before a fresh unlocked read of the replay state', async () => {
@@ -791,10 +788,18 @@ describe('webhookRepository', () => {
         () => true,
       );
 
+      expect(mockTx.webhookEndpoint.update).toHaveBeenCalledWith({
+        where: { id: 'endpoint-1' },
+        data: expect.objectContaining({
+          url: 'https://new.example/hook',
+          identityVersion: { increment: 1 },
+        }),
+      });
       expect(mockTx.webhookDelivery.updateMany).toHaveBeenCalledWith({
         where: { endpointId: 'endpoint-1', status: { in: ['pending', 'failed', 'dead'] } },
         data: {
           status: 'dead',
+          retiredReason: webhookRepository.WEBHOOK_DELIVERY_RETIRED_ENDPOINT_CHANGED,
           nextAttemptAt: null,
           attemptLeaseToken: null,
           attemptLeaseExpiresAt: null,
@@ -843,11 +848,12 @@ describe('webhookRepository', () => {
 
 function makeEndpoint(overrides: Record<string, unknown> = {}) {
   return {
-      id: 'endpoint-1',
-      walletId: 'wallet-1',
+    id: 'endpoint-1',
+    walletId: 'wallet-1',
     name: 'Endpoint',
     enabled: true,
     url: 'https://example.com/hook',
+    identityVersion: 1,
     eventTypes: ['wallet.transaction.received'],
     filters: null,
     payloadProfile: 'sanctuary_wallet_event_v1',
@@ -868,12 +874,19 @@ function makeEndpoint(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function queueReplayRows(row: { status: string; lastError?: string | null }) {
+function queueReplayRows(row: {
+  status?: string;
+  endpointIdentityVersion?: number;
+  endpointIdentityVersionCurrent?: number;
+  retiredReason?: string | null;
+}) {
   mockTx.$queryRaw.mockResolvedValueOnce([{ id: 'endpoint-1' }]);
   mockTx.$queryRaw.mockResolvedValueOnce([{
     endpointUrl: 'https://example.com/hook',
+    endpointIdentityVersionCurrent: 1,
     targetUrl: 'https://example.com/hook',
-    lastError: null,
+    endpointIdentityVersion: 1,
+    retiredReason: null,
     ...row,
   }]);
 }
@@ -887,6 +900,8 @@ function makeDelivery(overrides: Record<string, unknown> = {}) {
     eventType: 'wallet.transaction.received',
     payloadProfile: 'sanctuary_wallet_event_v1',
     targetUrl: 'https://example.com/hook',
+    endpointIdentityVersion: 1,
+    retiredReason: null,
     eventPayload: { eventId: 'event-1' },
     requestBody: null,
     requestBodyHash: null,

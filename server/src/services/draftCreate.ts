@@ -631,13 +631,16 @@ const withServerPolicyEvaluation = async (
  */
 const assertIntentDraftable = async (
   walletId: string,
-  intent: Pick<SigningIntentEnvelope, 'intentId' | 'source'>,
+  intent: Pick<SigningIntentEnvelope, 'intentId' | 'source' | 'payjoinDisclosedAt'>,
   client?: CreateDraftDbClient,
 ): Promise<void> => {
+  if (intent.source === 'payjoin' || intent.payjoinDisclosedAt != null) {
+    throw payjoinIntentNotDraftable();
+  }
   const hasReplacement = client
     ? await hasPayjoinReplacement(walletId, intent.intentId, client)
     : await hasPayjoinReplacement(walletId, intent.intentId);
-  if (intent.source === 'payjoin' || hasReplacement) {
+  if (hasReplacement) {
     throw payjoinIntentNotDraftable();
   }
 };

@@ -9,6 +9,8 @@ import {
   listStalledBroadcastsForLookup,
   markBroadcastStalled,
   markBroadcastUnknown,
+  markBroadcastWithheld,
+  markPayjoinDisclosed,
   markStalledBroadcastAccepted,
   restorePayjoinOriginal,
 } from '../../../src/repositories/transactionSigningIntentRepository';
@@ -117,11 +119,40 @@ describeWithDatabase('transaction signing intent repository integration', () => 
     });
 
     it('claims a stalled intent only when allowStalled is set', async () => {
-      await seed('integration-intent-stalled', { broadcastState: 'unknown', broadcastAttemptCount: 60 });
+      await seed('integration-intent-stalled', {
+        broadcastState: 'unknown',
+        broadcastHoldReason: 'stalled',
+        broadcastAttemptCount: 60,
+      });
       await expect(claim('integration-intent-stalled')).resolves.toEqual({ status: 'busy' });
       await expect(claim('integration-intent-stalled', { allowStalled: false })).resolves.toEqual({ status: 'busy' });
       await expect(claim('integration-intent-stalled', { allowStalled: true }))
         .resolves.toMatchObject({ status: 'claimed', priorState: 'stalled' });
+    });
+
+    it('withholds a claimed intent without overwriting broadcastAttemptCount and moves it to lookup-only', async () => {
+      await seed('integration-intent-withheld', {
+        broadcastState: 'ready',
+        broadcastTxid: null,
+        broadcastRawTx: null,
+        broadcastMetadata: undefined,
+        broadcastAttemptCount: 0,
+      });
+      await expect(claim('integration-intent-withheld')).resolves.toMatchObject({ status: 'claimed', priorState: 'ready' });
+      await expect(
+        markBroadcastWithheld('integration-intent-withheld', 'lease-integration-intent-withheld', 'CPFP parent confirmed; child withheld'),
+      ).resolves.toBe(true);
+
+      const stored = await prisma.transactionSigningIntent.findUniqueOrThrow({ where: { id: 'integration-intent-withheld' } });
+      expect(stored).toMatchObject({
+        broadcastState: 'unknown',
+        broadcastHoldReason: 'withheld',
+        broadcastAttemptCount: 1,
+      });
+      const recon = await listBroadcastsForReconciliation(new Date());
+      expect(recon.map(row => row.id)).not.toContain('integration-intent-withheld');
+      const stalledLookup = await listStalledBroadcastsForLookup(new Date(Date.now() + 2 * 60 * 60_000));
+      expect(stalledLookup.map(row => row.id)).toContain('integration-intent-withheld');
     });
 
     it('gives an unanswered attempt back and excludes stalled intents from reconciliation', async () => {
@@ -148,8 +179,18 @@ describeWithDatabase('transaction signing intent repository integration', () => 
     });
 
     it('looks up a stalled intent at most hourly and accepts it with consumedAt set', async () => {
-      await seed('integration-intent-old', { broadcastState: 'unknown', broadcastAttemptCount: 60, broadcastLastAttemptAt: hourAgo() });
-      await seed('integration-intent-recent', { broadcastState: 'unknown', broadcastAttemptCount: 60, broadcastLastAttemptAt: new Date() });
+      await seed('integration-intent-old', {
+        broadcastState: 'unknown',
+        broadcastHoldReason: 'stalled',
+        broadcastAttemptCount: 60,
+        broadcastLastAttemptAt: hourAgo(),
+      });
+      await seed('integration-intent-recent', {
+        broadcastState: 'unknown',
+        broadcastHoldReason: 'stalled',
+        broadcastAttemptCount: 60,
+        broadcastLastAttemptAt: new Date(),
+      });
       const now = new Date();
       const due = await listStalledBroadcastsForLookup(now);
       expect(due.map(row => row.id)).toEqual(['integration-intent-old']);
@@ -255,6 +296,9 @@ describeWithDatabase('draftable intent lock integration', () => {
     for (const id of ['draft-lock-claimed', 'draft-lock-unknown']) {
       await expect(lockDraftableIntent(id, DRAFT_WALLET, prisma)).resolves.toBe(false);
     }
+
+    await markPayjoinDisclosed('draft-lock-ready', DRAFT_WALLET, digest);
+    await expect(lockDraftableIntent('draft-lock-ready', DRAFT_WALLET, prisma)).resolves.toBe(false);
   });
 
   it('a draft lock waiting behind a claim matches nothing once the claim commits', async () => {
@@ -297,11 +341,32 @@ describeWithDatabase('payjoin original restoration integration', () => {
 
     const rows = await prisma.transactionSigningIntent.findMany({
       where: { walletId: RESTORE_WALLET },
-      select: { id: true, supersededById: true, broadcastState: true, broadcastMetadata: true },
+      select: {
+        id: true,
+        parentIntentId: true,
+        supersededById: true,
+        payjoinParkedAt: true,
+        broadcastState: true,
+        broadcastMetadata: true,
+      },
     });
     expect(rows).toEqual(expect.arrayContaining([
-      { id: originalId, supersededById: null, broadcastState: 'ready', broadcastMetadata: null },
-      { id: replacementId, supersededById: originalId, broadcastState: 'ready', broadcastMetadata: null },
+      {
+        id: originalId,
+        parentIntentId: null,
+        supersededById: null,
+        payjoinParkedAt: null,
+        broadcastState: 'ready',
+        broadcastMetadata: null,
+      },
+      {
+        id: replacementId,
+        parentIntentId: originalId,
+        supersededById: null,
+        payjoinParkedAt: expect.any(Date),
+        broadcastState: 'ready',
+        broadcastMetadata: null,
+      },
     ]));
     await expect(claimReplacement(replacementId)).resolves.toEqual({ status: 'conflict' });
     const now = new Date();
@@ -339,7 +404,9 @@ describeWithDatabase('payjoin original restoration integration', () => {
     } else {
       expect(claimResult).toEqual({ status: 'conflict' });
       expect(restoreResult).toBe('restored');
-      expect(replacement.supersededById).toBe(originalId);
+      expect(replacement.supersededById).toBeNull();
+      expect(replacement.parentIntentId).toBe(originalId);
+      expect(replacement.payjoinParkedAt).not.toBeNull();
       expect(original.supersededById).toBeNull();
     }
   });

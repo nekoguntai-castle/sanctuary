@@ -7,6 +7,8 @@
 
 import type { Job } from 'bullmq';
 import type { JobDefinition } from '../types';
+import { getConfig } from '../../config';
+import { normalizeLegacyBitcoinNetwork } from '../../constants/bitcoinNetworks';
 import { maintenanceRepository, priceDataRepository, pushDeviceRepository } from '../../repositories';
 import { runDedicatedMaintenance } from '../../models/maintenanceConnection';
 import { auditService, AuditCategory } from '../../services/auditService';
@@ -220,9 +222,11 @@ async function persistPriceSnapshots(signal?: AbortSignal): Promise<number> {
 
 async function persistFeeSnapshot(signal?: AbortSignal): Promise<number> {
   signal?.throwIfAborted();
-  const fees = await getCurrentFeeEstimates('mainnet');
+  const network = normalizeLegacyBitcoinNetwork(getConfig().bitcoin?.network, 'mainnet');
+  const fees = await getCurrentFeeEstimates(network);
   signal?.throwIfAborted();
   await priceDataRepository.insertFeeEstimate({
+    network,
     fastest: fees.fastest,
     halfHour: fees.halfHour,
     hour: fees.hour,

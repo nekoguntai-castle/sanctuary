@@ -32,6 +32,7 @@ export function makeEndpoint(overrides: Partial<WebhookEndpoint> = {}): WebhookE
     name: 'Endpoint',
     enabled: true,
     url: 'https://93.184.216.34/webhook',
+    identityVersion: 1,
     eventTypes: ['wallet.transaction.received'],
     filters: null,
     payloadProfile: 'sanctuary_wallet_event_v1',
@@ -63,6 +64,8 @@ export function makeDelivery(
     eventType: 'wallet.transaction.received',
     payloadProfile: 'sanctuary_wallet_event_v1',
     targetUrl: overrides.endpoint.url,
+    endpointIdentityVersion: overrides.endpoint.identityVersion,
+    retiredReason: null,
     eventPayload: {
       schemaVersion: 'v1',
       eventId: 'event-1',

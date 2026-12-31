@@ -75,6 +75,7 @@ export function camelToSnakeCase(modelName: string): string {
     'webhookDelivery': 'webhook_deliveries',
     'refreshToken': 'refresh_tokens',
     'revokedToken': 'revoked_tokens',
+    'consumedTotpStep': 'consumed_totp_steps',
     'ownershipTransfer': 'ownership_transfers',
     'mobilePermission': 'mobile_permissions',
     'featureFlag': 'feature_flags',

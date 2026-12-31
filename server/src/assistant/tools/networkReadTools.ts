@@ -1,4 +1,5 @@
 import * as z from 'zod/v4';
+import { BITCOIN_NETWORK_VALUES } from '../../services/bitcoin/networks';
 import { getCachedBtcPrice, getCachedFeeEstimates } from './cache';
 import { AssistantToolError, createToolEnvelope, type AssistantReadToolDefinition } from './types';
 import { parseSats } from './utils';
@@ -20,7 +21,9 @@ const MAX_RECENT_BLOCKS_COUNT = 100;
 
 const bitcoinNetworkStatusInputSchema = {} as const;
 const mempoolStatusInputSchema = {} as const;
-const feeEstimatesInputSchema = {} as const;
+const feeEstimatesInputSchema = {
+  network: z.enum(BITCOIN_NETWORK_VALUES).optional(),
+} as const;
 const recentBlocksInputSchema = {
   count: z.coerce.number().int().min(1).catch(10)
     .transform(count => Math.min(count, MAX_RECENT_BLOCKS_COUNT))
@@ -229,8 +232,8 @@ export const feeEstimatesTool: AssistantReadToolDefinition<typeof feeEstimatesIn
     description: 'Requires an authenticated Sanctuary session or MCP client profile.',
   },
   budgets: publicBudget,
-  async execute(_input, context) {
-    const fees = await getCachedFeeEstimates();
+  async execute(input, context) {
+    const fees = await getCachedFeeEstimates(input.network);
     return createToolEnvelope({
       tool: feeEstimatesTool,
       context,

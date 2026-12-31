@@ -670,6 +670,7 @@ function makeEndpoint(overrides: Partial<WebhookEndpoint> = {}): WebhookEndpoint
     name: 'Endpoint',
     enabled: true,
     url: 'https://example.com/webhook',
+    identityVersion: 1,
     eventTypes: ['wallet.transaction.received'],
     filters: null,
     payloadProfile: GENERIC_WEBHOOK_PROFILE,

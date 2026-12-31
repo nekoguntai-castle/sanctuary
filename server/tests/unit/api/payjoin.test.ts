@@ -126,11 +126,18 @@ vi.mock('../../../src/repositories/transactionSigningIntentRepository', async (i
   const actual = await importOriginal<typeof import('../../../src/repositories/transactionSigningIntentRepository')>();
   const findById = vi.fn();
   const restorePayjoinOriginal = vi.fn();
+  const markPayjoinDisclosed = vi.fn().mockResolvedValue(undefined);
   return {
     ...actual,
     findById,
     restorePayjoinOriginal,
-    transactionSigningIntentRepository: { ...actual.transactionSigningIntentRepository, findById, restorePayjoinOriginal },
+    markPayjoinDisclosed,
+    transactionSigningIntentRepository: {
+      ...actual.transactionSigningIntentRepository,
+      findById,
+      restorePayjoinOriginal,
+      markPayjoinDisclosed,
+    },
   };
 });
 vi.mock('../../../src/services/bitcoin/signingIntent/canonical', () => ({
@@ -1295,6 +1302,27 @@ describe('Payjoin API Routes', () => {
         error: 'InvalidInput',
         message: 'Payjoin requires a current signing intent',
       });
+    });
+
+    it('fails before posting to the receiver when durable payjoin disclosure reports a conflict or bound draft', async () => {
+      const markDisclosed = vi.mocked(transactionSigningIntentRepository.markPayjoinDisclosed);
+
+      markDisclosed.mockRejectedValueOnce(new Error('SIGNING_INTENT_SUPERSESSION_CONFLICT'));
+      const conflictRes = await submitPayjoinAttempt(app);
+      expect(conflictRes.status).toBe(409);
+      expect(conflictRes.body).toMatchObject({ details: { reason: 'payjoin_broadcast_in_progress' } });
+      expect(mockAttemptPayjoinSend).not.toHaveBeenCalled();
+
+      markDisclosed.mockRejectedValueOnce(new Error('SIGNING_INTENT_SUPERSESSION_DRAFT_BOUND'));
+      const draftRes = await submitPayjoinAttempt(app);
+      expect(draftRes.status).toBe(409);
+      expect(draftRes.body).toMatchObject({ details: { reason: 'draft_bound_intent' } });
+      expect(mockAttemptPayjoinSend).not.toHaveBeenCalled();
+
+      markDisclosed.mockRejectedValueOnce(new Error('database offline'));
+      const unexpectedRes = await submitPayjoinAttempt(app);
+      expect(unexpectedRes.status).toBe(500);
+      expect(mockAttemptPayjoinSend).not.toHaveBeenCalled();
     });
 
     it('should return failure response when Payjoin fails', async () => {

@@ -148,6 +148,12 @@ export async function createEndpoint(
 }
 
 /**
+ * Structured retirement reason stored on WebhookDelivery.retiredReason.
+ */
+export const WEBHOOK_DELIVERY_RETIRED_ENDPOINT_CHANGED = 'endpoint_identity_changed';
+export const WEBHOOK_DELIVERY_RETIRED_BACKUP_RESTORE = 'backup_restore';
+
+/**
  * Reason recorded on deliveries retired because their endpoint was repointed.
  */
 export const DELIVERY_ENDPOINT_CHANGED_REASON =
@@ -172,25 +178,20 @@ export async function updateEndpoint(
 
     const existing = await tx.webhookEndpoint.findUniqueOrThrow({ where: { id: endpointId } });
     const retirePending = shouldRetirePendingDeliveries?.(existing) ?? false;
-    const updated = await updateEndpointRow(tx, endpointId, buildUpdate(existing));
+    const updated = await updateEndpointRow(tx, endpointId, buildUpdate(existing), retirePending);
 
     if (retirePending) {
       // A delivery records an event that already happened. Sending it to a
       // destination the operator has since repointed — or signing it with a
       // secret they have since rotated — delivers that event somewhere it was
-      // never enqueued for. Retire the outstanding ones in the same
-      // transaction as the change, so no window exists where the new
-      // destination is live and old deliveries are still claimable.
-      // Retire pending, failed, and pre-rotation dead deliveries in the same
-      // transaction so neither automatic claims nor manual replays can send
-      // those payloads under the new destination or signing secret.
-      // Already-delivered rows are NOT retired, which leaves one known gap
-      // (see isReplayRefused): after a secret-only rotation a delivered row
-      // can still be replayed manually and is signed with the current secret.
+      // never enqueued for. Incrementing identityVersion also invalidates
+      // manual replay of historical delivered rows without mutating their
+      // status, while retiring pending/failed/dead rows in the same transaction.
       await tx.webhookDelivery.updateMany({
         where: { endpointId, status: { in: ['pending', 'failed', 'dead'] } },
         data: {
           status: 'dead',
+          retiredReason: WEBHOOK_DELIVERY_RETIRED_ENDPOINT_CHANGED,
           nextAttemptAt: null,
           attemptLeaseToken: null,
           attemptLeaseExpiresAt: null,
@@ -207,6 +208,7 @@ function updateEndpointRow(
   tx: PrismaTxClient,
   endpointId: string,
   input: UpdateWebhookEndpointInput,
+  incrementIdentityVersion: boolean,
 ): Promise<WebhookEndpoint> {
   return tx.webhookEndpoint.update({
     where: { id: endpointId },
@@ -214,6 +216,7 @@ function updateEndpointRow(
       ...(input.name !== undefined ? { name: input.name } : {}),
       ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
       ...(input.url !== undefined ? { url: input.url } : {}),
+      ...(incrementIdentityVersion ? { identityVersion: { increment: 1 } } : {}),
       ...(input.eventTypes !== undefined ? { eventTypes: input.eventTypes } : {}),
       ...(input.filters !== undefined ? { filters: toNullableJsonValue(input.filters) } : {}),
       ...(input.payloadProfile !== undefined ? { payloadProfile: input.payloadProfile } : {}),
@@ -327,6 +330,7 @@ export async function createDelivery(
         eventType: input.eventType,
         payloadProfile: input.payloadProfile,
         targetUrl: input.targetUrl,
+        endpointIdentityVersion: endpoint.identityVersion,
         eventPayload: input.eventPayload,
         requestBody: input.requestBody ?? undefined,
         requestBodyHash: input.requestBodyHash ?? null,
@@ -403,25 +407,22 @@ export interface MarkDeliveryPendingForReplayResult {
 interface ReplayStateRow {
   endpointUrl: string;
   endpointEnabled?: boolean;
+  endpointIdentityVersionCurrent: number;
   targetUrl: string;
-  status: string;
-  lastError: string | null;
+  endpointIdentityVersion: number;
+  retiredReason: string | null;
 }
 
 /**
  * A delivery records an event for one destination and signing identity. It is
- * not replayable once an endpoint change retired it, or when it was recorded
- * for a URL the endpoint no longer points at.
- *
- * Known gap: the URL is snapshotted per delivery (`targetUrl`) but the signing
- * secret is not, and `updateEndpoint` retires only pending/failed/dead rows.
- * A `delivered` row therefore stays replayable after a secret-only rotation,
- * and the send path signs it with the endpoint's current secret. Closing it
- * needs a per-endpoint identity-change marker (a column) or rewriting
- * delivered history to `dead`; neither is done here.
+ * not replayable once an endpoint change retired it, when its snapshotted
+ * endpointIdentityVersion no longer matches the endpoint's current version
+ * (including after a secret-only rotation on previously delivered rows), or
+ * when it was recorded for a URL the endpoint no longer points at.
  */
 function isReplayRefused(row: ReplayStateRow): boolean {
-  if (row.status === 'dead' && row.lastError === DELIVERY_ENDPOINT_CHANGED_REASON) return true;
+  if (row.retiredReason === WEBHOOK_DELIVERY_RETIRED_ENDPOINT_CHANGED) return true;
+  if (row.endpointIdentityVersion !== row.endpointIdentityVersionCurrent) return true;
   return row.targetUrl !== row.endpointUrl;
 }
 
@@ -449,7 +450,13 @@ export async function markDeliveryPendingForReplay(
     if (lockedRows.length === 0) return { count: 0, delivery: null };
 
     const [replayState] = await tx.$queryRaw<ReplayStateRow[]>(Prisma.sql`
-      SELECT e."url" AS "endpointUrl", e."enabled" AS "endpointEnabled", d."targetUrl", d."status", d."lastError"
+      SELECT
+        e."url" AS "endpointUrl",
+        e."enabled" AS "endpointEnabled",
+        e."identityVersion" AS "endpointIdentityVersionCurrent",
+        d."targetUrl",
+        d."endpointIdentityVersion",
+        d."retiredReason"
       FROM "webhook_endpoints" e
       JOIN "webhook_deliveries" d ON d."endpointId" = e."id"
       WHERE d."id" = ${deliveryId}
@@ -468,11 +475,12 @@ export async function markDeliveryPendingForReplay(
         id: deliveryId,
         OR: [
           { attemptLeaseToken: null },
-          { attemptLeaseExpiresAt: { lt: now } },
+          { attemptLeaseExpiresAt: { lte: now } },
         ],
       },
       data: {
         status: 'pending',
+        retiredReason: null,
         attemptCount: 0,
         nextAttemptAt: now,
         attemptLeaseToken: null,
@@ -634,6 +642,8 @@ function toNullableJsonValue(value: Prisma.InputJsonValue | null | undefined) {
 }
 
 export const webhookRepository = {
+  WEBHOOK_DELIVERY_RETIRED_ENDPOINT_CHANGED,
+  WEBHOOK_DELIVERY_RETIRED_BACKUP_RESTORE,
   DELIVERY_ENDPOINT_CHANGED_REASON,
   listEndpoints,
   findEndpointForWallet,

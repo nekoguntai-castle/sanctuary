@@ -287,17 +287,20 @@ describeWithDb('Payjoin broadcast persistence integration', () => {
     expect(mocks.notify).not.toHaveBeenCalled();
 
     // Once it expires the holder is presumed dead: one failure, then a retry in the same pass.
-    await prisma.broadcastNotification.updateMany({ where: { transaction: key }, data: { availableAt: new Date(0) } });
+    await prisma.broadcastNotification.updateMany({ where: { transaction: key }, data: { leaseExpiresAt: new Date(0) } });
     mocks.notify.mockResolvedValueOnce(false);
     await expect(drainBroadcastAlerts()).resolves.toEqual({ due: 1, exhausted: 0 });
-    expect(await row()).toMatchObject({ failures: 2, leaseToken: null });
+    expect(await row()).toMatchObject({ state: 'backed_off', failures: 2, leaseToken: null, leaseExpiresAt: null });
 
     // A holder that dies on its last allowed attempt leaves the row exhausted, not due.
     await prisma.broadcastNotification.updateMany({
-      where: { transaction: key }, data: { availableAt: new Date(0), leaseToken: 'dead-worker', failures: 11 },
+      where: { transaction: key },
+      data: { state: 'leased', leaseExpiresAt: new Date(0), leaseToken: 'dead-worker', failures: 11 },
     });
     await expect(drainBroadcastAlerts()).resolves.toEqual({ due: 0, exhausted: 1 });
-    expect(await row()).toMatchObject({ failures: 12, leaseToken: null, availableAt: null });
+    expect(await row()).toMatchObject({
+      state: 'exhausted', failures: 12, leaseToken: null, leaseExpiresAt: null, availableAt: null,
+    });
     expect(mocks.notify).toHaveBeenCalledOnce();
   });
 
@@ -309,17 +312,15 @@ describeWithDb('Payjoin broadcast persistence integration', () => {
     expect(abandoned).toMatchObject({ amount: 58_000n, feeSats: 2_000n });
     await deliverBroadcastAlert(key);
     expect(mocks.notify).not.toHaveBeenCalled();
-    await prisma.broadcastNotification.updateMany({ where: { transaction: key }, data: { availableAt: new Date(0) } });
+    await prisma.broadcastNotification.updateMany({ where: { transaction: key }, data: { leaseExpiresAt: new Date(0) } });
     mocks.notify.mockResolvedValueOnce(false);
     await Promise.all([drainBroadcastAlerts(), deliverBroadcastAlert(key)]);
     expect(mocks.notify).toHaveBeenCalledOnce();
-    // The race has two valid orders. If the drain releases the expired lease
-    // first, the abandoned holder counts as a failure before the failed
-    // handoff (2). If the direct delivery claims first, the drain finds no
-    // expired lease and only the failed handoff counts (1).
+    // Claim requires state in [due, backed_off] and leaseToken null, so an expired lease
+    // always passes through releaseExpiredBroadcastLeases (counting the abandoned holder as a failure).
     await expect(settleBroadcastAlert(abandoned!.transactionId, abandoned!.leaseToken, 0, true)).resolves.toBe(false);
     expect(await prisma.broadcastNotification.findFirst({ where: { transaction: key } }))
-      .toMatchObject({ failures: expect.toBeOneOf([1, 2]), leaseToken: null });
+      .toMatchObject({ state: 'backed_off', failures: 2, leaseToken: null, leaseExpiresAt: null });
     await drainBroadcastAlerts();
     expect(mocks.notify).toHaveBeenCalledOnce();
     await prisma.broadcastNotification.updateMany({ where: { transaction: key }, data: { availableAt: new Date(0) } });

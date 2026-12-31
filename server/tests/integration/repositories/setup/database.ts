@@ -110,6 +110,7 @@ export async function cleanupTestData(): Promise<void> {
 
     client.emailVerificationToken.deleteMany(),
     client.refreshToken.deleteMany(),
+    client.consumedTotpStep.deleteMany(),
     client.revokedToken.deleteMany(),
     client.pushDevice.deleteMany(),
     client.ownershipTransfer.deleteMany(),

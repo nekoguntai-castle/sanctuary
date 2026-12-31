@@ -90,19 +90,16 @@ describe('P5 canonical domain predicates and parity invariants', () => {
     );
   });
 
-  it('excludes totp-step-consumed rows from revoked JWT count and bulk clear', async () => {
+  it('keeps revoked JWT counts and bulk clears decoupled from consumed TOTP steps', async () => {
     mockPrismaClient.revokedToken.count.mockResolvedValue(2);
     mockPrismaClient.revokedToken.deleteMany.mockResolvedValue({ count: 2 });
 
     await expect(sessionRepository.countRevokedTokens()).resolves.toBe(2);
-    expect(mockPrismaClient.revokedToken.count).toHaveBeenCalledWith({
-      where: { OR: [{ reason: null }, { reason: { not: 'totp-step-consumed' } }] },
-    });
+    expect(mockPrismaClient.revokedToken.count).toHaveBeenCalledWith();
 
     await sessionRepository.deleteAllRevokedTokens();
-    expect(mockPrismaClient.revokedToken.deleteMany).toHaveBeenCalledWith({
-      where: { OR: [{ reason: null }, { reason: { not: 'totp-step-consumed' } }] },
-    });
+    expect(mockPrismaClient.revokedToken.deleteMany).toHaveBeenCalledWith();
+    expect(mockPrismaClient.consumedTotpStep.deleteMany).not.toHaveBeenCalled();
   });
 
   it('checks actual false caps in hasAnyOwnerRestriction and aligns mobilePermissionRepository.create defaults', async () => {

@@ -144,6 +144,7 @@ export interface SigningIntentEnvelope extends SigningIntentHandle {
   unsignedPsbtSha256: string;
   source: SigningIntentSource;
   expiresAt: Date;
+  payjoinDisclosedAt?: Date | null;
   broadcastReplay?: {
     state: 'accepted' | 'complete';
     txid: string;

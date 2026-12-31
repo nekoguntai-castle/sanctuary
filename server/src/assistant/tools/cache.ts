@@ -1,15 +1,18 @@
 import { assistantReadRepository } from '../../repositories';
+import { normalizeLegacyBitcoinNetwork } from '../../services/bitcoin/networks';
 
 function isStale(createdAt: Date, maxAgeMs: number): boolean {
   return Date.now() - createdAt.getTime() > maxAgeMs;
 }
 
-export async function getCachedFeeEstimates() {
-  const estimate = await assistantReadRepository.getLatestFeeEstimate();
+export async function getCachedFeeEstimates(network = 'mainnet') {
+  const normalizedNetwork = normalizeLegacyBitcoinNetwork(network, 'mainnet');
+  const estimate = await assistantReadRepository.getLatestFeeEstimate(normalizedNetwork);
 
   if (!estimate) {
     return {
       available: false,
+      network: normalizedNetwork,
       fastest: null,
       halfHour: null,
       hour: null,
@@ -21,6 +24,7 @@ export async function getCachedFeeEstimates() {
 
   return {
     available: true,
+    network: normalizedNetwork,
     fastest: estimate.fastest,
     halfHour: estimate.halfHour,
     hour: estimate.hour,

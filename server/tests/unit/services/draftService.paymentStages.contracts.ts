@@ -17,19 +17,21 @@ export function registerPaymentStageTests(mockDraft: { id: string; walletId: str
     const rows = ['a', 'b', 'c', 'd', 'e', 'f', null].map(signingIntentId => ({ ...mockDraft, signingIntentId }));
     (draftRepository.findByWalletId as Mock).mockResolvedValue(rows);
     const intents = [
-      { id: 'a', broadcastState: 'claimed' },
-      { id: 'b', broadcastState: 'unknown', broadcastAttemptCount: 60 },
-      { id: 'c', broadcastState: 'accepted' },
-      { id: 'd', broadcastState: 'complete', broadcastTxid: 'first' },
-      { id: 'e', broadcastState: 'complete', broadcastTxid: 'second' },
-      { id: 'f', broadcastState: 'complete', broadcastTxid: null },
+      { id: 'a', broadcastState: 'claimed', broadcastHoldReason: null },
+      { id: 'b', broadcastState: 'unknown', broadcastHoldReason: 'stalled', broadcastAttemptCount: 60 },
+      { id: 'c', broadcastState: 'accepted', broadcastHoldReason: null },
+      { id: 'd', broadcastState: 'complete', broadcastHoldReason: null, broadcastTxid: 'first' },
+      { id: 'e', broadcastState: 'complete', broadcastHoldReason: null, broadcastTxid: 'second' },
+      { id: 'f', broadcastState: 'complete', broadcastHoldReason: null, broadcastTxid: null },
     ];
     (prisma.transactionSigningIntent.findMany as Mock).mockResolvedValueOnce(intents);
     (prisma.transaction.findMany as Mock).mockResolvedValueOnce([{ txid: 'first' }]);
     const result = await getDraftsForWallet(walletId);
     expect(prisma.transactionSigningIntent.findMany).toHaveBeenCalledExactlyOnceWith({
       where: { walletId, id: { in: ['a', 'b', 'c', 'd', 'e', 'f'] }, broadcastState: { not: 'ready' } },
-      select: { id: true, broadcastState: true, broadcastAttemptCount: true, broadcastTxid: true },
+      select: {
+        id: true, broadcastState: true, broadcastHoldReason: true, broadcastAttemptCount: true, broadcastTxid: true,
+      },
     });
     expect(prisma.transaction.findMany).toHaveBeenCalledExactlyOnceWith({
       where: { walletId, txid: { in: ['first', 'second'] }, confirmations: { gt: 0 } },

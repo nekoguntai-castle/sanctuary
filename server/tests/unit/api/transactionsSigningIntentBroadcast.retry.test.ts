@@ -177,8 +177,10 @@ const unknownAttempt = (): Row => ({
   id: 'intent-1',
   snapshotDigest: 'a'.repeat(64),
   supersededById: null,
+  payjoinParkedAt: null,
   consumedAt: null,
   broadcastState: 'unknown',
+  broadcastHoldReason: null,
   broadcastTxid: artifact.txid,
   broadcastRawTx: artifact.rawTx,
   broadcastMetadata: {

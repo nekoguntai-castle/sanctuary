@@ -16,6 +16,9 @@ const { mockPrisma, mockCache, mockLogger, mockDisconnectToken, mockDisconnectUs
       deleteMany: vi.fn(),
       count: vi.fn(),
     },
+    consumedTotpStep: {
+      deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+    },
     refreshToken: {
       findMany: vi.fn(),
       deleteMany: vi.fn(),
@@ -341,6 +344,7 @@ describe('Token Revocation Service', () => {
     it('should execute periodic cleanup and delete expired records', async () => {
       vi.useFakeTimers();
       mockPrisma.revokedToken.deleteMany.mockResolvedValue({ count: 2 });
+      mockPrisma.consumedTotpStep.deleteMany.mockResolvedValue({ count: 3 });
 
       initializeRevocationService();
       await vi.advanceTimersByTimeAsync(5 * 60 * 1000 + 1);
@@ -352,11 +356,37 @@ describe('Token Revocation Service', () => {
           },
         },
       });
+      expect(mockPrisma.consumedTotpStep.deleteMany).toHaveBeenCalledWith({
+        where: {
+          expiresAt: {
+            lt: expect.any(Date),
+          },
+        },
+      });
+      expect(mockLogger.debug).toHaveBeenCalledWith('Cleaned up expired revocation entries', {
+        count: 2,
+        consumedTotpSteps: 3,
+      });
+    });
+
+    it('should log cleanup when only consumed TOTP steps were deleted', async () => {
+      vi.useFakeTimers();
+      mockPrisma.revokedToken.deleteMany.mockResolvedValue({ count: 0 });
+      mockPrisma.consumedTotpStep.deleteMany.mockResolvedValue({ count: 1 });
+
+      initializeRevocationService();
+      await vi.advanceTimersByTimeAsync(5 * 60 * 1000 + 1);
+
+      expect(mockLogger.debug).toHaveBeenCalledWith('Cleaned up expired revocation entries', {
+        count: 0,
+        consumedTotpSteps: 1,
+      });
     });
 
     it('should handle cleanup run with zero expired records', async () => {
       vi.useFakeTimers();
       mockPrisma.revokedToken.deleteMany.mockResolvedValue({ count: 0 });
+      mockPrisma.consumedTotpStep.deleteMany.mockResolvedValue({ count: 0 });
 
       initializeRevocationService();
       await vi.advanceTimersByTimeAsync(5 * 60 * 1000 + 1);

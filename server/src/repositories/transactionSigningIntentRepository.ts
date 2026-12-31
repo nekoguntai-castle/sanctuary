@@ -18,15 +18,13 @@ export interface CreateTransactionSigningIntentRecord {
 }
 
 /**
- * Node-answered re-broadcast attempts after which an intent is `stalled`.
- *
- * `stalled` is derived, not stored: `transaction_signing_intents_broadcast_state_check`
- * (migration 20260810180000) admits only ready/claimed/unknown/accepted/complete and
- * the migration set is frozen, so a stalled intent is an `unknown` one whose
- * `broadcastAttemptCount` has reached this cap. Attempts that never got a node
+ * Node-answered re-broadcast attempts after which an intent is marked held
+ * with `broadcastHoldReason = 'stalled'`. Attempts that never got a node
  * answer give their increment back, so only node-answered attempts count.
  */
 export const MAX_RECONCILE_ATTEMPTS = 60;
+
+export type BroadcastHoldReason = 'stalled' | 'withheld';
 
 export interface BroadcastClaimInput {
   id: string;
@@ -84,6 +82,7 @@ const persistSigningIntentRow = async (
       snapshotDigest: data.snapshotDigest,
       unsignedPsbtBase64: data.unsignedPsbtBase64,
       unsignedPsbtSha256: data.unsignedPsbtSha256,
+      parentIntentId: data.supersedesIntentId ?? null,
       expiresAt: data.expiresAt,
     },
   });
@@ -132,16 +131,64 @@ export const findById = (
 ): Promise<TransactionSigningIntent | null> =>
   (client ?? prisma).transactionSigningIntent.findUnique({ where: { id } });
 
-/** The payjoin replacement whose supersession link points at an intent, if any. */
+/** The payjoin replacement minted from an original intent, if any (active or parked). */
 export const findPayjoinReplacementFor = (
   walletId: string,
   intentId: string,
   client?: SigningIntentDraftLockDbClient,
 ) =>
   (client ?? prisma).transactionSigningIntent.findFirst({
-    where: { walletId, supersededById: intentId, source: 'payjoin' },
+    where: { walletId, parentIntentId: intentId, source: 'payjoin' },
     select: { id: true },
   });
+
+/** Whether a non-payjoin intent has already been disclosed to a payjoin receiver. */
+export const isPayjoinDisclosed = async (
+  intentId: string,
+  walletId: string,
+  client?: SigningIntentDraftLockDbClient,
+): Promise<boolean> => {
+  const disclosed = await (client ?? prisma).transactionSigningIntent.findFirst({
+    where: { id: intentId, walletId, payjoinDisclosedAt: { not: null } },
+    select: { id: true },
+  });
+  return disclosed !== null;
+};
+
+/**
+ * Durably record that a signed original is about to be posted to a payjoin
+ * receiver. Serializes against concurrent `lockDraftableIntent` via the same
+ * intent row lock and re-reads bound drafts after locking (C-D9), so a draft
+ * cannot be bound during the receiver HTTP round-trip.
+ */
+export const markPayjoinDisclosed = async (
+  intentId: string,
+  walletId: string,
+  digest: string,
+  now = new Date(),
+): Promise<void> => prisma.$transaction(async tx => {
+  const updated = await tx.transactionSigningIntent.updateMany({
+    where: {
+      id: intentId,
+      walletId,
+      snapshotDigest: digest,
+      supersededById: null,
+      payjoinParkedAt: null,
+      consumedAt: null,
+      broadcastState: 'ready',
+      source: { not: 'payjoin' },
+    },
+    data: { payjoinDisclosedAt: now },
+  });
+  if (updated.count !== 1) {
+    throw new Error(SIGNING_INTENT_SUPERSESSION_CONFLICT);
+  }
+  const boundDraft = await tx.draftTransaction.findFirst({
+    where: { walletId, signingIntentId: intentId },
+    select: { id: true },
+  });
+  if (boundDraft) throw new Error(SIGNING_INTENT_SUPERSESSION_DRAFT_BOUND);
+});
 
 /** The transaction client lockDraftableIntent locks through (the draft insert's own). */
 export type SigningIntentDraftLockDbClient = Pick<typeof prisma, 'transactionSigningIntent'>;
@@ -151,13 +198,12 @@ const BROADCAST_NOT_STARTED = { consumedAt: null, broadcastState: 'ready' } as c
 
 /**
  * Row-lock an intent a draft is about to bind, inside the transaction that
- * inserts the draft. Matches only a current (not superseded), non-payjoin
- * intent of the wallet whose broadcast has not started; the self-assignment of
- * supersededById is a no-op write that takes the row lock `create` takes when
- * it supersedes the intent and claimBroadcast takes when it claims it, so the
- * writers serialize (C-D9). Also re-checks under the row lock that no parked
- * payjoin replacement points at this intent (closing the restorePayjoinOriginal
- * -> createDraft TOCTOU). Returns false when nothing matched or a payjoin
+ * inserts the draft. Matches only a current (not superseded, not parked, not
+ * payjoin-disclosed), non-payjoin intent of the wallet whose broadcast has not
+ * started; the self-assignment of supersededById takes the row lock `create`,
+ * `markPayjoinDisclosed`, and `claimBroadcast` take, so writers serialize
+ * (C-D9). Also re-checks under the row lock that no payjoin replacement was
+ * minted from this intent. Returns false when nothing matched or a payjoin
  * replacement exists.
  */
 export const lockDraftableIntent = async (
@@ -170,6 +216,8 @@ export const lockDraftableIntent = async (
       id: intentId,
       walletId,
       supersededById: null,
+      payjoinDisclosedAt: null,
+      payjoinParkedAt: null,
       source: { not: 'payjoin' },
       ...BROADCAST_NOT_STARTED,
     },
@@ -207,16 +255,18 @@ export type PayjoinOriginalRestoreResult =
 
 /**
  * Make a signed original broadcastable again by parking its payjoin
- * replacement behind it (the replacement's supersededById points back at the
- * original). The replacement must still be an untouched `ready` row: a claimed,
- * unknown, accepted or consumed proposal is `in_flight`. claimBroadcast and the
- * park both condition on the replacement's `supersededById: null` and `ready`
- * state, so at most one of {proposal broadcast, original restoration} wins.
+ * replacement via `payjoinParkedAt` (keeping `supersededById` strictly forward
+ * and lineage in `parentIntentId`). The replacement must still be an untouched
+ * `ready` row: a claimed, unknown, accepted or consumed proposal is `in_flight`.
+ * `claimBroadcast` and the park both condition on `payjoinParkedAt: null` and
+ * `ready` state, so at most one of {proposal broadcast, original restoration}
+ * wins.
  */
 export const restorePayjoinOriginal = async (
   originalId: string,
   walletId: string,
   digest: string,
+  now = new Date(),
 ): Promise<PayjoinOriginalRestoreResult> => prisma.$transaction(async tx => {
   const original = await tx.transactionSigningIntent.findFirst({
     where: { id: originalId, walletId, snapshotDigest: digest, consumedAt: null },
@@ -236,19 +286,20 @@ export const restorePayjoinOriginal = async (
       walletId,
       source: 'payjoin',
       supersededById: null,
+      payjoinParkedAt: null,
       consumedAt: null,
       broadcastState: 'ready',
       broadcastTxid: null,
     },
-    data: { supersededById: originalId },
+    data: { payjoinParkedAt: now },
   });
   if (parked.count !== 1) {
     // A concurrent release that already parked the replacement is not a conflict.
     const current = await tx.transactionSigningIntent.findUnique({
       where: { id: replacementId },
-      select: { supersededById: true },
+      select: { payjoinParkedAt: true },
     });
-    return current?.supersededById === originalId ? 'not_superseded' : 'in_flight';
+    return current?.payjoinParkedAt ? 'not_superseded' : 'in_flight';
   }
   const restored = await tx.transactionSigningIntent.updateMany({
     where: { id: originalId, supersededById: replacementId, consumedAt: null },
@@ -271,12 +322,12 @@ const claimStateConditions = (
         ...sameArtifact,
         broadcastLeaseExpiresAt: { lte: input.now },
       },
-      { broadcastState: 'unknown', ...sameArtifact, broadcastAttemptCount: { lt: MAX_RECONCILE_ATTEMPTS } },
+      { broadcastState: 'unknown', ...sameArtifact, broadcastHoldReason: null },
     ],
   }]);
   if (input.allowStalled) {
     steps.push(['stalled', {
-      broadcastState: 'unknown', ...sameArtifact, broadcastAttemptCount: { gte: MAX_RECONCILE_ATTEMPTS },
+      broadcastState: 'unknown', ...sameArtifact, broadcastHoldReason: { not: null },
     }]);
   }
   return steps;
@@ -321,6 +372,7 @@ export const claimBroadcast = async (input: BroadcastClaimInput): Promise<Broadc
   prisma.$transaction(async tx => {
     const data = {
       broadcastState: 'claimed',
+      broadcastHoldReason: null,
       broadcastTxid: input.txid,
       broadcastRawTx: input.rawTx,
       broadcastMetadata: input.metadata,
@@ -336,6 +388,7 @@ export const claimBroadcast = async (input: BroadcastClaimInput): Promise<Broadc
           id: input.id,
           snapshotDigest: input.digest,
           supersededById: null,
+          payjoinParkedAt: null,
           consumedAt: null,
           ...condition,
         },
@@ -374,9 +427,10 @@ const transitionClaim = async (
   return result.count === 1;
 };
 
-/** Releases a claim to `unknown` (lease dropped, error recorded): the base of every uncertain outcome. */
+/** Releases a claim to `unknown` (lease dropped, hold cleared, error recorded). */
 const releaseToUnknown = (error: string): Prisma.TransactionSigningIntentUpdateManyMutationInput => ({
   broadcastState: 'unknown',
+  broadcastHoldReason: null,
   broadcastLeaseToken: null,
   broadcastLeaseExpiresAt: null,
   broadcastLastError: error,
@@ -394,22 +448,26 @@ export const markBroadcastUnknown = (
 });
 
 /**
- * Stop rebroadcasting: an `unknown` intent at the attempt cap (see
- * MAX_RECONCILE_ATTEMPTS). Raw transaction and txid are kept for lookups and a
- * user-initiated retry. The cap guard keeps "stalled" well defined: below it the
- * transition is refused and the lease simply expires.
+ * Stop rebroadcasting once an `unknown` intent reaches `MAX_RECONCILE_ATTEMPTS`.
+ * Raw transaction and txid are kept for lookups and a user-initiated retry.
+ * The cap guard keeps `stalled` well defined: below it the transition is refused
+ * and the lease simply expires.
  */
 export const markBroadcastStalled = (
   id: string,
   leaseToken: string,
   error: string,
 ): Promise<boolean> => transitionClaim(
-  id, leaseToken, releaseToUnknown(error), { broadcastAttemptCount: { gte: MAX_RECONCILE_ATTEMPTS } },
+  id,
+  leaseToken,
+  { ...releaseToUnknown(error), broadcastHoldReason: 'stalled' },
+  { broadcastAttemptCount: { gte: MAX_RECONCILE_ATTEMPTS } },
 );
 
 /**
- * Stop rebroadcasting below the attempt cap: the intent joins the stalled
- * (lookup-only) set by moving its attempt count to the cap. For a
+ * Stop rebroadcasting below the attempt cap without mutating
+ * `broadcastAttemptCount`: records `broadcastHoldReason = 'withheld'` so the
+ * intent joins the lookup-only set while preserving true attempt counts. For a
  * re-submission that must not happen at all (a CPFP child whose parent is
  * mined). A lookup that later finds the txid still accepts it, and a
  * user-initiated retry re-runs the broadcast route's pre-network checks.
@@ -420,7 +478,7 @@ export const markBroadcastWithheld = (
   error: string,
 ): Promise<boolean> => transitionClaim(id, leaseToken, {
   ...releaseToUnknown(error),
-  broadcastAttemptCount: MAX_RECONCILE_ATTEMPTS,
+  broadcastHoldReason: 'withheld',
 });
 
 export const releaseRejectedBroadcast = (
@@ -429,6 +487,7 @@ export const releaseRejectedBroadcast = (
   error: string,
 ): Promise<boolean> => transitionClaim(id, leaseToken, {
   broadcastState: 'ready',
+  broadcastHoldReason: null,
   broadcastTxid: null,
   broadcastRawTx: null,
   broadcastMetadata: Prisma.DbNull,
@@ -443,6 +502,7 @@ export const markBroadcastAccepted = (
   now = new Date(),
 ): Promise<boolean> => transitionClaim(id, leaseToken, {
   broadcastState: 'accepted',
+  broadcastHoldReason: null,
   broadcastLeaseToken: null,
   broadcastLeaseExpiresAt: null,
   broadcastAcceptedAt: now,
@@ -462,9 +522,9 @@ const STALLED_LOOKUP_INTERVAL_MS = 60 * 60 * 1000;
 
 const stalledLookupCutoff = (now: Date): Date => new Date(now.getTime() - STALLED_LOOKUP_INTERVAL_MS);
 
-const stalledWhere = { broadcastState: 'unknown', broadcastAttemptCount: { gte: MAX_RECONCILE_ATTEMPTS } } as const;
+const stalledWhere = { broadcastState: 'unknown', broadcastHoldReason: { not: null } } as const;
 
-/** Stalled intents whose last attempt/lookup is at least an hour old. */
+/** Stalled or withheld intents whose last attempt/lookup is at least an hour old. */
 export const listStalledBroadcastsForLookup = (now: Date, limit = 50) =>
   prisma.transactionSigningIntent.findMany({
     where: {
@@ -477,7 +537,7 @@ export const listStalledBroadcastsForLookup = (now: Date, limit = 50) =>
     take: limit,
   });
 
-/** Record a lookup on a stalled intent; false when another worker already did within the interval. */
+/** Record a lookup on a stalled/withheld intent; false when another worker already did within the interval. */
 export const claimStalledBroadcastLookup = async (id: string, now: Date): Promise<boolean> => {
   const result = await prisma.transactionSigningIntent.updateMany({
     where: { id, ...stalledWhere, broadcastLastAttemptAt: { lte: stalledLookupCutoff(now) } },
@@ -486,7 +546,7 @@ export const claimStalledBroadcastLookup = async (id: string, now: Date): Promis
   return result.count === 1;
 };
 
-/** Lease-free stalled -> accepted transition (same fields as markBroadcastAccepted). */
+/** Lease-free stalled/withheld -> accepted transition (same fields as markBroadcastAccepted). */
 export const markStalledBroadcastAccepted = async (
   id: string,
   txid: string,
@@ -496,6 +556,7 @@ export const markStalledBroadcastAccepted = async (
     where: { id, ...stalledWhere, broadcastTxid: txid },
     data: {
       broadcastState: 'accepted',
+      broadcastHoldReason: null,
       broadcastLeaseToken: null,
       broadcastLeaseExpiresAt: null,
       broadcastAcceptedAt: now,
@@ -512,7 +573,7 @@ export const listBroadcastsForReconciliation = (now: Date, limit = 50) =>
       broadcastRawTx: { not: null },
       broadcastMetadata: { not: Prisma.DbNull },
       OR: [
-        { broadcastState: 'unknown', broadcastAttemptCount: { lt: MAX_RECONCILE_ATTEMPTS } },
+        { broadcastState: 'unknown', broadcastHoldReason: null },
         { broadcastState: 'accepted' },
         { broadcastState: 'claimed', broadcastLeaseExpiresAt: { lte: now } },
       ],
@@ -544,8 +605,8 @@ export const listUnresolvedBroadcasts = (walletId: string, take: number, before?
       broadcastTxid: { not: null },
     },
     select: {
-      id: true, createdAt: true, broadcastTxid: true, broadcastState: true, broadcastAttemptCount: true,
-      broadcastLastAttemptAt: true, broadcastAcceptedAt: true,
+      id: true, createdAt: true, broadcastTxid: true, broadcastState: true, broadcastHoldReason: true,
+      broadcastAttemptCount: true, broadcastLastAttemptAt: true, broadcastAcceptedAt: true,
     },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     take,
@@ -555,7 +616,9 @@ export const listUnresolvedBroadcasts = (walletId: string, take: number, before?
 export async function readDraftBroadcasts(walletId: string, ids: string[]) {
   const intents = await prisma.transactionSigningIntent.findMany({
     where: { walletId, id: { in: ids }, broadcastState: { not: 'ready' } },
-    select: { id: true, broadcastState: true, broadcastAttemptCount: true, broadcastTxid: true },
+    select: {
+      id: true, broadcastState: true, broadcastHoldReason: true, broadcastAttemptCount: true, broadcastTxid: true,
+    },
   });
   const txids = intents.flatMap(intent =>
     intent.broadcastState === 'complete' && intent.broadcastTxid ? [intent.broadcastTxid] : []);
@@ -570,6 +633,8 @@ export const transactionSigningIntentRepository = {
   create,
   findById,
   findPayjoinReplacementFor,
+  isPayjoinDisclosed,
+  markPayjoinDisclosed,
   lockDraftableIntent,
   hasStartedBroadcast,
   restorePayjoinOriginal,

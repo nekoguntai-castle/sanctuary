@@ -5,6 +5,7 @@
  */
 
 import prisma from '../models/prisma';
+import { normalizeLegacyBitcoinNetwork } from '../constants/bitcoinNetworks';
 
 export interface InsertPriceDataInput {
   currency: string;
@@ -13,6 +14,7 @@ export interface InsertPriceDataInput {
 }
 
 export interface InsertFeeEstimateInput {
+  network?: string;
   fastest: number;
   halfHour: number;
   hour: number;
@@ -35,6 +37,7 @@ export async function insertPriceData(input: InsertPriceDataInput) {
 export async function insertFeeEstimate(input: InsertFeeEstimateInput) {
   return prisma.feeEstimate.create({
     data: {
+      network: normalizeLegacyBitcoinNetwork(input.network, 'mainnet'),
       fastest: input.fastest,
       halfHour: input.halfHour,
       hour: input.hour,

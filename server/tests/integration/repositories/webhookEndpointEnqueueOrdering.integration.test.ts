@@ -151,6 +151,24 @@ describeWithDatabase('webhook endpoint enqueue ordering', () => {
       });
     });
 
+    it('refuses a previously delivered row at the same URL after a secret-only rotation', async () => {
+      const { walletId, endpointId } = await createEndpointFixture(prisma);
+      walletIds.push(walletId);
+      endpointIds.push(endpointId);
+      const deliveryId = await createDeliveryFixture(prisma, endpointId, walletId, { status: 'delivered' });
+      await updateWalletWebhook(walletId, endpointId, { secret: 'rotated-secret-value' }, 'owner');
+
+      await expect(webhookRepository.markDeliveryPendingForReplay(deliveryId)).resolves.toEqual({
+        count: 0,
+        delivery: null,
+        refusal: 'endpoint_identity_changed',
+      });
+      await expect(readReplayState(prisma, deliveryId)).resolves.toEqual({
+        status: 'delivered',
+        lastError: null,
+      });
+    });
+
     it('refuses a row retired by a secret rotation at the same URL', async () => {
       const { walletId, endpointId } = await createEndpointFixture(prisma);
       walletIds.push(walletId);
@@ -218,7 +236,7 @@ describeWithDatabase('webhook endpoint enqueue ordering', () => {
       const replayed = await replayBehindHeldEndpoint(prisma, endpointId, deliveryId, async tx => {
         await tx.webhookEndpoint.update({
           where: { id: endpointId },
-          data: { secretEncrypted: 'stored-ciphertext-B' },
+          data: { secretEncrypted: 'stored-ciphertext-B', identityVersion: { increment: 1 } },
         });
         await retireOutstandingDeliveries(tx, endpointId);
       });
@@ -295,6 +313,7 @@ async function retireOutstandingDeliveries(tx: PrismaClient, endpointId: string)
     where: { endpointId, status: { in: ['pending', 'failed'] } },
     data: {
       status: 'dead',
+      retiredReason: webhookRepository.WEBHOOK_DELIVERY_RETIRED_ENDPOINT_CHANGED,
       nextAttemptAt: null,
       attemptLeaseToken: null,
       attemptLeaseExpiresAt: null,

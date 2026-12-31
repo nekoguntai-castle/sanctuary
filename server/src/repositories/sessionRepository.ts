@@ -289,22 +289,19 @@ export async function revokeJwt(
 }
 
 /**
- * Make a TOTP code single-use by recording its RFC 6238 time step as a
- * consumed one-time marker, reusing `revoked_tokens` rather than adding a
- * schema column (the release gate pins the migration tree's SHA-256, so this
- * phase cannot add a migration). The primary key (`jti`) is the atomic
- * one-time boundary: two concurrent submissions of the same code race to
- * insert the same `jti` and exactly one insert wins. Expires two time steps
- * out (60s past the step boundary), matching the ±1 step verification
- * tolerance, and is swept by the existing `cleanupExpiredRevokedTokens` sweep.
+ * Make a TOTP code single-use by recording its RFC 6238 time step in the
+ * dedicated `consumed_totp_steps` table. The composite primary key
+ * (`userId`, `timeStep`) is the atomic one-time boundary: two concurrent
+ * submissions of the same code race to insert the same key and exactly one
+ * insert wins. Expires two time steps out (60s past the step boundary),
+ * matching the ±1 step verification tolerance.
  */
 export async function consumeTotpStep(userId: string, timeStep: number): Promise<boolean> {
   try {
-    await prisma.revokedToken.create({
+    await prisma.consumedTotpStep.create({
       data: {
-        jti: `totp-step:${userId}:${timeStep}`,
         userId,
-        reason: 'totp-step-consumed',
+        timeStep,
         expiresAt: new Date((timeStep + 2) * 30 * 1000),
       },
     });
@@ -315,6 +312,18 @@ export async function consumeTotpStep(userId: string, timeStep: number): Promise
     }
     throw error;
   }
+}
+
+/**
+ * Clean up expired consumed TOTP replay-protection markers
+ */
+export async function cleanupExpiredConsumedTotpSteps(): Promise<number> {
+  const result = await prisma.consumedTotpStep.deleteMany({
+    where: {
+      expiresAt: { lt: new Date() },
+    },
+  });
+  return result.count;
 }
 
 /**
@@ -367,26 +376,18 @@ export async function findRevokedTokenByJti(
   });
 }
 
-const JWT_REVOCATION_ONLY_WHERE = {
-  OR: [{ reason: null }, { reason: { not: 'totp-step-consumed' } }],
-};
-
 /**
- * Count all revoked JWTs (excluding TOTP replay-protection markers).
+ * Count all revoked JWTs.
  */
 export async function countRevokedTokens(): Promise<number> {
-  return prisma.revokedToken.count({
-    where: JWT_REVOCATION_ONLY_WHERE,
-  });
+  return prisma.revokedToken.count();
 }
 
 /**
- * Delete all revoked JWTs (preserving active TOTP replay-protection markers).
+ * Delete all revoked JWTs.
  */
 export async function deleteAllRevokedTokens(): Promise<void> {
-  await prisma.revokedToken.deleteMany({
-    where: JWT_REVOCATION_ONLY_WHERE,
-  });
+  await prisma.revokedToken.deleteMany();
 }
 
 /**
@@ -458,6 +459,7 @@ export const sessionRepository = {
   isTokenRevoked,
   revokeJwt,
   consumeTotpStep,
+  cleanupExpiredConsumedTotpSteps,
   cleanupExpiredRevokedTokens,
   upsertRevokedToken,
   findRevokedTokenByJti,

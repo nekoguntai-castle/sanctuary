@@ -1,4 +1,5 @@
 import prisma from '../../models/prisma';
+import { normalizeLegacyBitcoinNetwork } from '../../constants/bitcoinNetworks';
 
 export async function checkDatabase(): Promise<boolean> {
   try {
@@ -9,8 +10,9 @@ export async function checkDatabase(): Promise<boolean> {
   }
 }
 
-export async function getLatestFeeEstimate() {
+export async function getLatestFeeEstimate(network = 'mainnet') {
   return prisma.feeEstimate.findFirst({
+    where: { network: normalizeLegacyBitcoinNetwork(network, 'mainnet') },
     orderBy: { createdAt: 'desc' },
   });
 }

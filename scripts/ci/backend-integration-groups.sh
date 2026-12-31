@@ -65,6 +65,7 @@ list_group_specs() {
         tests/integration/repositories/agentRepository.sumDraftAmounts.test.ts \
         tests/integration/repositories/auditLogRepository.test.ts \
         tests/integration/repositories/draftRepository.test.ts \
+        tests/integration/repositories/feeEstimateNetwork.integration.test.ts \
         tests/integration/repositories/labelRepository.test.ts \
         tests/integration/repositories/maintenanceStatementTimeout.test.ts \
         tests/integration/repositories/networkHeaderReconciliationLifecycle.test.ts \

@@ -30,6 +30,10 @@ vi.mock('../../../src/models/prisma', () => ({
       upsert: vi.fn(),
       deleteMany: vi.fn(),
     },
+    consumedTotpStep: {
+      create: vi.fn(),
+      deleteMany: vi.fn(),
+    },
     revokedRefreshSessionFamily: {
       findUnique: vi.fn(),
       upsert: vi.fn(),
@@ -623,30 +627,28 @@ describe('Session Repository', () => {
 
   describe('consumeTotpStep', () => {
     it('should insert a consumed-step marker and return true on first use', async () => {
-      (prisma.revokedToken.create as Mock).mockResolvedValue({
-        jti: 'totp-step:user-456:41152264',
+      (prisma.consumedTotpStep.create as Mock).mockResolvedValue({
         userId: 'user-456',
-        reason: 'totp-step-consumed',
+        timeStep: 41152264,
         expiresAt: new Date((41152264 + 2) * 30 * 1000),
-        revokedAt: new Date(),
+        consumedAt: new Date(),
       });
 
       const result = await sessionRepository.consumeTotpStep('user-456', 41152264);
 
       expect(result).toBe(true);
-      expect(prisma.revokedToken.create).toHaveBeenCalledWith({
+      expect(prisma.consumedTotpStep.create).toHaveBeenCalledWith({
         data: {
-          jti: 'totp-step:user-456:41152264',
           userId: 'user-456',
-          reason: 'totp-step-consumed',
+          timeStep: 41152264,
           expiresAt: new Date((41152264 + 2) * 30 * 1000),
         },
       });
     });
 
-    it('should return false (today: throws uncaught) when the step was already consumed', async () => {
-      (prisma.revokedToken.create as Mock).mockRejectedValue(
-        new Prisma.PrismaClientKnownRequestError('Unique constraint failed on the fields: (`jti`)', {
+    it('should return false when the step was already consumed', async () => {
+      (prisma.consumedTotpStep.create as Mock).mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('Unique constraint failed on the fields: (`userId`,`timeStep`)', {
           code: 'P2002',
           clientVersion: 'test',
         })
@@ -656,10 +658,25 @@ describe('Session Repository', () => {
     });
 
     it('should rethrow non-unique-constraint errors', async () => {
-      (prisma.revokedToken.create as Mock).mockRejectedValue(new Error('database unavailable'));
+      (prisma.consumedTotpStep.create as Mock).mockRejectedValue(new Error('database unavailable'));
 
       await expect(sessionRepository.consumeTotpStep('user-456', 41152264))
         .rejects.toThrow('database unavailable');
+    });
+  });
+
+  describe('cleanupExpiredConsumedTotpSteps', () => {
+    it('should clean up expired consumed TOTP steps', async () => {
+      (prisma.consumedTotpStep.deleteMany as Mock).mockResolvedValue({ count: 4 });
+
+      const count = await sessionRepository.cleanupExpiredConsumedTotpSteps();
+
+      expect(count).toBe(4);
+      expect(prisma.consumedTotpStep.deleteMany).toHaveBeenCalledWith({
+        where: {
+          expiresAt: { lt: expect.any(Date) },
+        },
+      });
     });
   });
 

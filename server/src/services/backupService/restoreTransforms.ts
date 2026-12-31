@@ -319,6 +319,7 @@ export function processWebhookDeliveryRecords(records: BackupRecord[]): BackupRe
     return {
       ...sanitizedRecord,
       status: 'dead',
+      retiredReason: 'backup_restore',
       nextAttemptAt: null,
       lastError: 'Delivery disabled after backup restore; replay manually after reviewing the endpoint.',
     };

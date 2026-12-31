@@ -47,6 +47,7 @@ describe('MCP cache and health helpers', () => {
 
     await expect(getCachedFeeEstimates()).resolves.toEqual({
       available: false,
+      network: 'mainnet',
       fastest: null,
       halfHour: null,
       hour: null,
@@ -54,6 +55,14 @@ describe('MCP cache and health helpers', () => {
       asOf: null,
       stale: true,
     });
+    expect(mocks.mcpReadRepository.getLatestFeeEstimate).toHaveBeenCalledWith('mainnet');
+
+    mocks.mcpReadRepository.getLatestFeeEstimate.mockResolvedValue(null);
+    await expect(getCachedFeeEstimates('testnet')).resolves.toMatchObject({
+      available: false,
+      network: 'testnet3',
+    });
+    expect(mocks.mcpReadRepository.getLatestFeeEstimate).toHaveBeenLastCalledWith('testnet3');
   });
 
   it('returns fee estimate freshness based on age', async () => {
@@ -66,6 +75,7 @@ describe('MCP cache and health helpers', () => {
 
     await expect(getCachedFeeEstimates()).resolves.toMatchObject({
       available: true,
+      network: 'mainnet',
       fastest: 8,
       stale: false,
     });

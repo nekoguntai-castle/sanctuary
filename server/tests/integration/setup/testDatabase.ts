@@ -121,6 +121,7 @@ export async function cleanupTestData(): Promise<void> {
 
   await prisma.emailVerificationToken.deleteMany();
   await prisma.refreshToken.deleteMany();
+  await prisma.consumedTotpStep.deleteMany();
   await prisma.revokedToken.deleteMany();
   await prisma.pushDevice.deleteMany();
   await prisma.ownershipTransfer.deleteMany();

@@ -158,10 +158,16 @@ export async function getRevokedTokenCount(): Promise<number> {
  */
 async function cleanupExpiredEntries(): Promise<void> {
   try {
-    const count = await sessionRepository.cleanupExpiredRevokedTokens();
+    const [revokedCount, totpCount] = await Promise.all([
+      sessionRepository.cleanupExpiredRevokedTokens(),
+      sessionRepository.cleanupExpiredConsumedTotpSteps(),
+    ]);
 
-    if (count > 0) {
-      log.debug('Cleaned up expired revocation entries', { count });
+    if (revokedCount > 0 || totpCount > 0) {
+      log.debug('Cleaned up expired revocation entries', {
+        count: revokedCount,
+        consumedTotpSteps: totpCount,
+      });
     }
   } catch (error) {
     log.error('Failed to cleanup expired tokens', { error: getErrorMessage(error) });

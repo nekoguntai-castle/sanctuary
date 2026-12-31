@@ -176,7 +176,7 @@ export function registerTwoFactorEnableContracts() {
 
     const { verifyTokenStep } = await import('../../../../src/services/twoFactorService');
     vi.mocked(verifyTokenStep).mockReturnValueOnce({ valid: true, timeStep: 41152264 });
-    mockPrismaClient.revokedToken.create.mockRejectedValueOnce(totpStepAlreadyConsumedError());
+    mockPrismaClient.consumedTotpStep.create.mockRejectedValueOnce(totpStepAlreadyConsumedError());
 
     const response = await request(app)
       .post('/api/v1/auth/2fa/enable')

@@ -43,6 +43,8 @@ import {
   markStalledBroadcastAccepted,
   deferAcceptedReconciliation,
   findPayjoinReplacementFor,
+  isPayjoinDisclosed,
+  markPayjoinDisclosed,
   lockDraftableIntent,
   hasStartedBroadcast,
   restorePayjoinOriginal,
@@ -75,8 +77,8 @@ describe('transactionSigningIntentRepository', () => {
         broadcastTxid: { not: null },
       },
       select: {
-        id: true, createdAt: true, broadcastTxid: true, broadcastState: true, broadcastAttemptCount: true,
-        broadcastLastAttemptAt: true, broadcastAcceptedAt: true,
+        id: true, createdAt: true, broadcastTxid: true, broadcastState: true, broadcastHoldReason: true,
+        broadcastAttemptCount: true, broadcastLastAttemptAt: true, broadcastAcceptedAt: true,
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: 21,
@@ -183,6 +185,7 @@ describe('transactionSigningIntentRepository', () => {
     id: 'intent-1',
     snapshotDigest: 'a'.repeat(64),
     supersededById: null,
+    payjoinParkedAt: null,
     consumedAt: null,
   };
   const sameArtifact = { broadcastTxid: 'c'.repeat(64), broadcastRawTx: '00' };
@@ -211,10 +214,10 @@ describe('transactionSigningIntentRepository', () => {
         ...guards,
         OR: [
           { broadcastState: 'claimed', ...sameArtifact, broadcastLeaseExpiresAt: { lte: input.now } },
-          { broadcastState: 'unknown', ...sameArtifact, broadcastAttemptCount: { lt: 60 } },
+          { broadcastState: 'unknown', ...sameArtifact, broadcastHoldReason: null },
         ],
       },
-      data: expect.objectContaining({ broadcastState: 'claimed' }),
+      data: expect.objectContaining({ broadcastState: 'claimed', broadcastHoldReason: null }),
     });
   });
 
@@ -243,8 +246,8 @@ describe('transactionSigningIntentRepository', () => {
       .resolves.toEqual({ status: 'claimed', record, priorState: 'stalled' });
     expect(mocks.updateMany).toHaveBeenCalledTimes(3);
     expect(mocks.updateMany).toHaveBeenNthCalledWith(3, {
-      where: { ...guards, broadcastState: 'unknown', ...sameArtifact, broadcastAttemptCount: { gte: 60 } },
-      data: expect.objectContaining({ broadcastState: 'claimed', broadcastLeaseToken: 'lease-1' }),
+      where: { ...guards, broadcastState: 'unknown', ...sameArtifact, broadcastHoldReason: { not: null } },
+      data: expect.objectContaining({ broadcastState: 'claimed', broadcastHoldReason: null, broadcastLeaseToken: 'lease-1' }),
     });
   });
 
@@ -393,8 +396,8 @@ describe('transactionSigningIntentRepository', () => {
         broadcastAttemptCount: { gte: 60 },
       },
       data: {
-        // stalled is derived: an unknown intent at the cap (the state CHECK forbids a new value)
         broadcastState: 'unknown',
+        broadcastHoldReason: 'stalled',
         broadcastLeaseToken: null,
         broadcastLeaseExpiresAt: null,
         broadcastLastError: 'node said no',
@@ -404,27 +407,27 @@ describe('transactionSigningIntentRepository', () => {
     await expect(markBroadcastStalled('intent-1', 'wrong', 'x')).resolves.toBe(false);
   });
 
-  it('withholds a claimed intent below the cap by moving it to the stalled (lookup-only) set', async () => {
+  it('withholds a claimed intent below the cap without overwriting broadcastAttemptCount', async () => {
     await expect(markBroadcastWithheld('intent-1', 'lease', 'CPFP parent confirmed; child withheld')).resolves.toBe(true);
     expect(mocks.updateMany).toHaveBeenLastCalledWith({
       where: { id: 'intent-1', broadcastState: 'claimed', broadcastLeaseToken: 'lease' },
       data: {
         broadcastState: 'unknown',
+        broadcastHoldReason: 'withheld',
         broadcastLeaseToken: null,
         broadcastLeaseExpiresAt: null,
         broadcastLastError: 'CPFP parent confirmed; child withheld',
-        broadcastAttemptCount: 60,
       },
     });
     mocks.updateMany.mockResolvedValueOnce({ count: 0 });
     await expect(markBroadcastWithheld('intent-1', 'wrong', 'x')).resolves.toBe(false);
   });
 
-  it('excludes capped unknown intents from the reconciliation list', async () => {
+  it('excludes held unknown intents from the reconciliation list', async () => {
     mocks.findMany.mockResolvedValue([]);
     await listBroadcastsForReconciliation(new Date('2030-01-01T00:00:00Z'));
     const where = mocks.findMany.mock.calls[0][0].where;
-    expect(where.OR).toContainEqual({ broadcastState: 'unknown', broadcastAttemptCount: { lt: 60 } });
+    expect(where.OR).toContainEqual({ broadcastState: 'unknown', broadcastHoldReason: null });
     expect(where.OR).toContainEqual({ broadcastState: 'accepted' });
   });
 
@@ -436,7 +439,7 @@ describe('transactionSigningIntentRepository', () => {
       take: 50,
       where: expect.objectContaining({
         broadcastState: 'unknown',
-        broadcastAttemptCount: { gte: 60 },
+        broadcastHoldReason: { not: null },
         broadcastLastAttemptAt: { lte: new Date('2030-01-01T11:00:00Z') },
       }),
     }));
@@ -451,7 +454,7 @@ describe('transactionSigningIntentRepository', () => {
       where: {
         id: 'intent-1',
         broadcastState: 'unknown',
-        broadcastAttemptCount: { gte: 60 },
+        broadcastHoldReason: { not: null },
         broadcastLastAttemptAt: { lte: new Date('2030-01-01T11:00:00Z') },
       },
       data: { broadcastLastAttemptAt: now },
@@ -465,10 +468,11 @@ describe('transactionSigningIntentRepository', () => {
     await expect(markStalledBroadcastAccepted('intent-1', 'c'.repeat(64), now)).resolves.toBe(true);
     expect(mocks.updateMany).toHaveBeenLastCalledWith({
       where: {
-        id: 'intent-1', broadcastState: 'unknown', broadcastAttemptCount: { gte: 60 }, broadcastTxid: 'c'.repeat(64),
+        id: 'intent-1', broadcastState: 'unknown', broadcastHoldReason: { not: null }, broadcastTxid: 'c'.repeat(64),
       },
       data: {
         broadcastState: 'accepted',
+        broadcastHoldReason: null,
         broadcastLeaseToken: null,
         broadcastLeaseExpiresAt: null,
         broadcastAcceptedAt: now,
@@ -503,6 +507,7 @@ describe('payjoin original restoration', () => {
     walletId: 'wallet-1',
     source: 'payjoin',
     supersededById: null,
+    payjoinParkedAt: null,
     consumedAt: null,
     broadcastState: 'ready',
     broadcastTxid: null,
@@ -517,7 +522,9 @@ describe('payjoin original restoration', () => {
         findUnique: mocks.findUnique,
         updateMany: mocks.updateMany,
       },
+      draftTransaction: { findFirst: mocks.findDraft },
     }));
+    mocks.findDraft.mockResolvedValue(null);
     mocks.findFirst.mockResolvedValue({ supersededById: 'replacement-1' });
     mocks.findUnique.mockResolvedValue(replacement);
     mocks.updateMany.mockResolvedValue({ count: 1 });
@@ -533,6 +540,8 @@ describe('payjoin original restoration', () => {
         id: 'original-1',
         walletId: 'wallet-1',
         supersededById: null,
+        payjoinDisclosedAt: null,
+        payjoinParkedAt: null,
         source: { not: 'payjoin' },
         consumedAt: null,
         broadcastState: 'ready',
@@ -540,20 +549,60 @@ describe('payjoin original restoration', () => {
       data: { supersededById: null },
     });
     expect(findFirst).toHaveBeenCalledWith({
-      where: { walletId: 'wallet-1', supersededById: 'original-1', source: 'payjoin' },
+      where: { walletId: 'wallet-1', parentIntentId: 'original-1', source: 'payjoin' },
       select: { id: true },
     });
     expect(mocks.updateMany).not.toHaveBeenCalled();
   });
 
-  it('refuses to lock a restored original that has a parked payjoin replacement under row lock (C-D9)', async () => {
+  it('refuses to lock a restored original that has a payjoin replacement under row lock (C-D9)', async () => {
     const findFirst = vi.fn().mockResolvedValueOnce({ id: 'replacement-1' });
     const tx = { transactionSigningIntent: { updateMany: vi.fn().mockResolvedValueOnce({ count: 1 }), findFirst } };
 
     await expect(lockDraftableIntent('original-1', 'wallet-1', tx as never)).resolves.toBe(false);
     expect(tx.transactionSigningIntent.updateMany).toHaveBeenCalledTimes(1);
     expect(findFirst).toHaveBeenCalledWith({
-      where: { walletId: 'wallet-1', supersededById: 'original-1', source: 'payjoin' },
+      where: { walletId: 'wallet-1', parentIntentId: 'original-1', source: 'payjoin' },
+      select: { id: true },
+    });
+  });
+
+  it('durably marks payjoin disclosure under row lock and checks bound drafts (C-D9)', async () => {
+    const now = new Date('2030-01-01T00:00:00Z');
+    await expect(markPayjoinDisclosed('original-1', 'wallet-1', digest, now)).resolves.toBeUndefined();
+    expect(mocks.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'original-1',
+        walletId: 'wallet-1',
+        snapshotDigest: digest,
+        supersededById: null,
+        payjoinParkedAt: null,
+        consumedAt: null,
+        broadcastState: 'ready',
+        source: { not: 'payjoin' },
+      },
+      data: { payjoinDisclosedAt: now },
+    });
+    expect(mocks.findDraft).toHaveBeenCalledWith({
+      where: { walletId: 'wallet-1', signingIntentId: 'original-1' },
+      select: { id: true },
+    });
+
+    mocks.updateMany.mockResolvedValueOnce({ count: 0 });
+    await expect(markPayjoinDisclosed('original-1', 'wallet-1', digest, now))
+      .rejects.toThrow(SIGNING_INTENT_SUPERSESSION_CONFLICT);
+
+    mocks.findDraft.mockResolvedValueOnce({ id: 'draft-1' });
+    await expect(markPayjoinDisclosed('original-1', 'wallet-1', digest, now))
+      .rejects.toThrow(SIGNING_INTENT_SUPERSESSION_DRAFT_BOUND);
+  });
+
+  it('reports whether an intent has been disclosed to a payjoin receiver', async () => {
+    mocks.findFirst.mockResolvedValueOnce({ id: 'original-1' }).mockResolvedValueOnce(null);
+    await expect(isPayjoinDisclosed('original-1', 'wallet-1')).resolves.toBe(true);
+    await expect(isPayjoinDisclosed('original-1', 'wallet-1')).resolves.toBe(false);
+    expect(mocks.findFirst).toHaveBeenCalledWith({
+      where: { id: 'original-1', walletId: 'wallet-1', payjoinDisclosedAt: { not: null } },
       select: { id: true },
     });
   });
@@ -581,18 +630,19 @@ describe('payjoin original restoration', () => {
     await expect(lockDraftableIntent('original-1', 'wallet-1', tx as never)).resolves.toBe(false);
   });
 
-  it('finds the payjoin replacement that supersedes an intent', async () => {
+  it('finds the payjoin replacement minted from an intent via parentIntentId', async () => {
     mocks.findFirst.mockResolvedValueOnce({ id: 'replacement-1' });
 
     await expect(findPayjoinReplacementFor('wallet-1', 'original-1')).resolves.toEqual({ id: 'replacement-1' });
     expect(mocks.findFirst).toHaveBeenCalledWith({
-      where: { walletId: 'wallet-1', supersededById: 'original-1', source: 'payjoin' },
+      where: { walletId: 'wallet-1', parentIntentId: 'original-1', source: 'payjoin' },
       select: { id: true },
     });
   });
 
-  it('parks the ready replacement behind the original and restores the original', async () => {
-    await expect(restorePayjoinOriginal('original-1', 'wallet-1', digest)).resolves.toBe('restored');
+  it('parks the ready replacement with payjoinParkedAt and restores the original without inverting supersededById', async () => {
+    const now = new Date('2030-01-01T00:00:00Z');
+    await expect(restorePayjoinOriginal('original-1', 'wallet-1', digest, now)).resolves.toBe('restored');
 
     expect(mocks.findFirst).toHaveBeenCalledWith({ where: originalWhere, select: { supersededById: true } });
     expect(mocks.findUnique).toHaveBeenCalledWith({
@@ -601,7 +651,7 @@ describe('payjoin original restoration', () => {
     });
     expect(mocks.updateMany).toHaveBeenNthCalledWith(1, {
       where: parkWhere,
-      data: { supersededById: 'original-1' },
+      data: { payjoinParkedAt: now },
     });
     expect(mocks.updateMany).toHaveBeenNthCalledWith(2, {
       where: { id: 'original-1', supersededById: 'replacement-1', consumedAt: null },
@@ -641,19 +691,21 @@ describe('payjoin original restoration', () => {
 
   it('reports a claimed, unknown, accepted or consumed replacement as in_flight', async () => {
     mocks.updateMany.mockResolvedValueOnce({ count: 0 });
-    mocks.findUnique.mockResolvedValueOnce(replacement).mockResolvedValueOnce({ supersededById: null });
+    mocks.findUnique.mockResolvedValueOnce(replacement).mockResolvedValueOnce({ payjoinParkedAt: null });
 
     await expect(restorePayjoinOriginal('original-1', 'wallet-1', digest)).resolves.toBe('in_flight');
     expect(mocks.findUnique).toHaveBeenLastCalledWith({
       where: { id: 'replacement-1' },
-      select: { supersededById: true },
+      select: { payjoinParkedAt: true },
     });
     expect(mocks.updateMany).toHaveBeenCalledOnce();
   });
 
   it('treats a replacement a concurrent release already parked as not_superseded', async () => {
     mocks.updateMany.mockResolvedValueOnce({ count: 0 });
-    mocks.findUnique.mockResolvedValueOnce(replacement).mockResolvedValueOnce({ supersededById: 'original-1' });
+    mocks.findUnique
+      .mockResolvedValueOnce(replacement)
+      .mockResolvedValueOnce({ payjoinParkedAt: new Date('2030-01-01T00:00:00Z') });
 
     await expect(restorePayjoinOriginal('original-1', 'wallet-1', digest)).resolves.toBe('not_superseded');
     expect(mocks.updateMany).toHaveBeenCalledOnce();

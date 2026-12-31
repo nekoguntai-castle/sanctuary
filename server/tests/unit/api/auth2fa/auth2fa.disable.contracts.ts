@@ -112,7 +112,7 @@ export function registerTwoFactorDisableContracts() {
 
     const { verifyTokenStep, verifyBackupCode } = await import('../../../../src/services/twoFactorService');
     vi.mocked(verifyTokenStep).mockReturnValueOnce({ valid: true, timeStep: 41152264 });
-    mockPrismaClient.revokedToken.create.mockRejectedValueOnce(totpStepAlreadyConsumedError());
+    mockPrismaClient.consumedTotpStep.create.mockRejectedValueOnce(totpStepAlreadyConsumedError());
     vi.mocked(verifyBackupCode).mockResolvedValueOnce({ valid: false, updatedCodesJson: null });
 
     const response = await request(app)
@@ -140,7 +140,7 @@ export function registerTwoFactorDisableContracts() {
 
     const { verifyTokenStep, verifyBackupCode } = await import('../../../../src/services/twoFactorService');
     vi.mocked(verifyTokenStep).mockReturnValueOnce({ valid: true, timeStep: 41152264 });
-    mockPrismaClient.revokedToken.create.mockRejectedValueOnce(totpStepAlreadyConsumedError());
+    mockPrismaClient.consumedTotpStep.create.mockRejectedValueOnce(totpStepAlreadyConsumedError());
     vi.mocked(verifyBackupCode).mockReset().mockResolvedValue({ valid: true, updatedCodesJson: '[]' });
 
     const response = await request(app)

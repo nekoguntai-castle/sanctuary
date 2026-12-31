@@ -381,10 +381,24 @@ export function registerMcpResources(server: McpServer): void {
     'sanctuary://fees',
     {
       title: 'Fee Estimates',
-      description: 'Most recent cached fee estimates; no network fetch is performed',
+      description: 'Most recent cached fee estimates for mainnet; no network fetch is performed',
       mimeType: 'application/json',
     },
     async (uri) => jsonResource(uri.href, { fees: await getCachedFeeEstimates() })
+  );
+
+  server.registerResource(
+    'fees-by-network',
+    new ResourceTemplate('sanctuary://fees/{network}', { list: undefined }),
+    {
+      title: 'Network Fee Estimates',
+      description: 'Most recent cached fee estimates for a Bitcoin network; no network fetch is performed',
+      mimeType: 'application/json',
+    },
+    async (uri, variables) => {
+      const network = getTemplateValue(variables, 'network') || 'mainnet';
+      return jsonResource(uri.href, { fees: await getCachedFeeEstimates(network) });
+    }
   );
 
   server.registerResource(

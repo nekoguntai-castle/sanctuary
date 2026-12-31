@@ -154,7 +154,9 @@ const assertStoredIntentScope = (record: StoredSigningIntent, handle: SigningInt
   if (record.snapshotVersion !== 1 && record.snapshotVersion !== SIGNING_INTENT_SNAPSHOT_VERSION) {
     throw invalidIntent('Signing intent version is unsupported');
   }
-  if (record.supersededById) throw invalidIntent('Signing intent has been superseded', 'stale_intent');
+  if (record.supersededById || record.payjoinParkedAt) {
+    throw invalidIntent('Signing intent has been superseded', 'stale_intent');
+  }
   if (!isBitcoinNetwork(record.network)) throw invalidIntent('Signing intent network is invalid', 'wrong_network');
 };
 
@@ -255,6 +257,7 @@ export const loadSigningIntent = async (
     unsignedPsbtSha256: record.unsignedPsbtSha256,
     source: parseSource(record.source),
     expiresAt: record.expiresAt,
+    ...(record.payjoinDisclosedAt ? { payjoinDisclosedAt: record.payjoinDisclosedAt } : {}),
     signingContext: signingContext.data,
     ...(broadcastReplay && { broadcastReplay }),
   };
@@ -270,16 +273,20 @@ export const findDraftBySigningIntent = (
 ) => draftSigningIntentRepository.findDraftByWalletAndSigningIntent(walletId, signingIntentId);
 
 /**
- * True when a payjoin proposal was minted from this intent and is now parked
- * behind it (after release-original restored the intent). Such an original
- * cannot be saved as a draft (C-D9).
+ * True when a payjoin proposal was minted from this intent (active or parked),
+ * or when this intent was already disclosed to a payjoin receiver. Such an
+ * original cannot be saved as a draft (C-D9).
  */
 export const hasPayjoinReplacement = async (
   walletId: string,
   intentId: string,
   client?: SigningIntentDraftLockDbClient,
-): Promise<boolean> => (
-  client
+): Promise<boolean> => {
+  const replacement = client
     ? await transactionSigningIntentRepository.findPayjoinReplacementFor(walletId, intentId, client)
-    : await transactionSigningIntentRepository.findPayjoinReplacementFor(walletId, intentId)
-) !== null;
+    : await transactionSigningIntentRepository.findPayjoinReplacementFor(walletId, intentId);
+  if (replacement !== null) return true;
+  return client
+    ? await transactionSigningIntentRepository.isPayjoinDisclosed(intentId, walletId, client)
+    : await transactionSigningIntentRepository.isPayjoinDisclosed(intentId, walletId);
+};

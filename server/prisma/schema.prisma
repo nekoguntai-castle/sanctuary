@@ -47,6 +47,7 @@ model User {
   draftTransactions DraftTransaction[]
   refreshTokens     RefreshToken[]
   revokedTokens     RevokedToken[]
+  consumedTotpSteps ConsumedTotpStep[]
   mcpApiKeys        McpApiKey[]
   walletAgents      WalletAgent[]
 
@@ -624,16 +625,19 @@ model Transaction {
 // Only newly posted local broadcasts create these rows. Acknowledgement
 // deletes the row. Never restore historical notifications from a backup.
 model BroadcastNotification {
-  transactionId String @id
-  type        String
-  amount      BigInt
-  feeSats     BigInt?
-  availableAt DateTime? @default(now()) // Null means handoff retries exhausted.
-  leaseToken  String?
-  failures    Int      @default(0)
-  transaction Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  transactionId  String    @id
+  type           String
+  amount         BigInt
+  feeSats        BigInt?
+  state          String    @default("due") // due, leased, backed_off, exhausted
+  availableAt    DateTime? @default(now()) // When due/backed_off becomes eligible; null when exhausted.
+  leaseToken     String?
+  leaseExpiresAt DateTime? // Only set while state = 'leased'.
+  failures       Int       @default(0)
+  transaction    Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
 
-  @@index([availableAt, transactionId])
+  @@index([state, availableAt, transactionId])
+  @@index([state, leaseExpiresAt])
   @@map("broadcast_notifications")
 }
 
@@ -819,9 +823,13 @@ model TransactionSigningIntent {
   snapshotDigest     String
   unsignedPsbtBase64 String
   unsignedPsbtSha256 String
+  parentIntentId     String?
   supersededById     String?
+  payjoinDisclosedAt DateTime?
+  payjoinParkedAt    DateTime?
   consumedAt         DateTime?
   broadcastState          String   @default("ready")
+  broadcastHoldReason     String?
   broadcastTxid           String?
   broadcastRawTx          String?
   broadcastMetadata       Json?
@@ -836,6 +844,7 @@ model TransactionSigningIntent {
   createdAt          DateTime @default(now())
 
   @@index([walletId, createdAt])
+  @@index([walletId, parentIntentId])
   @@index([expiresAt])
   @@index([broadcastState, broadcastLeaseExpiresAt])
   @@map("transaction_signing_intents")
@@ -1013,11 +1022,13 @@ model ElectrumServer {
 
 model FeeEstimate {
   id        String   @id @default(uuid())
+  network   String   @default("mainnet")
   fastest   Float // sat/vB
   halfHour  Float // sat/vB
   hour      Float // sat/vB
   createdAt DateTime @default(now())
 
+  @@index([network, createdAt])
   @@index([createdAt]) // For daily maintenance cleanup
   @@map("fee_estimates")
 }
@@ -1197,9 +1208,10 @@ model WebhookEndpoint {
   id       String @id @default(uuid())
   walletId String
 
-  name    String
-  enabled Boolean @default(true)
-  url     String
+  name            String
+  enabled         Boolean @default(true)
+  url             String
+  identityVersion Int     @default(1)
 
   // Generic event/filter/profile configuration. Private receiver needs belong
   // in endpoint-local config rather than in the canonical webhook model.
@@ -1237,10 +1249,12 @@ model WebhookDelivery {
   endpointId String
   walletId   String
 
-  eventId        String
-  eventType      String
-  payloadProfile String
-  targetUrl      String
+  eventId                 String
+  eventType               String
+  payloadProfile          String
+  targetUrl               String
+  endpointIdentityVersion Int     @default(1)
+  retiredReason           String?
 
   eventPayload           Json
   requestBody            Json?
@@ -1330,6 +1344,21 @@ model RevokedToken {
   @@index([expiresAt]) // For cleanup of expired revocations
   @@index([userId]) // For user-specific revocation queries
   @@map("revoked_tokens")
+}
+
+// Single-use TOTP replay-protection markers (RFC 6238 time steps).
+// Composite primary key enforces atomic one-time consumption per user/step.
+model ConsumedTotpStep {
+  userId     String
+  timeStep   Int
+  consumedAt DateTime @default(now())
+  expiresAt  DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, timeStep])
+  @@index([expiresAt])
+  @@map("consumed_totp_steps")
 }
 
 // MCP API keys for local read-only Model Context Protocol access

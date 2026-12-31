@@ -117,11 +117,19 @@ describe('signing intent broadcast reconciliation', () => {
   });
 
   it('projects only wallet-scoped in-flight outcomes, with a bounded overflow indicator', async () => {
-    const row = { id: 'end', createdAt: new Date(123), broadcastLastAttemptAt: new Date(234), broadcastTxid: 'a'.repeat(64), broadcastState: 'unknown', broadcastAttemptCount: 59 };
+    const row = {
+      id: 'end',
+      createdAt: new Date(123),
+      broadcastLastAttemptAt: new Date(234),
+      broadcastTxid: 'a'.repeat(64),
+      broadcastState: 'unknown',
+      broadcastHoldReason: null,
+      broadcastAttemptCount: 59,
+    };
     mocks.unresolved.mockResolvedValueOnce([
       { ...row, broadcastState: 'accepted', broadcastAcceptedAt: new Date(345) },
       { ...row, broadcastState: 'claimed', broadcastAttemptCount: 60 },
-      { ...row, broadcastAttemptCount: 60 },
+      { ...row, broadcastHoldReason: 'stalled', broadcastAttemptCount: 60 },
       ...Array(18).fill(row),
     ]);
     const result = await getUnresolvedBroadcasts('wallet');

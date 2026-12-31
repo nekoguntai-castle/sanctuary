@@ -37,9 +37,26 @@ describe('priceDataRepository', () => {
 
     expect(mockPrismaClient.feeEstimate.create).toHaveBeenCalledWith({
       data: {
+        network: 'mainnet',
         fastest: 12,
         halfHour: 8,
         hour: 4,
+      },
+    });
+
+    await priceDataRepository.insertFeeEstimate({
+      network: 'testnet',
+      fastest: 2,
+      halfHour: 1,
+      hour: 1,
+    });
+
+    expect(mockPrismaClient.feeEstimate.create).toHaveBeenLastCalledWith({
+      data: {
+        network: 'testnet3',
+        fastest: 2,
+        halfHour: 1,
+        hour: 1,
       },
     });
   });

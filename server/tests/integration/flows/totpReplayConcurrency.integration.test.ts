@@ -34,9 +34,9 @@ describeWithDb('TOTP single-use marker - concurrency (real PostgreSQL)', () => {
   afterAll(async () => {
     if (userIds.length === 0) return;
     const prisma = await getTestPrisma();
-    // The user FK cascade-deletes its revoked_tokens rows too, but this stays
+    // The user FK cascade-deletes its consumed_totp_steps rows too, but this stays
     // explicit and order-independent in case that ever changes.
-    await prisma.revokedToken.deleteMany({ where: { userId: { in: userIds } } });
+    await prisma.consumedTotpStep.deleteMany({ where: { userId: { in: userIds } } });
     await prisma.user.deleteMany({ where: { id: { in: userIds } } });
   });
 
@@ -64,11 +64,11 @@ describeWithDb('TOTP single-use marker - concurrency (real PostgreSQL)', () => {
     expect([first, second].filter(Boolean)).toHaveLength(1);
 
     const prisma = await getTestPrisma();
-    const marker = await prisma.revokedToken.findUnique({
-      where: { jti: `totp-step:${user.id}:${timeStep}` },
+    const marker = await prisma.consumedTotpStep.findUnique({
+      where: { userId_timeStep: { userId: user.id, timeStep } },
     });
     expect(marker).not.toBeNull();
-    expect(marker?.reason).toBe('totp-step-consumed');
+    expect(await prisma.revokedToken.count({ where: { userId: user.id } })).toBe(0);
   });
 
   it('rejects a repeat of an already-consumed step once it is durably stored', async () => {
@@ -78,8 +78,6 @@ describeWithDb('TOTP single-use marker - concurrency (real PostgreSQL)', () => {
     const firstConsume = await sessionRepository.consumeTotpStep(user.id, timeStep);
     expect(firstConsume).toBe(true);
 
-    // Today's bug: the same step (i.e. the same TOTP code) submitted again after
-    // the first request has already completed must still be rejected.
     const replayConsume = await sessionRepository.consumeTotpStep(user.id, timeStep);
     expect(replayConsume).toBe(false);
   });
@@ -93,7 +91,24 @@ describeWithDb('TOTP single-use marker - concurrency (real PostgreSQL)', () => {
     expect(await sessionRepository.consumeTotpStep(user.id, laterStep)).toBe(true);
 
     const prisma = await getTestPrisma();
-    const count = await prisma.revokedToken.count({ where: { userId: user.id } });
+    const count = await prisma.consumedTotpStep.count({ where: { userId: user.id } });
     expect(count).toBe(2);
+    expect(await prisma.revokedToken.count({ where: { userId: user.id } })).toBe(0);
+  });
+
+  it('cleans up expired consumed TOTP steps without deleting unexpired ones', async () => {
+    const user = await makeUser();
+    const prisma = await getTestPrisma();
+    await prisma.consumedTotpStep.createMany({
+      data: [
+        { userId: user.id, timeStep: 1, expiresAt: new Date(Date.now() - 60_000) },
+        { userId: user.id, timeStep: 2, expiresAt: new Date(Date.now() + 60_000) },
+      ],
+    });
+
+    const deleted = await sessionRepository.cleanupExpiredConsumedTotpSteps();
+    expect(deleted).toBeGreaterThanOrEqual(1);
+    const remaining = await prisma.consumedTotpStep.findMany({ where: { userId: user.id } });
+    expect(remaining.map(row => row.timeStep)).toEqual([2]);
   });
 });

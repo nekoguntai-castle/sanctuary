@@ -298,6 +298,7 @@ describe('Maintenance job definitions behavior', () => {
       source: 'aggregate',
     });
     expect(mockInsertFeeEstimate).toHaveBeenCalledWith({
+      network: 'mainnet',
       fastest: 12,
       halfHour: 8,
       hour: 4,

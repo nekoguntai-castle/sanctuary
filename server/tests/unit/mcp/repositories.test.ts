@@ -98,7 +98,16 @@ describe('MCP repositories', () => {
     await expect(readRepository.checkDatabase()).resolves.toBe(false);
 
     await readRepository.getLatestFeeEstimate();
-    expect(prisma.feeEstimate.findFirst).toHaveBeenCalledWith({ orderBy: { createdAt: 'desc' } });
+    expect(prisma.feeEstimate.findFirst).toHaveBeenCalledWith({
+      where: { network: 'mainnet' },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    await readRepository.getLatestFeeEstimate('signet');
+    expect(prisma.feeEstimate.findFirst).toHaveBeenLastCalledWith({
+      where: { network: 'signet' },
+      orderBy: { createdAt: 'desc' },
+    });
 
     await readRepository.getLatestPrice('USD');
     expect(prisma.priceData.findFirst).toHaveBeenCalledWith({

@@ -37,14 +37,22 @@ it('skips a lost claim and fences acknowledgement by its lease', async () => {
   outbox.updateManyAndReturn.mockResolvedValueOnce([{ ...alert, failures: 0 }]);
   await drainBroadcastAlerts();
   expect(outbox.findMany).toHaveBeenCalledWith(expect.objectContaining({
-    where: { leaseToken: null, availableAt: { lte: expect.any(Date) } },
+    where: { state: { in: ['due', 'backed_off'] }, leaseToken: null, availableAt: { lte: expect.any(Date) } },
     take: 50,
   }));
   expect(handoff).toHaveBeenCalledOnce();
   const claim = outbox.updateManyAndReturn.mock.calls[0][0];
-  expect(claim.where).toEqual({ transaction: key, leaseToken: null, availableAt: { lte: expect.any(Date) } });
-  expect(claim.data.availableAt.getTime() - claim.where.availableAt.lte.getTime()).toBe(120_000);
-  expect(outbox.deleteMany).toHaveBeenCalledExactlyOnceWith({ where: { transactionId: 'row', leaseToken: claim.data.leaseToken } });
+  expect(claim.where).toEqual({
+    transaction: key,
+    state: { in: ['due', 'backed_off'] },
+    leaseToken: null,
+    availableAt: { lte: expect.any(Date) },
+  });
+  expect(claim.data.state).toBe('leased');
+  expect(claim.data.leaseExpiresAt.getTime() - claim.where.availableAt.lte.getTime()).toBe(120_000);
+  expect(outbox.deleteMany).toHaveBeenCalledExactlyOnceWith({
+    where: { transactionId: 'row', state: 'leased', leaseToken: claim.data.leaseToken },
+  });
 });
 
 it.each([false, true])('keeps unsuccessful handoff recoverable (exception %s)', async throws => {
@@ -55,8 +63,17 @@ it.each([false, true])('keeps unsuccessful handoff recoverable (exception %s)', 
   await deliverBroadcastAlert(key);
   expect(outbox.deleteMany).not.toHaveBeenCalled();
   const retry = outbox.updateMany.mock.calls[0][0];
-  expect(retry.where).toEqual({ transactionId: 'row', leaseToken: outbox.updateManyAndReturn.mock.calls[0][0].data.leaseToken });
-  expect(retry.data).toMatchObject({ failures: { increment: 1 }, leaseToken: null });
+  expect(retry.where).toEqual({
+    transactionId: 'row',
+    state: 'leased',
+    leaseToken: outbox.updateManyAndReturn.mock.calls[0][0].data.leaseToken,
+  });
+  expect(retry.data).toMatchObject({
+    state: 'backed_off',
+    failures: { increment: 1 },
+    leaseToken: null,
+    leaseExpiresAt: null,
+  });
   expect(retry.data.availableAt.getTime()).toBeGreaterThanOrEqual(start + 3_600_000);
   expect(retry.data.availableAt.getTime()).toBeLessThanOrEqual(Date.now() + 3_600_000);
 });
@@ -66,7 +83,7 @@ it('retains an exhausted alert outside the automatic retry scan', async () => {
   handoff.mockResolvedValueOnce(false);
   await deliverBroadcastAlert(key);
   expect(outbox.updateMany.mock.calls[0][0].data).toEqual({
-    failures: { increment: 1 }, leaseToken: null, availableAt: null,
+    state: 'exhausted', failures: { increment: 1 }, leaseToken: null, leaseExpiresAt: null, availableAt: null,
   });
   expect(outbox.deleteMany).not.toHaveBeenCalled();
 });
@@ -76,14 +93,17 @@ it('counts a lease its holder never settled as a failure inside one transaction 
   await drainBroadcastAlerts();
   expect(mockPrismaClient.$transaction).toHaveBeenCalledTimes(1);
   const [capped, released] = outbox.updateMany.mock.calls.map(([args]) => args);
-  const expired = { leaseToken: { not: null }, availableAt: { lte: expect.any(Date) } };
+  const expired = { state: 'leased', leaseToken: { not: null }, leaseExpiresAt: { lte: expect.any(Date) } };
   expect(capped).toEqual({
     where: { ...expired, failures: { gte: 11 } },
-    data: { leaseToken: null, failures: { increment: 1 }, availableAt: null },
+    data: { state: 'exhausted', leaseToken: null, leaseExpiresAt: null, failures: { increment: 1 }, availableAt: null },
   });
-  expect(released).toEqual({ where: expired, data: { leaseToken: null, failures: { increment: 1 } } });
+  expect(released).toEqual({
+    where: expired,
+    data: { state: 'due', leaseToken: null, leaseExpiresAt: null, availableAt: expect.any(Date), failures: { increment: 1 } },
+  });
   expect(outbox.updateMany.mock.invocationCallOrder[1]).toBeLessThan(outbox.findMany.mock.invocationCallOrder[0]);
-  expect(outbox.findMany.mock.calls[0][0].where.availableAt.lte).toBe(released.where.availableAt.lte);
+  expect(outbox.findMany.mock.calls[0][0].where.availableAt.lte).toBe(released.where.leaseExpiresAt.lte);
 });
 
 it('reports the exhausted backlog and logs leases abandoned at the cap', async () => {
@@ -91,7 +111,7 @@ it('reports the exhausted backlog and logs leases abandoned at the cap', async (
   outbox.updateMany.mockResolvedValueOnce({ count: 2 });
   outbox.count.mockResolvedValueOnce(3);
   await expect(drainBroadcastAlerts()).resolves.toEqual({ due: 0, exhausted: 3 });
-  expect(outbox.count).toHaveBeenCalledExactlyOnceWith({ where: { availableAt: null } });
+  expect(outbox.count).toHaveBeenCalledExactlyOnceWith({ where: { state: 'exhausted' } });
   expect((await broadcastAlertsExhausted.get()).values[0].value).toBe(3);
   expect(outboxLog.error).toHaveBeenCalledExactlyOnceWith('Broadcast alert handoff exhausted', { abandonedLeases: 2 });
 
@@ -116,11 +136,15 @@ it('splits the backlog into due, leased, backedOff, abandoned, exhausted, and pe
     exhausted: 5,
     pending: 10,
   });
-  expect(outbox.count).toHaveBeenNthCalledWith(1, { where: { leaseToken: null, availableAt: { lte: now } } });
-  expect(outbox.count).toHaveBeenNthCalledWith(2, { where: { leaseToken: { not: null }, availableAt: { gt: now } } });
-  expect(outbox.count).toHaveBeenNthCalledWith(3, { where: { leaseToken: null, availableAt: { gt: now } } });
-  expect(outbox.count).toHaveBeenNthCalledWith(4, { where: { leaseToken: { not: null }, availableAt: { lte: now } } });
-  expect(outbox.count).toHaveBeenNthCalledWith(5, { where: { availableAt: null } });
+  expect(outbox.count).toHaveBeenNthCalledWith(1, {
+    where: { state: { in: ['due', 'backed_off'] }, leaseToken: null, availableAt: { lte: now } },
+  });
+  expect(outbox.count).toHaveBeenNthCalledWith(2, { where: { state: 'leased', leaseExpiresAt: { gt: now } } });
+  expect(outbox.count).toHaveBeenNthCalledWith(3, {
+    where: { state: 'backed_off', leaseToken: null, availableAt: { gt: now } },
+  });
+  expect(outbox.count).toHaveBeenNthCalledWith(4, { where: { state: 'leased', leaseExpiresAt: { lte: now } } });
+  expect(outbox.count).toHaveBeenNthCalledWith(5, { where: { state: 'exhausted' } });
 });
 
 it.each([true, false])('says so when a handoff outlives its lease (delivered %s)', async delivered => {

@@ -81,6 +81,7 @@ export const mockPrismaClient = {
   mobilePermission: createModelMock(),
   refreshToken: createModelMock(),
   revokedToken: createModelMock(),
+  consumedTotpStep: createModelMock(),
   revokedRefreshSessionFamily: createModelMock(),
 
   // Treasury Intelligence

@@ -16,6 +16,7 @@ import { findAddressStrings } from '../../repositories/addressRepository';
 import {
   SIGNING_INTENT_SUPERSESSION_CONFLICT,
   SIGNING_INTENT_SUPERSESSION_DRAFT_BOUND,
+  transactionSigningIntentRepository,
 } from '../../repositories/transactionSigningIntentRepository';
 import { findByOutpointsForWallet } from '../../repositories/utxoRepository';
 import { attemptPayjoinSend } from '../payjoinService';
@@ -286,6 +287,26 @@ const mintReplacementIntent = async (
  */
 const PAYJOIN_ATTEMPT_LOCK_TTL_MS = 35_000;
 
+const recordPayjoinDisclosure = async (input: AttemptPayjoinWithSignedOriginalInput): Promise<void> => {
+  try {
+    await transactionSigningIntentRepository.markPayjoinDisclosed(
+      input.original.intentId,
+      input.walletId,
+      input.original.intentDigest,
+    );
+  } catch (error) {
+    if (error instanceof Error && error.message === SIGNING_INTENT_SUPERSESSION_CONFLICT) {
+      throw new ConflictError('Payjoin original is no longer available', undefined, {
+        reason: 'payjoin_broadcast_in_progress',
+      });
+    }
+    if (error instanceof Error && error.message === SIGNING_INTENT_SUPERSESSION_DRAFT_BOUND) {
+      throw draftBoundIntent();
+    }
+    throw error;
+  }
+};
+
 export const attemptPayjoinWithSignedOriginal = async (input: AttemptPayjoinWithSignedOriginalInput) => {
   const locked = await withLock(
     `payjoin:attempt:${input.original.intentId}`,
@@ -295,6 +316,9 @@ export const attemptPayjoinWithSignedOriginal = async (input: AttemptPayjoinWith
       const artifact = await verifySignedOriginal(input, network);
       const networkObj = getNetwork(network);
       const bip78Original = buildBip78OriginalPsbt(input.original.unsignedPsbtBase64, artifact.rawTx, networkObj);
+      // C-D9: durably mark disclosure under intent row lock before posting the
+      // signed original over HTTP, so no concurrent draft can bind to it.
+      await recordPayjoinDisclosure(input);
       // BIP78 minfeerate: the receiver must keep the original's own fee rate.
       const result = await attemptPayjoinSend(bip78Original, input.body.payjoinUrl, networkObj, networkObj, {
         minFeeRate: artifact.feeRateSatsPerVbyte,

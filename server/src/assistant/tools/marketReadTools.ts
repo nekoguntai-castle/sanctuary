@@ -1,4 +1,5 @@
 import * as z from 'zod/v4';
+import { BITCOIN_NETWORK_VALUES } from '../../services/bitcoin/networks';
 import { getCachedBtcPrice, getCachedFeeEstimates } from './cache';
 import { AssistantToolError, createToolEnvelope, type AssistantReadToolDefinition } from './types';
 import { uniqueStrings } from './utils';
@@ -10,6 +11,7 @@ const marketBudget = { maxRows: 10, maxBytes: 64_000 };
 const marketStatusInputSchema = {
   currencies: z.array(z.string().trim().min(3).max(8)).min(1).max(8).default(['USD']),
   includeFees: z.boolean().default(true),
+  network: z.enum(BITCOIN_NETWORK_VALUES).optional(),
 } as const;
 
 const historicalPriceInputSchema = {
@@ -49,7 +51,7 @@ export const marketStatusTool: AssistantReadToolDefinition<typeof marketStatusIn
   async execute(input, context) {
     const currencies = normalizeCurrencies(input.currencies);
     const [fees, prices] = await Promise.all([
-      input.includeFees ? getCachedFeeEstimates() : Promise.resolve(null),
+      input.includeFees ? getCachedFeeEstimates(input.network) : Promise.resolve(null),
       Promise.all(currencies.map(currency => getCachedBtcPrice(currency))),
     ]);
     const stalePrices = prices.filter(price => price.stale).length;

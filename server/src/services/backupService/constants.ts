@@ -99,6 +99,7 @@ export const COMPLETE_TABLE_POLICY: readonly BackupTablePolicyEntry[] = [
   { model: 'RefreshToken', table: 'refreshToken', classification: 'security-ephemeral' },
   { model: 'RevokedRefreshSessionFamily', table: 'revokedRefreshSessionFamily', classification: 'security-ephemeral' },
   { model: 'RevokedToken', table: 'revokedToken', classification: 'security-ephemeral' },
+  { model: 'ConsumedTotpStep', table: 'consumedTotpStep', classification: 'security-ephemeral' },
   { model: 'EmailVerificationToken', table: 'emailVerificationToken', classification: 'security-ephemeral' },
 ] as const;
 
@@ -122,6 +123,8 @@ const PRE_HEADER_RECONCILIATION_CACHE_TABLES = CACHE_TABLES.filter(
  * contract test recomputes this value so policy edits cannot retain a stale ID.
  */
 export const COMPLETE_TABLE_POLICY_HASH =
+  '8108790e326bdbe677852551063bddbffc036ea489026120aaa487d34808654d';
+export const PRE_CONSUMED_TOTP_STEP_POLICY_HASH =
   '8f9d689cbfe33c01c42e6940cdee5ea35cd819dd632c36730f7263e081ca9dfd';
 export const PRE_NOTIFICATION_OUTBOX_POLICY_HASH =
   '919c754086a55684ac902b681638a42fa4c0ccb71bb73363b2db7b6d7a45c694';
@@ -191,6 +194,7 @@ const PREVIOUS_COMPLETE_TABLE_ORDER = PRE_REMEDIATION_COMPLETE_TABLE_ORDER.filte
  * means adding one row here, not editing two parallel if/else chains.
  */
 const HISTORICAL_COMPLETE_TABLE_ORDERS: ReadonlyMap<string, readonly string[]> = new Map([
+  [PRE_CONSUMED_TOTP_STEP_POLICY_HASH, TABLE_ORDER],
   [PRE_NOTIFICATION_OUTBOX_POLICY_HASH, TABLE_ORDER],
   [PRE_HEADER_RECONCILIATION_COMPLETE_TABLE_POLICY_HASH, TABLE_ORDER],
   [
@@ -236,6 +240,7 @@ function restoreCacheTables(
   const hasCurrentPolicy = meta.version === BACKUP_FORMAT_VERSION
     && meta.tablePolicy?.version === COMPLETE_TABLE_POLICY_VERSION
     && (meta.tablePolicy.hash === COMPLETE_TABLE_POLICY_HASH
+      || meta.tablePolicy.hash === PRE_CONSUMED_TOTP_STEP_POLICY_HASH
       || meta.tablePolicy.hash === PRE_NOTIFICATION_OUTBOX_POLICY_HASH);
   return hasCurrentPolicy ? CACHE_TABLES : PRE_HEADER_RECONCILIATION_CACHE_TABLES;
 }

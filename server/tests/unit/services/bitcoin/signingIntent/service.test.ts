@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   findById: vi.fn(),
   findPayjoinReplacementFor: vi.fn(),
+  isPayjoinDisclosed: vi.fn(),
   findDraftByWalletAndSigningIntent: vi.fn(),
   hasLiveDraftForSigningIntent: vi.fn(),
   authenticateIntentPrevouts: vi.fn(),
@@ -21,6 +22,7 @@ vi.mock('../../../../../src/repositories/transactionSigningIntentRepository', ()
     create: mocks.create,
     findById: mocks.findById,
     findPayjoinReplacementFor: mocks.findPayjoinReplacementFor,
+    isPayjoinDisclosed: mocks.isPayjoinDisclosed,
   },
 }));
 vi.mock('../../../../../src/services/bitcoin/signingIntent/prevoutValidation', () => ({
@@ -637,6 +639,7 @@ describe('draft-derived signing intent liveness', () => {
 describe('hasPayjoinReplacement', () => {
   beforeEach(() => {
     mocks.findPayjoinReplacementFor.mockReset();
+    mocks.isPayjoinDisclosed.mockReset().mockResolvedValue(false);
   });
 
   it('is true when a payjoin replacement points back at the intent', async () => {
@@ -646,7 +649,15 @@ describe('hasPayjoinReplacement', () => {
     expect(mocks.findPayjoinReplacementFor).toHaveBeenCalledWith('wallet-1', 'intent-1');
   });
 
-  it('is false when no payjoin replacement exists', async () => {
+  it('is true when the intent was already disclosed to a payjoin receiver', async () => {
+    mocks.findPayjoinReplacementFor.mockResolvedValueOnce(null);
+    mocks.isPayjoinDisclosed.mockResolvedValueOnce(true);
+
+    await expect(hasPayjoinReplacement('wallet-1', 'intent-1')).resolves.toBe(true);
+    expect(mocks.isPayjoinDisclosed).toHaveBeenCalledWith('intent-1', 'wallet-1');
+  });
+
+  it('is false when no payjoin replacement or disclosure exists', async () => {
     mocks.findPayjoinReplacementFor.mockResolvedValueOnce(null);
 
     await expect(hasPayjoinReplacement('wallet-1', 'intent-1')).resolves.toBe(false);
@@ -685,5 +696,43 @@ describe('hasPayjoinReplacement', () => {
     mocks.findPayjoinReplacementFor.mockResolvedValueOnce({ id: 'rep-1' });
     await expect(hasPayjoinReplacement('wallet-1', 'intent-ext', extClient)).resolves.toBe(true);
     expect(mocks.findPayjoinReplacementFor).toHaveBeenCalledWith('wallet-1', 'intent-ext', extClient);
+
+    mocks.findPayjoinReplacementFor.mockResolvedValueOnce(null);
+    mocks.isPayjoinDisclosed.mockResolvedValueOnce(true);
+    await expect(hasPayjoinReplacement('wallet-1', 'intent-ext', extClient)).resolves.toBe(true);
+    expect(mocks.isPayjoinDisclosed).toHaveBeenCalledWith('intent-ext', 'wallet-1', extClient);
+  });
+
+  it('rejects a parked payjoin intent and forwards payjoinDisclosedAt when loading', async () => {
+    mocks.create.mockImplementationOnce(async data => ({ id: 'intent-1', ...data }));
+    await createSigningIntent({
+      walletId: 'wallet-1', createdByUserId: 'user-1', network: 'testnet3',
+      source: 'standard', unsignedPsbtBase64: psbtBase64(),
+    });
+    const created = mocks.create.mock.calls[0][0];
+    const disclosedAt = new Date('2030-01-01T00:00:00Z');
+
+    mocks.findById.mockResolvedValueOnce({
+      id: 'intent-1', ...created,
+      supersededById: null,
+      payjoinParkedAt: disclosedAt,
+      consumedAt: null,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    await expect(
+      loadSigningIntent({ intentId: 'intent-1', intentDigest: created.snapshotDigest }, 'wallet-1'),
+    ).rejects.toThrow('Signing intent has been superseded');
+
+    mocks.findById.mockResolvedValueOnce({
+      id: 'intent-1', ...created,
+      supersededById: null,
+      payjoinParkedAt: null,
+      payjoinDisclosedAt: disclosedAt,
+      consumedAt: null,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    await expect(
+      loadSigningIntent({ intentId: 'intent-1', intentDigest: created.snapshotDigest }, 'wallet-1'),
+    ).resolves.toMatchObject({ payjoinDisclosedAt: disclosedAt });
   });
 });

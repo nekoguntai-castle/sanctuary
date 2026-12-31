@@ -1,16 +1,15 @@
 import {
   listUnresolvedBroadcasts,
   readDraftBroadcasts,
-  MAX_RECONCILE_ATTEMPTS,
 } from '../../../repositories/transactionSigningIntentRepository';
 
 import { PENDING_PAYMENT_PAGE_SIZE as DISPLAY_LIMIT, type DraftPaymentStage } from '@sanctuary/shared/constants/drafts';
 import type { DraftTransaction } from '../../../generated/prisma/client';
 
-function pendingStage(row: { broadcastState: string; broadcastAttemptCount: number }) {
+function pendingStage(row: { broadcastState: string; broadcastHoldReason?: string | null }) {
   // A claim can be a retry and does not establish acceptance.
   if (row.broadcastState === 'accepted') return 'accepted';
-  return row.broadcastState === 'unknown' && row.broadcastAttemptCount >= MAX_RECONCILE_ATTEMPTS
+  return row.broadcastState === 'unknown' && row.broadcastHoldReason != null
     ? 'stalled' : 'checking';
 }
 
