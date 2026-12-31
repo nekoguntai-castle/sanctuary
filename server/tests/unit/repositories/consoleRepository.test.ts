@@ -337,7 +337,7 @@ describe("consoleRepository", () => {
         deletedAt: null,
         saved: false,
         normalizedPrompt: { contains: "hello" },
-        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+        OR: [{ saved: true }, { expiresAt: null }, { expiresAt: { gt: now } }],
       },
       orderBy: { createdAt: "desc" },
       take: 25,

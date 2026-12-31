@@ -38,10 +38,11 @@ const COOLDOWN_KEY_PREFIX = 'autopilot:cooldown:';
 export async function evaluateWallet(
   walletId: string,
   walletName: string,
-  settings: WalletAutopilotSettings
+  settings: WalletAutopilotSettings,
+  network?: string,
 ): Promise<ConsolidationSuggestion | null> {
-  // 1. Check fee condition
-  const feeSnapshot = await getLatestFeeSnapshot();
+  // 1. Check fee condition for this wallet's network
+  const feeSnapshot = await getLatestFeeSnapshot(network);
   if (!feeSnapshot) {
     log.debug('No fee data available yet', { walletId });
     return null;
@@ -92,32 +93,39 @@ export async function evaluateWallet(
   };
 }
 
+function buildAutopilotStateKey(walletId: string, userId: string): string {
+  return `${walletId}:${userId}`;
+}
+
 /**
- * Check if the wallet has met stability criteria (2 consecutive evaluations)
+ * Check if the wallet/user has met stability criteria (2 consecutive evaluations)
  * and is not in cooldown.
  */
 async function checkStabilityAndCooldown(
   walletId: string,
+  userId: string,
   _cooldownHours: number
 ): Promise<boolean> {
   const redis = getRedisClient();
   if (!redis || !isRedisConnected()) return false;
 
+  const scopeKey = buildAutopilotStateKey(walletId, userId);
+
   // Check cooldown first
-  const cooldownKey = `${COOLDOWN_KEY_PREFIX}${walletId}`;
+  const cooldownKey = `${COOLDOWN_KEY_PREFIX}${scopeKey}`;
   const inCooldown = await redis.exists(cooldownKey);
   if (inCooldown) {
-    log.debug('Wallet in cooldown', { walletId });
+    log.debug('Wallet in cooldown', { walletId, userId });
     return false;
   }
 
   // Increment stability counter
-  const stabilityKey = `${STABILITY_KEY_PREFIX}${walletId}`;
+  const stabilityKey = `${STABILITY_KEY_PREFIX}${scopeKey}`;
   const count = await redis.incr(stabilityKey);
   await redis.expire(stabilityKey, STABILITY_TTL_S);
 
   if (count < STABILITY_THRESHOLD) {
-    log.debug('Stability check not met yet', { walletId, count, required: STABILITY_THRESHOLD });
+    log.debug('Stability check not met yet', { walletId, userId, count, required: STABILITY_THRESHOLD });
     return false;
   }
 
@@ -125,31 +133,32 @@ async function checkStabilityAndCooldown(
 }
 
 /**
- * Set cooldown for a wallet after notification is sent
+ * Set cooldown for a wallet/user after notification is sent
  */
-async function setCooldown(walletId: string, cooldownHours: number): Promise<void> {
+async function setCooldown(walletId: string, userId: string, cooldownHours: number): Promise<void> {
   const redis = getRedisClient();
   /* v8 ignore next -- Redis unavailable path is covered through integration startup fallbacks */
   if (!redis || !isRedisConnected()) return;
 
-  const cooldownKey = `${COOLDOWN_KEY_PREFIX}${walletId}`;
+  const scopeKey = buildAutopilotStateKey(walletId, userId);
+  const cooldownKey = `${COOLDOWN_KEY_PREFIX}${scopeKey}`;
   const ttlSeconds = cooldownHours * 3600;
   await redis.set(cooldownKey, '1', 'EX', ttlSeconds);
 
   // Reset stability counter
-  const stabilityKey = `${STABILITY_KEY_PREFIX}${walletId}`;
+  const stabilityKey = `${STABILITY_KEY_PREFIX}${scopeKey}`;
   await redis.del(stabilityKey);
 }
 
 /**
  * Reset stability counter when conditions are no longer met
  */
-async function resetStability(walletId: string): Promise<void> {
+async function resetStability(walletId: string, userId: string): Promise<void> {
   const redis = getRedisClient();
   /* v8 ignore next -- Redis unavailable path is covered through integration startup fallbacks */
   if (!redis || !isRedisConnected()) return;
 
-  const stabilityKey = `${STABILITY_KEY_PREFIX}${walletId}`;
+  const stabilityKey = `${STABILITY_KEY_PREFIX}${buildAutopilotStateKey(walletId, userId)}`;
   await redis.del(stabilityKey);
 }
 
@@ -170,26 +179,26 @@ export async function evaluateAllWallets(signal?: AbortSignal): Promise<void> {
 
     log.debug('Evaluating wallets for consolidation', { count: enabledWallets.length });
 
-    for (const { walletId, walletName, settings } of enabledWallets) {
+    for (const { walletId, walletName, network, userId, settings } of enabledWallets) {
       try {
         signal?.throwIfAborted();
-        const suggestion = await evaluateWallet(walletId, walletName, settings);
+        const suggestion = await evaluateWallet(walletId, walletName, settings, network);
         signal?.throwIfAborted();
 
         if (!suggestion) {
-          await resetStability(walletId);
+          await resetStability(walletId, userId);
           signal?.throwIfAborted();
           continue;
         }
 
-        // Check stability + cooldown
-        const shouldNotify = await checkStabilityAndCooldown(walletId, settings.cooldownHours);
+        // Check stability + cooldown scoped per wallet and user
+        const shouldNotify = await checkStabilityAndCooldown(walletId, userId, settings.cooldownHours);
         signal?.throwIfAborted();
         if (!shouldNotify) continue;
 
         // Send notification
         await sendConsolidationNotification(suggestion, settings);
-        await setCooldown(walletId, settings.cooldownHours);
+        await setCooldown(walletId, userId, settings.cooldownHours);
         signal?.throwIfAborted();
 
         log.info('Sent consolidation suggestion', {

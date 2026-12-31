@@ -1,6 +1,7 @@
 import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
 import {
   addressRepository,
+  assistantReadRepository,
   auditLogRepository,
   draftRepository,
   intelligenceRepository,
@@ -318,7 +319,7 @@ export function registerMcpResources(server: McpServer): void {
       const walletId = getTemplateValue(variables, 'walletId');
       await requireMcpWalletAccess(walletId, context);
 
-      const policies = await policyRepository.findAllPoliciesForWallet(walletId);
+      const { policies } = await assistantReadRepository.findWalletPoliciesForAssistant(walletId, true);
       return jsonResource(uri.href, {
         walletId,
         policies: policies.map(toPolicyDto),

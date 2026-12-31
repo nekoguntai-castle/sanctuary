@@ -90,12 +90,7 @@ export async function findByFingerprint(
  */
 export async function findByUserId(userId: string): Promise<Device[]> {
   return prisma.device.findMany({
-    where: {
-      OR: [
-        { userId },
-        { users: { some: { userId } } },
-      ],
-    },
+    where: accessibleDeviceWhere(userId),
     orderBy: { createdAt: 'desc' },
   });
 }
@@ -137,12 +132,7 @@ export async function findByUserIdWithAssociations(
   userId: string
 ): Promise<DeviceWithAssociations[]> {
   return prisma.device.findMany({
-    where: {
-      OR: [
-        { userId },
-        { users: { some: { userId } } },
-      ],
-    },
+    where: accessibleDeviceWhere(userId),
     include: { users: true, wallets: true },
     orderBy: { createdAt: 'desc' },
   });
@@ -167,21 +157,21 @@ export async function hasUserAccess(
   const device = await prisma.device.findFirst({
     where: {
       id: deviceId,
-      OR: [
-        { userId },
-        { users: { some: { userId } } },
-      ],
+      ...accessibleDeviceWhere(userId),
     },
   });
   return device !== null;
 }
 
 /**
- * Check if device is shared (has users in DeviceUser table)
+ * Check if device is shared (has non-owner users in DeviceUser table)
  */
 export async function isShared(deviceId: string): Promise<boolean> {
   const count = await prisma.deviceUser.count({
-    where: { deviceId },
+    where: {
+      deviceId,
+      role: { not: 'owner' },
+    },
   });
   return count > 0;
 }
@@ -278,7 +268,7 @@ export async function removeUser(
  */
 export async function getSharedUserCount(deviceId: string): Promise<number> {
   return prisma.deviceUser.count({
-    where: { deviceId },
+    where: { deviceId, role: { not: 'owner' } },
   });
 }
 

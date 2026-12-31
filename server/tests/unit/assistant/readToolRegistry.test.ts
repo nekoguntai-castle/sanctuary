@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
     queryUtxos: vi.fn(),
     searchAddresses: vi.fn(),
     countDrafts: vi.fn(),
+    findWalletPoliciesForAssistant: vi.fn(),
     aggregateFees: vi.fn(),
     getLatestFeeEstimate: vi.fn(),
     getLatestPrice: vi.fn(),
@@ -271,7 +272,10 @@ describe('assistant read-tool registry', () => {
     mocks.transactionRepository.countByWalletId.mockResolvedValue(0);
     mocks.utxoRepository.countByWalletId.mockResolvedValue(0);
     mocks.assistantReadRepository.countDrafts.mockResolvedValue(0);
-    mocks.policyRepository.findAllPoliciesForWallet.mockResolvedValue([]);
+    mocks.assistantReadRepository.findWalletPoliciesForAssistant = vi.fn().mockResolvedValue({
+      wallet: null,
+      policies: [],
+    });
     mocks.intelligenceRepository.countActiveInsights.mockResolvedValue(0);
 
     await expect(

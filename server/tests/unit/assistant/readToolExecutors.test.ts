@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
     queryUtxos: vi.fn(),
     searchAddresses: vi.fn(),
     countDrafts: vi.fn(),
+    findWalletPoliciesForAssistant: vi.fn(),
     aggregateFees: vi.fn(),
     getLatestFeeEstimate: vi.fn(),
     getLatestPrice: vi.fn(),
@@ -344,24 +345,27 @@ describe('assistant read-tool executors', () => {
     mocks.transactionRepository.countByWalletId.mockResolvedValue(2);
     mocks.utxoRepository.countByWalletId.mockResolvedValue(0);
     mocks.assistantReadRepository.countDrafts.mockResolvedValue(1);
-    mocks.policyRepository.findAllPoliciesForWallet.mockResolvedValue([
-      {
-        id: 'policy-1',
-        walletId,
-        groupId: null,
-        name: 'Large spend',
-        description: null,
-        type: 'spending_limit',
-        config: { amount: '100000' },
-        priority: 1,
-        enforcement: 'approval_required',
-        enabled: true,
-        sourceType: 'manual',
-        sourceId: null,
-        createdAt: new Date('2026-04-25T00:00:00.000Z'),
-        updatedAt: new Date('2026-04-26T00:00:00.000Z'),
-      },
-    ]);
+    mocks.assistantReadRepository.findWalletPoliciesForAssistant.mockResolvedValue({
+      wallet: { id: walletId, groupId: null },
+      policies: [
+        {
+          id: 'policy-1',
+          walletId,
+          groupId: null,
+          name: 'Large spend',
+          description: null,
+          type: 'spending_limit',
+          config: { amount: '100000' },
+          priority: 1,
+          enforcement: 'approval_required',
+          enabled: true,
+          sourceType: 'manual',
+          sourceId: null,
+          createdAt: new Date('2026-04-25T00:00:00.000Z'),
+          updatedAt: new Date('2026-04-26T00:00:00.000Z'),
+        },
+      ],
+    });
     mocks.intelligenceRepository.countActiveInsights.mockResolvedValue(3);
 
     const envelope = await assistantReadToolRegistry.execute('get_wallet_overview', { walletId }, context);

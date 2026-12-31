@@ -229,6 +229,7 @@ describe('Transfer Repository', () => {
           where: {
             fromUserId: 'user-1',
             status: 'pending',
+            expiresAt: { gt: expect.any(Date) },
             resourceType: 'wallet',
           },
         })
@@ -579,7 +580,7 @@ describe('Transfer Repository', () => {
       expect(prisma.ownershipTransfer.updateMany).toHaveBeenCalledWith({
         where: {
           status: { in: ['pending', 'accepted'] },
-          expiresAt: { lt: expect.any(Date) },
+          expiresAt: { lte: expect.any(Date) },
         },
         data: { status: 'expired' },
       });

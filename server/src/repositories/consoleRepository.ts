@@ -78,7 +78,7 @@ function activePromptWhere(
       : {}),
     ...(filters.includeExpired
       ? {}
-      : { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] }),
+      : { OR: [{ saved: true }, { expiresAt: null }, { expiresAt: { gt: now } }] }),
   };
 }
 
@@ -320,7 +320,7 @@ async function findPromptForUser(
       id,
       userId,
       deletedAt: null,
-      OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+      OR: [{ saved: true }, { expiresAt: null }, { expiresAt: { gt: now } }],
     },
   });
 }
@@ -331,12 +331,18 @@ async function updatePrompt(input: {
   title?: string | null;
   expiresAt?: Date | null;
 }): Promise<ConsolePromptHistory> {
+  const resolvedExpiresAt =
+    input.expiresAt !== undefined
+      ? input.expiresAt
+      : input.saved === true
+        ? null
+        : undefined;
   return prisma.consolePromptHistory.update({
     where: { id: input.id },
     data: {
       ...(input.saved === undefined ? {} : { saved: input.saved }),
       ...(input.title === undefined ? {} : { title: input.title }),
-      ...(input.expiresAt === undefined ? {} : { expiresAt: input.expiresAt }),
+      ...(resolvedExpiresAt === undefined ? {} : { expiresAt: resolvedExpiresAt }),
     },
   });
 }

@@ -140,7 +140,7 @@ export async function findWalletDetailSummary(walletId: string, userId: string) 
         select: {
           addresses: true,
           transactions: { where: LIVE_TRANSACTION_WHERE },
-          utxos: true,
+          utxos: { where: { spent: false } },
           draftTransactions: { where: ACTIONABLE_DRAFT_WHERE },
           vaultPolicies: true,
         },

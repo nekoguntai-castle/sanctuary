@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   addressRepository: { findByWalletIdWithLabels: vi.fn() },
+  assistantReadRepository: { findWalletPoliciesForAssistant: vi.fn() },
   walletRepository: { findByUserId: vi.fn() },
   requireMcpWalletAccess: vi.fn(),
   assertWalletHardwareCapabilityById: vi.fn(),
@@ -11,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../../src/repositories', () => ({
   addressRepository: mocks.addressRepository,
+  assistantReadRepository: mocks.assistantReadRepository,
   auditLogRepository: {},
   draftRepository: {},
   intelligenceRepository: {},
@@ -186,5 +188,42 @@ describe('MCP wallet-address resource safety boundaries', () => {
     const secondExtra = extraWithContext();
     await Promise.all(listableTemplates.map(template => template.listCallback!(secondExtra)));
     expect(mocks.walletRepository.findByUserId).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads inherited system/group/wallet policies via assistantReadRepository in wallet-policies resource', async () => {
+    const { server, registered } = createServer();
+    registerMcpResources(server);
+    const handler = registered.get('wallet-policies');
+    expect(handler).toBeTypeOf('function');
+
+    mocks.assistantReadRepository.findWalletPoliciesForAssistant.mockResolvedValueOnce({
+      wallet: { id: walletId, groupId: 'group-1' },
+      policies: [
+        {
+          id: 'pol-sys',
+          name: 'System Cap',
+          description: null,
+          type: 'spending_limit',
+          sourceType: 'system',
+          enabled: true,
+          priority: 10,
+          enforcement: 'enforce',
+          config: { daily: 100_000 },
+          createdAt: new Date('2026-01-01T00:00:00.000Z'),
+          updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+        },
+      ],
+    });
+
+    const result = (await handler!(
+      new URL(`sanctuary://wallets/${walletId}/policies`),
+      { walletId },
+      extraWithContext(),
+    )) as { contents: Array<{ text: string }> };
+
+    expect(mocks.assistantReadRepository.findWalletPoliciesForAssistant).toHaveBeenCalledWith(walletId, true);
+    const parsed = JSON.parse(result.contents[0].text);
+    expect(parsed.policies).toHaveLength(1);
+    expect(parsed.policies[0].sourceType).toBe('system');
   });
 });

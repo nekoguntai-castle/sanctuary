@@ -296,7 +296,7 @@ describe('autopilot evaluator', () => {
 
       await evaluateAllWallets();
 
-      expect(redis.del).toHaveBeenCalledWith('autopilot:stability:wallet-1');
+      expect(redis.del).toHaveBeenCalledWith('autopilot:stability:wallet-1:u1');
     });
 
     it('suppresses notifications during cooldown', async () => {
@@ -321,7 +321,7 @@ describe('autopilot evaluator', () => {
       await evaluateAllWallets();
 
       expect(mockQueueConsolidationSuggestionNotification).not.toHaveBeenCalled();
-      expect(redis.expire).toHaveBeenCalledWith('autopilot:stability:wallet-1', 1800);
+      expect(redis.expire).toHaveBeenCalledWith('autopilot:stability:wallet-1:u1', 1800);
     });
 
     it('queues notifications respecting channel preferences and sets cooldown', async () => {
@@ -363,8 +363,8 @@ describe('autopilot evaluator', () => {
         })
       );
       expect(mockNotifyConsolidationSuggestion).not.toHaveBeenCalled();
-      expect(redis.set).toHaveBeenCalledWith('autopilot:cooldown:wallet-1', '1', 'EX', 43_200);
-      expect(redis.del).toHaveBeenCalledWith('autopilot:stability:wallet-1');
+      expect(redis.set).toHaveBeenCalledWith('autopilot:cooldown:wallet-1:u1', '1', 'EX', 43_200);
+      expect(redis.del).toHaveBeenCalledWith('autopilot:stability:wallet-1:u1');
     });
 
     it('sets cooldown before honoring shutdown that arrives during notification', async () => {
@@ -393,7 +393,7 @@ describe('autopilot evaluator', () => {
 
       await expect(evaluation).rejects.toMatchObject({ name: 'AbortError' });
       expect(redis.set).toHaveBeenCalledWith(
-        'autopilot:cooldown:wallet-1',
+        'autopilot:cooldown:wallet-1:u1',
         '1',
         'EX',
         86_400,
@@ -571,7 +571,7 @@ describe('autopilot evaluator', () => {
       await evaluateAllWallets();
 
       expect(mockNotifyConsolidationSuggestion).not.toHaveBeenCalled();
-      expect(redis.set).toHaveBeenCalledWith('autopilot:cooldown:wallet-1', '1', 'EX', 86_400);
+      expect(redis.set).toHaveBeenCalledWith('autopilot:cooldown:wallet-1:u1', '1', 'EX', 86_400);
     });
 
     it('falls back inline with only telegram when push notifications are disabled', async () => {
@@ -644,6 +644,26 @@ describe('autopilot evaluator', () => {
       expect(suggestion!.reason).toContain('Fees are low');
       expect(suggestion!.reason).toContain('20 total UTXOs could be consolidated');
       expect(suggestion!.reason).not.toContain('dust UTXOs found');
+    });
+
+    it('isolates stability/cooldown keys per user on shared wallets and passes wallet network to fee snapshots', async () => {
+      (mockGetEnabledAutopilotWallets as Mock).mockResolvedValueOnce([
+        { walletId: 'wallet-shared', walletName: 'Shared', userId: 'u1', network: 'mainnet', settings: baseSettings },
+        { walletId: 'wallet-shared', walletName: 'Shared', userId: 'u2', network: 'testnet', settings: baseSettings },
+      ]);
+      redis.exists
+        .mockResolvedValueOnce(1) // u1 in cooldown
+        .mockResolvedValueOnce(0); // u2 not in cooldown
+      redis.incr.mockResolvedValueOnce(2);
+
+      await evaluateAllWallets();
+
+      expect(mockGetLatestFeeSnapshot).toHaveBeenCalledWith('mainnet');
+      expect(mockGetLatestFeeSnapshot).toHaveBeenCalledWith('testnet');
+      expect(redis.exists).toHaveBeenCalledWith('autopilot:cooldown:wallet-shared:u1');
+      expect(redis.exists).toHaveBeenCalledWith('autopilot:cooldown:wallet-shared:u2');
+      expect(redis.set).toHaveBeenCalledWith('autopilot:cooldown:wallet-shared:u2', '1', 'EX', 86_400);
+      expect(redis.del).toHaveBeenCalledWith('autopilot:stability:wallet-shared:u2');
     });
 
     it('swallows top-level evaluator errors', async () => {

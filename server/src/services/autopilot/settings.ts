@@ -129,7 +129,13 @@ export async function updateWalletAutopilotSettings(
  * Returns wallet IDs and the associated user's settings.
  */
 export async function getEnabledAutopilotWallets(): Promise<
-  Array<{ walletId: string; walletName: string; userId: string; settings: WalletAutopilotSettings }>
+  Array<{
+    walletId: string;
+    walletName: string;
+    network: string;
+    userId: string;
+    settings: WalletAutopilotSettings;
+  }>
 > {
   // Find all users that have autopilot preferences set
   const users = await userRepository.findWithAutopilotPreferences();
@@ -137,6 +143,7 @@ export async function getEnabledAutopilotWallets(): Promise<
   const results: Array<{
     walletId: string;
     walletName: string;
+    network: string;
     userId: string;
     settings: WalletAutopilotSettings;
   }> = [];
@@ -147,22 +154,30 @@ export async function getEnabledAutopilotWallets(): Promise<
 
     if (!autopilot?.wallets) continue;
 
-    // Build set of wallet IDs this user has access to (for name lookup)
-    const accessibleWallets = new Map<string, string>();
+    // Build map of wallet IDs this user has access to (for name & network lookup)
+    const accessibleWallets = new Map<string, { name: string; network: string }>();
     for (const uw of user.wallets) {
-      accessibleWallets.set(uw.wallet.id, uw.wallet.name);
+      accessibleWallets.set(uw.wallet.id, {
+        name: uw.wallet.name,
+        network: (uw.wallet as { network?: string }).network ?? 'mainnet',
+      });
     }
     for (const gm of user.groupMemberships) {
       for (const w of gm.group.wallets) {
-        accessibleWallets.set(w.id, w.name);
+        accessibleWallets.set(w.id, {
+          name: w.name,
+          network: (w as { network?: string }).network ?? 'mainnet',
+        });
       }
     }
 
     for (const [walletId, settings] of Object.entries(autopilot.wallets)) {
-      if (settings.enabled && accessibleWallets.has(walletId)) {
+      const walletInfo = accessibleWallets.get(walletId);
+      if (settings.enabled && walletInfo) {
         results.push({
           walletId,
-          walletName: accessibleWallets.get(walletId) || 'Unknown',
+          walletName: walletInfo.name || 'Unknown',
+          network: walletInfo.network,
           userId: user.id,
           settings: { ...DEFAULT_AUTOPILOT_SETTINGS, ...settings },
         });

@@ -79,6 +79,8 @@ vi.mock('../../../src/services/price/providerSettings', () => ({
 }));
 
 import { getPriceService } from '../../../src/services/price';
+import { priceCache } from '../../../src/services/cache';
+import { readPriceCacheDurationMs } from '../../../src/services/price/providerSettings';
 
 describe('Price Service regressions', () => {
   beforeEach(async () => {
@@ -165,5 +167,28 @@ describe('Price Service regressions', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it('resets cache duration back to default during reloadProviders when persisted setting is cleared', async () => {
+    const priceService = getPriceService();
+    mockedAxios.get.mockImplementation((url: string) => {
+      if (url.includes('mempool.space')) {
+        return Promise.resolve({ data: { USD: 50000 } });
+      }
+      return Promise.reject(new Error('unused'));
+    });
+
+    vi.mocked(readPriceCacheDurationMs).mockResolvedValueOnce(180_000);
+    await priceService.reloadProviders();
+    await priceService.getPrice('USD', false);
+    expect(priceCache.set).toHaveBeenCalledWith(expect.any(String), expect.anything(), 180);
+
+    vi.mocked(priceCache.set).mockClear();
+    mockCacheStore.clear();
+
+    vi.mocked(readPriceCacheDurationMs).mockResolvedValueOnce(null);
+    await priceService.reloadProviders();
+    await priceService.getPrice('USD', false);
+    expect(priceCache.set).toHaveBeenCalledWith(expect.any(String), expect.anything(), 60);
   });
 });

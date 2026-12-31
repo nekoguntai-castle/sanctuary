@@ -157,6 +157,10 @@ describe('Device Repository', () => {
           OR: [
             { userId: 'user-456' },
             { users: { some: { userId: 'user-456' } } },
+            {
+              groupId: { not: null },
+              group: { members: { some: { userId: 'user-456' } } },
+            },
           ],
         },
         orderBy: { createdAt: 'desc' },
@@ -267,6 +271,10 @@ describe('Device Repository', () => {
           OR: [
             { userId: 'user-456' },
             { users: { some: { userId: 'user-456' } } },
+            {
+              groupId: { not: null },
+              group: { members: { some: { userId: 'user-456' } } },
+            },
           ],
         },
       });
@@ -297,7 +305,7 @@ describe('Device Repository', () => {
 
       expect(result).toBe(true);
       expect(prisma.deviceUser.count).toHaveBeenCalledWith({
-        where: { deviceId: 'device-123' },
+        where: { deviceId: 'device-123', role: { not: 'owner' } },
       });
     });
 
@@ -442,7 +450,7 @@ describe('Device Repository', () => {
 
       expect(result).toBe(5);
       expect(prisma.deviceUser.count).toHaveBeenCalledWith({
-        where: { deviceId: 'device-123' },
+        where: { deviceId: 'device-123', role: { not: 'owner' } },
       });
     });
 

@@ -54,6 +54,26 @@ export function registerCastVoteGuardContracts() {
     ).rejects.toThrow('already voted');
   });
 
+  it('throws ConflictError when draft has expired even if approval request has no expiresAt', async () => {
+    const pastDate = new Date(Date.now() - 1_000);
+    mockPolicyRepo.findApprovalRequestById.mockResolvedValue({
+      ...pendingRequest,
+      expiresAt: null,
+    });
+    mockPolicyRepo.findVoteByUserAndRequest.mockResolvedValue(null);
+    mockDraftRepo.findById.mockResolvedValue({
+      id: draftId,
+      userId: 'other-creator',
+      walletId,
+      status: 'unsigned',
+      expiresAt: pastDate,
+    });
+
+    await expect(
+      approvalService.castVote(requestId, otherUserId, 'approve')
+    ).rejects.toThrow('Draft has expired');
+  });
+
   it('throws ForbiddenError when self-approval is not allowed', async () => {
     const creatorId = faker.string.uuid();
     mockPolicyRepo.findApprovalRequestById.mockResolvedValue(pendingRequest);

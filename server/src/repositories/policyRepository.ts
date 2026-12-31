@@ -317,7 +317,7 @@ export async function findOverduePendingApprovalRequests(
   now: Date
 ): Promise<Array<Pick<ApprovalRequest, 'id' | 'draftTransactionId'>>> {
   return prisma.approvalRequest.findMany({
-    where: { status: 'pending', expiresAt: { lt: now } },
+    where: { status: 'pending', expiresAt: { lte: now } },
     select: { id: true, draftTransactionId: true },
     orderBy: { expiresAt: 'asc' },
     take: EXPIRY_SWEEP_LIMIT,

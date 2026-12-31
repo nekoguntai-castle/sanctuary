@@ -31,6 +31,7 @@ import { verifyGatewayRequest } from '../middleware/gatewayAuth';
 import { validate } from '../middleware/validate';
 import { createLogger } from '../utils/logger';
 import { mobilePermissionService, type MobileAction, ALL_MOBILE_ACTIONS } from '../services/mobilePermissions';
+import { hasAnyOwnerRestriction } from '../services/mobilePermissions/mobilePermissionService';
 import { asyncHandler } from '../errors/errorHandler';
 import { ErrorCodes, InvalidInputError } from '../errors/ApiError';
 import {
@@ -135,7 +136,7 @@ publicRouter.get('/mobile-permissions', authenticate, asyncHandler(async (req, r
         p.canDeleteWallet !== true ||
         p.canApproveTransaction !== true ||
         p.canManagePolicies !== true,
-      hasOwnerRestrictions: p.ownerMaxPermissions !== null,
+      hasOwnerRestrictions: hasAnyOwnerRestriction(p.ownerMaxPermissions),
       updatedAt: p.updatedAt.toISOString(),
     })),
   });

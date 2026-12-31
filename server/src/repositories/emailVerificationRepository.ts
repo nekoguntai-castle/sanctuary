@@ -104,7 +104,7 @@ export async function replaceUnusedForEmailUpdate(data: {
       : undefined;
 
     const current = await tx.user.findUniqueOrThrow({ where: { id: data.userId } });
-    if (current.email && current.emailVerified) {
+    if (token && current.email && current.emailVerified) {
       return { token, user: current, pendingEmail: email };
     }
 
@@ -194,7 +194,7 @@ export async function consumeForCurrentEmail(
       }
 
       const now = new Date();
-      if (now > token.expiresAt) {
+      if (now >= token.expiresAt) {
         return { success: false, error: 'EXPIRED_TOKEN', userId: token.userId };
       }
 
@@ -277,7 +277,7 @@ export async function deleteByUserId(userId: string): Promise<number> {
 export async function deleteExpired(): Promise<number> {
   const result = await prisma.emailVerificationToken.deleteMany({
     where: {
-      expiresAt: { lt: new Date() },
+      expiresAt: { lte: new Date() },
     },
   });
   return result.count;

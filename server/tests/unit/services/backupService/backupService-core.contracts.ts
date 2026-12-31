@@ -1342,12 +1342,24 @@ describe('BackupService', () => {
         requestHeadersRedacted: { Authorization: 'Bearer legacy' },
       };
       expect(processWebhookDeliveryRecords([delivered, dead, pending])).toEqual([
-        { ...delivered, requestHeadersRedacted: { 'X-Arbitrary': '[REDACTED]' } },
-        { ...dead, requestHeadersRedacted: null },
+        {
+          ...delivered,
+          attemptLeaseToken: null,
+          attemptLeaseExpiresAt: null,
+          requestHeadersRedacted: { 'X-Arbitrary': '[REDACTED]' },
+        },
+        {
+          ...dead,
+          attemptLeaseToken: null,
+          attemptLeaseExpiresAt: null,
+          requestHeadersRedacted: null,
+        },
         expect.objectContaining({
           id: 'delivery-3',
           status: 'dead',
           nextAttemptAt: null,
+          attemptLeaseToken: null,
+          attemptLeaseExpiresAt: null,
           requestHeadersRedacted: { Authorization: '[REDACTED]' },
         }),
       ]);

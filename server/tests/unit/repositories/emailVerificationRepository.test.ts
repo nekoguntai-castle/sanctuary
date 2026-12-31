@@ -230,16 +230,22 @@ describe('Email Verification Repository', () => {
       });
     });
 
-    it('records no token when token data is omitted', async () => {
+    it('updates email directly when token data is omitted (SMTP unconfigured / verification not required)', async () => {
       const verifiedUser = { id: testUserId, email: 'old@example.com', emailVerified: true };
+      const updatedUser = { id: testUserId, email: testEmail, emailVerified: false, emailVerifiedAt: null };
       (prisma.emailVerificationToken.deleteMany as Mock).mockResolvedValue({ count: 0 });
       (prisma.user.findUniqueOrThrow as Mock).mockResolvedValue(verifiedUser);
+      (prisma.user.update as Mock).mockResolvedValue(updatedUser);
 
       await expect(emailVerificationRepository.replaceUnusedForEmailUpdate({
         userId: testUserId,
         email: testEmail,
-      })).resolves.toEqual({ token: undefined, user: verifiedUser, pendingEmail: testEmail });
+      })).resolves.toEqual({ token: undefined, user: updatedUser });
       expect(prisma.emailVerificationToken.create).not.toHaveBeenCalled();
+      expect(prisma.user.update).toHaveBeenCalledWith({
+        where: { id: testUserId },
+        data: { email: testEmail, emailVerified: false, emailVerifiedAt: null },
+      });
     });
   });
 
@@ -580,7 +586,7 @@ describe('Email Verification Repository', () => {
       expect(result).toBe(5);
       expect(prisma.emailVerificationToken.deleteMany).toHaveBeenCalledWith({
         where: {
-          expiresAt: { lt: expect.any(Date) },
+          expiresAt: { lte: expect.any(Date) },
         },
       });
     });

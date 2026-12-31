@@ -259,7 +259,7 @@ async function loadPendingRequestOrExpire(
 }
 
 function isPastExpiry(request: Pick<ApprovalRequest, 'expiresAt'>, now = new Date()): boolean {
-  return request.expiresAt !== null && now > request.expiresAt;
+  return request.expiresAt !== null && now >= request.expiresAt;
 }
 
 /**
@@ -319,10 +319,16 @@ function ensureDraftNotResolved(draft: { approvalStatus?: string } | null | unde
   }
 }
 
-function ensureDraftActionable(draft: { status?: string } | null | undefined): void {
+function ensureDraftActionable(
+  draft: { status?: string; expiresAt?: Date | null } | null | undefined,
+  now = new Date(),
+): void {
   const status = draft?.status;
   if (status !== undefined && !ACTIONABLE_DRAFT_STATUSES.has(status)) {
     throw new ConflictError('Draft is no longer actionable');
+  }
+  if (draft?.expiresAt && now >= draft.expiresAt) {
+    throw new ConflictError('Draft has expired');
   }
 }
 

@@ -350,14 +350,14 @@ describe('User Repository', () => {
           preferences: true,
           wallets: {
             select: {
-              wallet: { select: { id: true, name: true } },
+              wallet: { select: { id: true, name: true, network: true } },
             },
           },
           groupMemberships: {
             select: {
               group: {
                 select: {
-                  wallets: { select: { id: true, name: true } },
+                  wallets: { select: { id: true, name: true, network: true } },
                 },
               },
             },

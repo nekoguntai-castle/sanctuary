@@ -105,7 +105,7 @@ export const registerPolicyRepositoryApprovalVoteContracts = () => {
 
       await expect(findOverduePendingApprovalRequests(now)).resolves.toEqual(rows);
       expect(prisma.approvalRequest.findMany).toHaveBeenCalledWith({
-        where: { status: 'pending', expiresAt: { lt: now } },
+        where: { status: 'pending', expiresAt: { lte: now } },
         select: { id: true, draftTransactionId: true },
         orderBy: { expiresAt: 'asc' },
         take: 500,

@@ -181,7 +181,7 @@ export const registerTransferQueriesExpiryContracts = () => {
         expect.objectContaining({
           where: expect.objectContaining({
             status: { in: ['pending', 'accepted'] },
-            expiresAt: { lt: expect.any(Date) },
+            expiresAt: { lte: expect.any(Date) },
           }),
           data: { status: 'expired' },
         })

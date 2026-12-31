@@ -52,6 +52,18 @@ import {
 
 const log = createLogger('MOBILE_PERM:SVC');
 
+/**
+ * True when an owner's max-permission cap object actually restricts at least
+ * one capability (has any entry set to `false`). An empty `{}` or all-`true`
+ * cap imposes no owner restriction.
+ */
+export function hasAnyOwnerRestriction(ownerMaxPermissions: unknown): boolean {
+  if (!ownerMaxPermissions || typeof ownerMaxPermissions !== 'object' || Array.isArray(ownerMaxPermissions)) {
+    return false;
+  }
+  return Object.values(ownerMaxPermissions as Record<string, unknown>).some((value) => value === false);
+}
+
 /** Any role grants the view actions, so batch helpers resolve them with this one. */
 const VIEW_ACTION_ROLE: WalletRole = 'viewer';
 
@@ -199,7 +211,7 @@ class MobilePermissionService {
 
     // Owner caps are separate from restrictions set by the user.
     const hasCustomRestrictions = hasSelfRestrictions(permission);
-    const hasOwnerRestrictions = permission?.ownerMaxPermissions != null;
+    const hasOwnerRestrictions = hasAnyOwnerRestriction(permission?.ownerMaxPermissions);
 
     return {
       walletId,
@@ -433,7 +445,7 @@ class MobilePermissionService {
         role,
         effectivePermissions,
         hasCustomRestrictions: hasSelfRestrictions(permission),
-        hasOwnerRestrictions: permission?.ownerMaxPermissions != null,
+        hasOwnerRestrictions: hasAnyOwnerRestriction(permission?.ownerMaxPermissions),
       };
     });
 

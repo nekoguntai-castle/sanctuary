@@ -216,15 +216,16 @@ export const walletOverviewTool: AssistantReadToolDefinition<typeof walletOvervi
   budgets: walletBudget,
   async execute(input, context) {
     await context.authorizeWalletAccess(input.walletId);
-    const [wallet, balance, txCount, utxoCount, draftCount, policies, activeInsightCount] = await Promise.all([
+    const [wallet, balance, txCount, utxoCount, draftCount, policyResult, activeInsightCount] = await Promise.all([
       walletRepository.findByIdWithAccess(input.walletId, context.actor.userId),
       utxoRepository.aggregateUnspent(input.walletId),
       transactionRepository.countByWalletId(input.walletId),
       utxoRepository.countByWalletId(input.walletId, { spent: false }),
       assistantReadRepository.countDrafts(input.walletId),
-      policyRepository.findAllPoliciesForWallet(input.walletId),
+      assistantReadRepository.findWalletPoliciesForAssistant(input.walletId, true),
       intelligenceRepository.countActiveInsights(input.walletId),
     ]);
+    const policies = policyResult.policies;
 
     if (!wallet) {
       throw new AssistantToolError(404, 'Wallet not found');

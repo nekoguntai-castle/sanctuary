@@ -311,6 +311,8 @@ export function processWebhookDeliveryRecords(records: BackupRecord[]): BackupRe
   return records.map(record => {
     const sanitizedRecord = {
       ...record,
+      attemptLeaseToken: null,
+      attemptLeaseExpiresAt: null,
       requestHeadersRedacted: redactWebhookDiagnosticHeaders(record.requestHeadersRedacted),
     };
     if (record.status === 'delivered' || record.status === 'dead') return sanitizedRecord;

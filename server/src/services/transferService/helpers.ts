@@ -22,10 +22,10 @@ export function calculateExpiryDate(days: number = DEFAULT_EXPIRY_DAYS): Date {
 }
 
 /**
- * Check if a transfer has expired
+ * Check if a transfer has expired (consistent with DB `expiresAt <= now`)
  */
-export function isExpired(expiresAt: Date): boolean {
-  return new Date() > expiresAt;
+export function isExpired(expiresAt: Date, now: Date = new Date()): boolean {
+  return now >= expiresAt;
 }
 
 /**
@@ -61,10 +61,14 @@ export async function checkResourceOwnership(
 export async function formatTransfer(transfer: TransferWithUsers): Promise<Transfer> {
   const resourceType = transfer.resourceType as ResourceType;
   const resourceName = await getResourceName(resourceType, transfer.resourceId);
+  const derivedStatus =
+    (transfer.status === 'pending' || transfer.status === 'accepted') && isExpired(transfer.expiresAt)
+      ? 'expired'
+      : (transfer.status as Transfer['status']);
   return {
     ...transfer,
     resourceType,
-    status: transfer.status as Transfer['status'],
+    status: derivedStatus,
     resourceName,
     fromUser: transfer.fromUser ? {
       id: transfer.fromUser.id,

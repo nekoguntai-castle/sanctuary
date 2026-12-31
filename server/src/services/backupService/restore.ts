@@ -475,6 +475,9 @@ async function invalidateCachesAfterRestore(): Promise<void> {
   await runBestEffortRestoreCleanup('fee cache clear', () => feeCache.clear());
   await runBestEffortRestoreCleanup('wallet log buffer clear', () => walletLogBuffer.clearAll());
   await runBestEffortRestoreCleanup('price service cache clear', () => getPriceService().clearCache());
+  await runBestEffortRestoreCleanup('price service provider reload', () =>
+    getPriceService().reloadProviders(),
+  );
   await runBestEffortRestoreCleanup('cross-replica cache invalidation broadcast', () => {
     getDistributedEventBus().emit('cache:invalidated', { scope: 'all' });
   });

@@ -80,6 +80,25 @@ export function liveTransferWhere(
   };
 }
 
+/** Shared predicate for overdue (expired pending/accepted) transfers. */
+export function expiredTransferWhere(
+  now: Date = new Date()
+): Prisma.OwnershipTransferWhereInput {
+  return {
+    status: { in: ['pending', 'accepted'] },
+    expiresAt: { lte: now },
+  };
+}
+
+/** True when a transfer row is effectively expired (either marked expired or overdue). */
+export function isTransferExpired(
+  transfer: Pick<OwnershipTransfer, 'status' | 'expiresAt'>,
+  now: Date = new Date()
+): boolean {
+  if (transfer.status === 'expired') return true;
+  return (transfer.status === 'pending' || transfer.status === 'accepted') && now >= transfer.expiresAt;
+}
+
 /**
  * Build where clause for user transfer queries
  */
@@ -103,6 +122,19 @@ function buildUserTransferWhere(
   // Status filter
   if (status === 'active') {
     Object.assign(where, liveTransferWhere(now));
+  } else if (status === 'pending' || status === 'accepted') {
+    where.status = status;
+    where.expiresAt = { gt: now };
+  } else if (status === 'expired') {
+    const expiredCondition: Prisma.OwnershipTransferWhereInput = {
+      OR: [{ status: 'expired' }, expiredTransferWhere(now)],
+    };
+    if (where.OR) {
+      where.AND = [{ OR: where.OR }, expiredCondition];
+      delete where.OR;
+    } else {
+      Object.assign(where, expiredCondition);
+    }
   } else if (status !== 'all') {
     where.status = status;
   }
@@ -360,12 +392,9 @@ export async function update(
  * Updates all pending/accepted transfers past their expiry date
  * Returns count of expired transfers
  */
-export async function expireOverdue(): Promise<number> {
+export async function expireOverdue(now: Date = new Date()): Promise<number> {
   const result = await prisma.ownershipTransfer.updateMany({
-    where: {
-      status: { in: ['pending', 'accepted'] },
-      expiresAt: { lt: new Date() },
-    },
+    where: expiredTransferWhere(now),
     data: {
       status: 'expired',
     },
@@ -397,6 +426,8 @@ export const transferRepository = {
   hasActiveTransfer,
   expireOverdueForResource,
   liveTransferWhere,
+  expiredTransferWhere,
+  isTransferExpired,
   isDirectResourceOwner,
   isEffectiveResourceOwner,
   lockResourceOwnership,

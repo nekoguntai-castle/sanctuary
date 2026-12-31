@@ -388,6 +388,7 @@ describe('autopilot settings service', () => {
         {
           walletId: 'wallet-direct',
           walletName: 'Direct Wallet',
+          network: 'mainnet',
           userId: 'u1',
           settings: expect.objectContaining({
             enabled: true,
@@ -402,6 +403,7 @@ describe('autopilot settings service', () => {
         {
           walletId: 'wallet-group',
           walletName: 'Group Wallet',
+          network: 'mainnet',
           userId: 'u2',
           settings: expect.objectContaining({
             enabled: true,

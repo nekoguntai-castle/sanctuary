@@ -367,18 +367,26 @@ export async function findRevokedTokenByJti(
   });
 }
 
+const JWT_REVOCATION_ONLY_WHERE = {
+  OR: [{ reason: null }, { reason: { not: 'totp-step-consumed' } }],
+};
+
 /**
- * Count all revoked tokens
+ * Count all revoked JWTs (excluding TOTP replay-protection markers).
  */
 export async function countRevokedTokens(): Promise<number> {
-  return prisma.revokedToken.count();
+  return prisma.revokedToken.count({
+    where: JWT_REVOCATION_ONLY_WHERE,
+  });
 }
 
 /**
- * Delete all revoked tokens
+ * Delete all revoked JWTs (preserving active TOTP replay-protection markers).
  */
 export async function deleteAllRevokedTokens(): Promise<void> {
-  await prisma.revokedToken.deleteMany();
+  await prisma.revokedToken.deleteMany({
+    where: JWT_REVOCATION_ONLY_WHERE,
+  });
 }
 
 /**

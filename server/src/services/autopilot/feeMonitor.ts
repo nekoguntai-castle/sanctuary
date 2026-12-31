@@ -12,26 +12,35 @@ import { getErrorMessage } from '../../utils/errors';
 import { safeJsonParseUntyped } from '../../utils/safeJson';
 import type { FeeSnapshot } from './types';
 import { getConfig } from '../../config';
+import type { NetworkType } from '../../config/types';
 
 const log = createLogger('AUTOPILOT:SVC_FEES');
 
-const REDIS_KEY = 'autopilot:fees';
+const REDIS_KEY_PREFIX = 'autopilot:fees';
 /** Keep ~24h of snapshots at 10-min intervals */
 const MAX_SNAPSHOTS = 144;
 
+function getFeeRedisKey(network?: string): string {
+  const resolved = network || getConfig().bitcoin.network;
+  return `${REDIS_KEY_PREFIX}:${resolved}`;
+}
+
 /**
- * Record a fee snapshot to Redis.
+ * Record a fee snapshot to Redis for the given (or configured) network.
  * Called by the recurring worker job every 10 minutes.
  */
-export async function recordFeeSnapshot(): Promise<void> {
+export async function recordFeeSnapshot(network?: NetworkType): Promise<void> {
   const redis = getRedisClient();
   if (!redis || !isRedisConnected()) {
     log.warn('Redis not available, skipping fee snapshot');
     return;
   }
 
+  const targetNetwork: NetworkType = network ?? getConfig().bitcoin.network;
+  const redisKey = getFeeRedisKey(targetNetwork);
+
   try {
-    const fees = await getAdvancedFeeEstimates(getConfig().bitcoin.network);
+    const fees = await getAdvancedFeeEstimates(targetNetwork);
     const now = Date.now();
 
     const snapshot: FeeSnapshot = {
@@ -44,15 +53,16 @@ export async function recordFeeSnapshot(): Promise<void> {
     };
 
     // Add to sorted set (score = timestamp)
-    await redis.zadd(REDIS_KEY, now, JSON.stringify(snapshot));
+    await redis.zadd(redisKey, now, JSON.stringify(snapshot));
 
     // Prune old entries beyond MAX_SNAPSHOTS
-    const count = await redis.zcard(REDIS_KEY);
+    const count = await redis.zcard(redisKey);
     if (count > MAX_SNAPSHOTS) {
-      await redis.zremrangebyrank(REDIS_KEY, 0, count - MAX_SNAPSHOTS - 1);
+      await redis.zremrangebyrank(redisKey, 0, count - MAX_SNAPSHOTS - 1);
     }
 
     log.debug('Recorded fee snapshot', {
+      network: targetNetwork,
       economy: fees.slow.feeRate,
       minimum: fees.minimum.feeRate,
     });
@@ -62,14 +72,14 @@ export async function recordFeeSnapshot(): Promise<void> {
 }
 
 /**
- * Get recent fee snapshots within the given window.
+ * Get recent fee snapshots within the given window for the given (or configured) network.
  */
-export async function getRecentFees(windowMinutes: number = 60): Promise<FeeSnapshot[]> {
+export async function getRecentFees(windowMinutes: number = 60, network?: string): Promise<FeeSnapshot[]> {
   const redis = getRedisClient();
   if (!redis || !isRedisConnected()) return [];
 
   const cutoff = Date.now() - windowMinutes * 60 * 1000;
-  const entries = await redis.zrangebyscore(REDIS_KEY, cutoff, '+inf');
+  const entries = await redis.zrangebyscore(getFeeRedisKey(network), cutoff, '+inf');
 
   const snapshots: FeeSnapshot[] = [];
   for (const entry of entries) {
@@ -83,13 +93,13 @@ export async function getRecentFees(windowMinutes: number = 60): Promise<FeeSnap
 }
 
 /**
- * Get the latest fee snapshot.
+ * Get the latest fee snapshot for the given (or configured) network.
  */
-export async function getLatestFeeSnapshot(): Promise<FeeSnapshot | null> {
+export async function getLatestFeeSnapshot(network?: string): Promise<FeeSnapshot | null> {
   const redis = getRedisClient();
   if (!redis || !isRedisConnected()) return null;
 
-  const entries = await redis.zrevrange(REDIS_KEY, 0, 0);
+  const entries = await redis.zrevrange(getFeeRedisKey(network), 0, 0);
   if (entries.length === 0) return null;
 
   return safeJsonParseUntyped<FeeSnapshot | null>(entries[0], null, 'latest fee snapshot');
@@ -98,8 +108,8 @@ export async function getLatestFeeSnapshot(): Promise<FeeSnapshot | null> {
 /**
  * Check if the current economy fee rate is at or below the threshold.
  */
-export async function isFeeLow(maxFeeRate: number): Promise<boolean> {
-  const latest = await getLatestFeeSnapshot();
+export async function isFeeLow(maxFeeRate: number, network?: string): Promise<boolean> {
+  const latest = await getLatestFeeSnapshot(network);
   if (!latest) return false;
 
   return latest.economy <= maxFeeRate;

@@ -118,6 +118,8 @@ class PriceService {
   private applyCacheDurationMs(durationMs: number | null): void {
     if (durationMs !== null && Number.isFinite(durationMs) && durationMs > 0) {
       this.cacheDurationSec = Math.max(1, Math.round(durationMs / 1000));
+    } else if (durationMs === null) {
+      this.cacheDurationSec = CacheTTL.btcPrice;
     }
   }
 
@@ -214,9 +216,15 @@ class PriceService {
   }
 
   async reloadProviders(enabledProviderNames?: PriceProviderName[]): Promise<void> {
-    const config = enabledProviderNames
-      ? { enabled: enabledProviderNames }
-      : await readPriceProviderConfig();
+    const [config, persistedDurationMs] = await Promise.all([
+      enabledProviderNames
+        ? Promise.resolve({ enabled: enabledProviderNames })
+        : readPriceProviderConfig(),
+      enabledProviderNames ? Promise.resolve(undefined) : readPriceCacheDurationMs(),
+    ]);
+    if (persistedDurationMs !== undefined) {
+      this.applyCacheDurationMs(persistedDurationMs);
+    }
     const reload = this.registryReload.then(
       () => this.replaceRegistry(config.enabled),
       () => this.replaceRegistry(config.enabled),

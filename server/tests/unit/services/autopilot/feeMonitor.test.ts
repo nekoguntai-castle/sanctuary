@@ -79,13 +79,13 @@ describe('autopilot feeMonitor', () => {
     await recordFeeSnapshot();
 
     expect(redis.zadd).toHaveBeenCalledTimes(1);
-    expect(redis.zadd.mock.calls[0][0]).toBe('autopilot:fees');
+    expect(redis.zadd.mock.calls[0][0]).toBe('autopilot:fees:mainnet');
     expect(typeof redis.zadd.mock.calls[0][1]).toBe('number');
     const payload = JSON.parse(redis.zadd.mock.calls[0][2] as string);
     expect(payload.economy).toBe(10);
     expect(payload.minimum).toBe(2);
 
-    expect(redis.zremrangebyrank).toHaveBeenCalledWith('autopilot:fees', 0, 55);
+    expect(redis.zremrangebyrank).toHaveBeenCalledWith('autopilot:fees:mainnet', 0, 55);
   });
 
   it('does not prune when snapshot count is within retention window', async () => {
@@ -145,7 +145,7 @@ describe('autopilot feeMonitor', () => {
       },
     ]);
     expect(redis.zrangebyscore).toHaveBeenCalledWith(
-      'autopilot:fees',
+      'autopilot:fees:mainnet',
       expect.any(Number),
       '+inf'
     );
