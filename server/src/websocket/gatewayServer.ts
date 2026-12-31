@@ -451,6 +451,9 @@ export class GatewayWebSocketServer {
    * Send event to connected gateway
    */
   public sendEvent(event: OutboundEvent): Promise<void> {
+    if (event.type === 'log' || (!this.isGatewayConnected() && !isHoldable(event))) {
+      return Promise.resolve();
+    }
     return this.enqueue({ event, acceptedAt: Date.now(), failures: 0 });
   }
 

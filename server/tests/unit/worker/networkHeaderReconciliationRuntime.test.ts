@@ -258,4 +258,19 @@ describe('networkHeaderReconciliationRuntime', () => {
     await Promise.all([recovering, stopping]);
     expect(stopped).toBe(true);
   });
+
+  it('drops retired network fetchers on onNetworkTeardown so recoverDue does not call a torn-down socket', async () => {
+    const { runtime, dependencies, reconciler } = harness();
+    const staleFetcher = vi.fn();
+    await runtime.observe('mainnet', { height: 1, hex: HEADER }, staleFetcher);
+    reconciler.attempt.mockClear();
+
+    runtime.onNetworkTeardown('mainnet');
+    dependencies.findDue.mockResolvedValueOnce([{ network: 'mainnet' } as NetworkHeaderReconciliationState]);
+    await runtime.recoverDue();
+
+    expect(dependencies.claim).not.toHaveBeenCalled();
+    expect(reconciler.attempt).not.toHaveBeenCalled();
+    expect(staleFetcher).not.toHaveBeenCalled();
+  });
 });

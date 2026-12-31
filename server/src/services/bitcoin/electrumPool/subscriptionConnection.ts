@@ -61,7 +61,10 @@ export async function getSubscriptionConnection(
     if (conn && conn.state !== 'closed' && conn.client.isConnected()) {
       return conn.client;
     }
-    // Subscription connection is dead, clear it
+    // Subscription connection is dead, release its dedicated flag before replacing it
+    if (conn) {
+      conn.isDedicated = false;
+    }
     subscriptionConnectionId.value = null;
   }
 

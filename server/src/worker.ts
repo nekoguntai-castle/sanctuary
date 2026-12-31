@@ -121,6 +121,8 @@ let jobQueue: WorkerJobQueue | null = null;
 let electrumManager: ElectrumSubscriptionManager | null = null;
 let healthServer: HealthServerHandle | null = null;
 let reconciliationTimer: NodeJS.Timeout | null = null;
+let reconciliationInFlight = false;
+let reconciliationPromise: Promise<void> | null = null;
 let scheduleReconciliationTimer: NodeJS.Timeout | null = null;
 let periodicScheduleReconciliation: Promise<void> | null = null;
 let metricsTimer: NodeJS.Timeout | null = null;
@@ -466,11 +468,17 @@ async function startWorker(): Promise<void> {
       : (electrumManager?.getSubscriptionOwnershipEpoch() ?? null),
   );
   electrumManager = new ElectrumSubscriptionManager({
-    onHeaderObservation: (network, observation, fetchHeaders) => (
-      networkHeaderReconciliationRuntime!.observe(network, observation, fetchHeaders)
-    ),
+    onHeaderObservation: (network, observation, fetchHeaders) => {
+      if (isShuttingDown || !networkHeaderReconciliationRuntime) {
+        return Promise.resolve(null);
+      }
+      return networkHeaderReconciliationRuntime.observe(network, observation, fetchHeaders);
+    },
     onAddressActivity: handleAddressActivity,
     onNetworkReady: enrollPendingSubscriptionPage,
+    onNetworkTeardown: (network) => {
+      networkHeaderReconciliationRuntime?.onNetworkTeardown(network);
+    },
     onSubscriptionStatuses: recordSubscriptionStatuses,
   });
   subscriptionCheckpointRuntime = createProductionSubscriptionCheckpointRuntime(
@@ -617,18 +625,24 @@ async function startWorker(): Promise<void> {
  */
 function startReconciliationTimer(): void {
   // Run reconciliation periodically
-  reconciliationTimer = setInterval(async () => {
-    if (isShuttingDown || !electrumManager) return;
+  reconciliationTimer = setInterval(() => {
+    if (isShuttingDown || !electrumManager || reconciliationInFlight) return;
 
-    try {
-      const network = getConfig().bitcoin.network as BitcoinNetwork;
-      await enrollPendingSubscriptionPage(network);
-      await electrumManager.reconcileSubscriptions();
-    } catch (error) {
-      log.error('Subscription reconciliation failed', {
-        error: getErrorMessage(error),
-      });
-    }
+    reconciliationInFlight = true;
+    reconciliationPromise = (async () => {
+      try {
+        const network = getConfig().bitcoin.network as BitcoinNetwork;
+        await enrollPendingSubscriptionPage(network);
+        await electrumManager?.reconcileSubscriptions();
+      } catch (error) {
+        log.error('Subscription reconciliation failed', {
+          error: getErrorMessage(error),
+        });
+      } finally {
+        reconciliationInFlight = false;
+        reconciliationPromise = null;
+      }
+    })();
   }, RECONCILIATION_INTERVAL_MS);
   reconciliationTimer.unref?.();
 
@@ -859,40 +873,27 @@ async function shutdown(signal: string, exitCode: 0 | 1 = 0): Promise<void> {
   // keeps its dependencies alive until the complete predecessor chain settles.
   await drainSubscriptionStatusTails(subscriptionStatusTails);
 
-  // Wait for in-flight periodic checkpoint/status-refresh ticks before tearing down dependencies.
-  await Promise.allSettled([subscriptionCheckpointPromise, subscriptionStatusRefreshPromise]);
+  // Wait for in-flight periodic checkpoint/status-refresh/reconciliation ticks before tearing down dependencies.
+  await Promise.allSettled([
+    subscriptionCheckpointPromise,
+    subscriptionStatusRefreshPromise,
+    reconciliationPromise,
+  ]);
   subscriptionCheckpointCursors.clear();
   subscriptionStatusRefreshTracker.clear();
   subscriptionCheckpointInFlight = false;
   subscriptionStatusRefreshInFlight = false;
-  if (networkHeaderReconciliationRuntime) {
-    try {
-      await networkHeaderReconciliationRuntime.stop();
-    } catch (err) {
-      log.error('Error stopping network-header reconciliation', {
-        error: getErrorMessage(err),
-      });
-    }
-    networkHeaderReconciliationRuntime = null;
-  }
+  reconciliationInFlight = false;
 
   // Stop health server first
   await runWorkerCleanup('Error closing support capture participant', stopCaptureParticipant);
-
   if (healthServer) {
-    try {
-      await healthServer.close();
-    } catch (err) {
-      log.error('Error closing health server', { error: getErrorMessage(err) });
-    }
+    const server = healthServer;
+    await runWorkerCleanup('Error closing health server', () => server.close());
   }
-
   if (walletSyncRecoveryRuntime) {
-    try {
-      await walletSyncRecoveryRuntime.stop();
-    } catch (err) {
-      log.error('Error stopping wallet-sync recovery', { error: getErrorMessage(err) });
-    }
+    const runtime = walletSyncRecoveryRuntime;
+    await runWorkerCleanup('Error stopping wallet-sync recovery', () => runtime.stop());
     walletSyncRecoveryRuntime = null;
   }
 
@@ -902,21 +903,21 @@ async function shutdown(signal: string, exitCode: 0 | 1 = 0): Promise<void> {
   // Drain job queue before tearing down Electrum subscriptions and checkpoint
   // runtimes so in-flight sync jobs never see nulled runtime dependencies.
   if (jobQueue) {
-    try {
-      await jobQueue.shutdown();
-    } catch (err) {
-      log.error('Error shutting down job queue', { error: getErrorMessage(err) });
-    }
+    const queue = jobQueue;
+    await runWorkerCleanup('Error shutting down job queue', () => queue.shutdown());
   }
 
-  // Stop Electrum subscriptions
+  // Stop Electrum subscriptions before stopping network-header reconciliation
+  // so no live header event arrives after the reconciliation runtime is nulled.
   if (electrumManager) {
-    try {
-      await electrumManager.stop();
-    } catch (err) {
-      log.error('Error stopping Electrum manager', { error: getErrorMessage(err) });
-    }
+    const manager = electrumManager;
+    await runWorkerCleanup('Error stopping Electrum manager', () => manager.stop());
     electrumManager = null;
+  }
+  if (networkHeaderReconciliationRuntime) {
+    const runtime = networkHeaderReconciliationRuntime;
+    await runWorkerCleanup('Error stopping network-header reconciliation', () => runtime.stop());
+    networkHeaderReconciliationRuntime = null;
   }
   subscriptionCheckpointRuntime = null;
 
@@ -934,11 +935,8 @@ async function shutdown(signal: string, exitCode: 0 | 1 = 0): Promise<void> {
 
   // Stop publishing WebSocket events before the shared Redis client closes
   if (stopUiEventBridge) {
-    try {
-      await stopUiEventBridge();
-    } catch (err) {
-      log.error('Error shutting down Redis WebSocket bridge', { error: getErrorMessage(err) });
-    }
+    const stopBridge = stopUiEventBridge;
+    await runWorkerCleanup('Error shutting down Redis WebSocket bridge', () => stopBridge());
     stopUiEventBridge = null;
   }
 

@@ -645,4 +645,30 @@ describe('push events that could not be delivered', () => {
       0,
     );
   });
+
+  it('short-circuits log events and non-holdable events without a gateway before chaining sendTail', async () => {
+    const server = new GatewayWebSocketServer();
+    const originalTail = (server as any).sendTail;
+
+    await server.sendEvent({ type: 'log', walletId: 'w1', data: { message: 'syncing' } } as any);
+    await server.sendEvent({ type: 'sync', walletId: 'w1', data: { inProgress: true } } as any);
+
+    expect((server as any).sendTail).toBe(originalTail);
+    expect(mocks.mapGatewayEvent).not.toHaveBeenCalled();
+
+    // Non-holdable event queued while a gateway is connected, then gateway disconnects before delivery.
+    const client = connect(server);
+    let release!: () => void;
+    mocks.mapGatewayEvent.mockImplementationOnce((event) => new Promise((resolve) => {
+      release = () => resolve(event);
+    }));
+    const first = server.sendEvent(txEvent('tx-block'));
+    const queuedSync = server.sendEvent({ type: 'sync', walletId: 'w1', data: { inProgress: true } } as any);
+    await settle();
+    client.emit('close');
+    release();
+    await Promise.all([first, queuedSync]);
+    expect((server as any).held.some((h: any) => h.event.type === 'sync')).toBe(false);
+    server.close();
+  });
 });

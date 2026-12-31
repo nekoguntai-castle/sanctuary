@@ -87,6 +87,8 @@ export interface AuthCallbacks {
   completeClientRegistration(client: AuthenticatedWebSocket): void;
   /** Send a message to the client */
   sendToClient(client: AuthenticatedWebSocket, message: unknown): boolean;
+  /** Optional hook invoked once async upgrade authentication settles (success or failure). */
+  onAuthSettled?(client: AuthenticatedWebSocket): void;
 }
 
 /**
@@ -182,6 +184,9 @@ export function authenticateOnUpgrade(
         if (!isClientLiveForAdmission(client)) return;
         log.error('WebSocket authentication failed', { error: String(err) });
         client.close(1008, 'Authentication failed');
+      })
+      .finally(() => {
+        callbacks.onAuthSettled?.(client);
       });
     return true; // Async auth in progress
   }

@@ -137,6 +137,10 @@ export function createNetworkHeaderReconciliationRuntime(
     return recoveryScan;
   }
 
+  function onNetworkTeardown(network: NetworkType): void {
+    work.delete(network);
+  }
+
   async function stop(): Promise<void> {
     stopped = true;
     const tails = [...work.values()].map(({ tail }) => tail);
@@ -145,7 +149,7 @@ export function createNetworkHeaderReconciliationRuntime(
     work.clear();
   }
 
-  return { observe, recoverDue, stop };
+  return { observe, recoverDue, onNetworkTeardown, stop };
 }
 
 export type NetworkHeaderReconciliationRuntime = ReturnType<

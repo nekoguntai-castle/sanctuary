@@ -55,6 +55,8 @@ export interface ElectrumManagerCallbacks {
   ) => void;
   /** Called after a network connection is ready, before current addresses are reconciled. */
   onNetworkReady?: (network: BitcoinNetwork) => Promise<void>;
+  /** Called when a network subscription client is torn down so retired fetchers are cleared. */
+  onNetworkTeardown?: (network: BitcoinNetwork) => void;
   /**
    * Called with authoritative statuses returned while subscribing, reconnecting
    * or refreshing. `source` says which path observed them; live notifications

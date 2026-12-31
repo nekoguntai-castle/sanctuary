@@ -42,6 +42,34 @@ export interface ChannelCallbacks {
   getSubscriptions(): Map<string, Set<AuthenticatedWebSocket>>;
 }
 
+function emitSubscriptionLimitExceeded(
+  client: AuthenticatedWebSocket,
+  channel: string,
+  callbacks: ChannelCallbacks
+): void {
+  log.warn('Subscription limit exceeded', {
+    userId: client.userId,
+    subscriptionCount: client.subscriptions.size,
+    channel,
+  });
+  websocketRateLimitHits.inc({ reason: 'subscription_limit' });
+  recordRateLimitEvent(
+    client.userId || null,
+    'subscription_limit',
+    `${client.subscriptions.size}/${MAX_SUBSCRIPTIONS_PER_CONNECTION} subscriptions`
+  );
+  callbacks.sendToClient(client, {
+    type: 'error',
+    data: {
+      code: 'SUBSCRIPTION_LIMIT_EXCEEDED',
+      message: `Subscription limit of ${MAX_SUBSCRIPTIONS_PER_CONNECTION} exceeded`,
+      current: client.subscriptions.size,
+      limit: MAX_SUBSCRIPTIONS_PER_CONNECTION,
+      hint: 'Consider using fewer subscriptions or increase MAX_WS_SUBSCRIPTIONS',
+    },
+  });
+}
+
 /**
  * Handle subscription request
  * SECURITY: Validates that user has access to wallet-specific channels
@@ -57,28 +85,7 @@ export async function handleSubscribe(
 
   // Check subscription limit
   if (client.subscriptions.size >= MAX_SUBSCRIPTIONS_PER_CONNECTION) {
-    log.warn('Subscription limit exceeded', {
-      userId: client.userId,
-      subscriptionCount: client.subscriptions.size,
-      channel,
-    });
-    // Record metric and event
-    websocketRateLimitHits.inc({ reason: 'subscription_limit' });
-    recordRateLimitEvent(
-      client.userId || null,
-      'subscription_limit',
-      `${client.subscriptions.size}/${MAX_SUBSCRIPTIONS_PER_CONNECTION} subscriptions`
-    );
-    callbacks.sendToClient(client, {
-      type: 'error',
-      data: {
-        code: 'SUBSCRIPTION_LIMIT_EXCEEDED',
-        message: `Subscription limit of ${MAX_SUBSCRIPTIONS_PER_CONNECTION} exceeded`,
-        current: client.subscriptions.size,
-        limit: MAX_SUBSCRIPTIONS_PER_CONNECTION,
-        hint: 'Consider using fewer subscriptions or increase MAX_WS_SUBSCRIPTIONS',
-      },
-    });
+    emitSubscriptionLimitExceeded(client, channel, callbacks);
     return;
   }
 
@@ -129,8 +136,12 @@ export async function handleSubscribe(
     }
   }
 
-  // Add to subscriptions
+  // Add to subscriptions (re-check cap synchronously after async access check)
   if (!client.subscriptions.has(channel)) {
+    if (client.subscriptions.size >= MAX_SUBSCRIPTIONS_PER_CONNECTION) {
+      emitSubscriptionLimitExceeded(client, channel, callbacks);
+      return;
+    }
     client.subscriptions.add(channel);
     bumpSubscriptionGeneration(client);
     if (!subscriptions.has(channel)) subscriptions.set(channel, new Set());
@@ -258,6 +269,16 @@ export async function handleSubscribeBatch(
           continue;
         }
       }
+    }
+
+    // Re-check cap synchronously after async access check
+    if (client.subscriptions.has(channel)) {
+      subscribed.push(channel);
+      continue;
+    }
+    if (client.subscriptions.size >= MAX_SUBSCRIPTIONS_PER_CONNECTION) {
+      errors.push({ channel, reason: 'Subscription limit reached' });
+      continue;
     }
 
     // Add to subscriptions

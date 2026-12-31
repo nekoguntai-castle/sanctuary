@@ -165,7 +165,7 @@ export async function reconnectConnection(
         return;
       }
 
-      conn.state = 'idle';
+      conn.state = conn.isDedicated ? 'active' : 'idle';
       conn.lastHealthCheck = new Date();
       log.info(`Reconnected ${conn.id}`);
 
@@ -186,6 +186,12 @@ export async function reconnectConnection(
       log.warn(`Reconnect attempt ${attempt} failed for ${conn.id}`, {
         error: getErrorMessage(error),
       });
+
+      if (shouldAbort?.()) {
+        conn.state = 'closed';
+        connections.delete(conn.id);
+        return;
+      }
 
       if (attempt < config.maxReconnectAttempts) {
         const delay = config.reconnectDelayMs * Math.pow(2, attempt - 1);
@@ -228,6 +234,7 @@ export function disconnectServerConnections(
   log.info(`Disconnecting ${serverConnections.length} connections to server ${serverId}`);
 
   for (const [connId, conn] of serverConnections) {
+    conn.state = 'closed';
     try {
       conn.client.disconnect();
       connections.delete(connId);

@@ -94,7 +94,7 @@ export class ElectrumSubscriptionManager {
       ];
       this.configChangeUnsubscribe = () => unsubscribers.forEach((unsubscribe) => unsubscribe());
     }
-    if (this.isRunningFlag) {
+    if (this.isRunningFlag || this.startupInFlight) {
       log.warn('Electrum manager already running');
       return;
     }
@@ -157,13 +157,11 @@ export class ElectrumSubscriptionManager {
       for (const network of startupNetworks) {
         await this.doConnectNetwork(network, ownershipEpoch);
         if (!this.hasOwnership(ownershipEpoch)) {
-          await this.stopRunningManager();
           return;
         }
         if (this.networks.get(network)?.connected) {
           await this.callbacks.onNetworkReady?.(network);
           if (!this.hasOwnership(ownershipEpoch)) {
-            await this.stopRunningManager();
             return;
           }
         }
@@ -177,7 +175,6 @@ export class ElectrumSubscriptionManager {
         () => this.hasOwnership(ownershipEpoch),
       );
       if (!this.hasOwnership(ownershipEpoch)) {
-        await this.stopRunningManager();
         return;
       }
       // Start health check timer
@@ -195,7 +192,9 @@ export class ElectrumSubscriptionManager {
       await this.stopRunningManager();
       throw error;
     } finally {
-      this.startupInFlight = false;
+      if (this.ownershipEpoch === ownershipEpoch) {
+        this.startupInFlight = false;
+      }
     }
   }
 
@@ -219,7 +218,7 @@ export class ElectrumSubscriptionManager {
     if (!this.isSubscriptionOwner()) return;
     for (const [net, state] of this.networks) {
       if (network && net !== network) continue;
-      teardownNetworkState(state);
+      teardownNetworkState(state, this.callbacks.onNetworkTeardown);
       state.reconnectAttempts = 0;
       this.doScheduleReconnect(net);
     }
@@ -567,6 +566,7 @@ export class ElectrumSubscriptionManager {
       || this.networks.size > 0
       || this.addressToWallet.size > 0;
     this.isRunningFlag = false;
+    this.startupInFlight = false;
     this.ownershipEpoch += 1;
     if (hadRuntime) log.info('Stopping Electrum subscription manager...');
 
@@ -588,7 +588,7 @@ export class ElectrumSubscriptionManager {
         clearTimeout(state.reconnectTimer);
         state.reconnectTimer = null;
       }
-      teardownNetworkState(state);
+      teardownNetworkState(state, this.callbacks.onNetworkTeardown);
     }
 
     // Clear state

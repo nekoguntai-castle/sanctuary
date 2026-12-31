@@ -718,21 +718,28 @@ describe('RedisWebSocketBridge (connected mode)', () => {
     });
 
     it('starts again when re-initialized after a shutdown that raced an in-flight attempt', async () => {
-      const slowPublisher = createMockPubSubClient({ autoConnect: false });
+      let releaseSubscribe!: () => void;
+      const slowPublisher = createMockPubSubClient({ status: 'ready' });
+      const slowSubscriber = createMockPubSubClient({ status: 'ready' });
+      slowSubscriber.subscribe.mockImplementationOnce(() => new Promise<void>((resolve) => {
+        releaseSubscribe = resolve;
+      }));
+      const freshPublisher = createMockPubSubClient({ status: 'ready' });
       const { initializeRedisBridge, shutdownRedisBridge, redisBridge, mocks } =
-        await loadBridgeWithMocks({ publisher: slowPublisher });
-      const freshPublisher = createMockPubSubClient({ autoConnect: true });
+        await loadBridgeWithMocks({ publisher: slowPublisher, subscriber: slowSubscriber });
       mocks.rootClient.duplicate.mockReset();
       mocks.rootClient.duplicate
         .mockReturnValueOnce(slowPublisher)
+        .mockReturnValueOnce(slowSubscriber)
         .mockReturnValueOnce(freshPublisher);
 
-      const first = initializeRedisBridge({ publishOnly: true });
-      await shutdownRedisBridge();
-      // Restarted before the abandoned attempt has finished connecting.
+      const first = initializeRedisBridge();
+      await vi.waitFor(() => expect(releaseSubscribe).toBeTypeOf('function'));
+      // Shutdown starts while subscribe is still in flight; restart is queued behind it.
+      const stop = shutdownRedisBridge();
       const second = initializeRedisBridge({ publishOnly: true });
-      slowPublisher.emit('ready');
-      await Promise.all([first, second]);
+      releaseSubscribe();
+      await Promise.all([first, stop, second]);
       await vi.waitFor(() => expect(redisBridge.isActive()).toBe(true));
 
       // The abandoned connection was released, and the live one is the new one.
@@ -744,19 +751,25 @@ describe('RedisWebSocketBridge (connected mode)', () => {
     });
 
     it('drops a restart that was queued before a later shutdown', async () => {
-      const slowPublisher = createMockPubSubClient({ autoConnect: false });
+      let releaseSubscribe!: () => void;
+      const slowPublisher = createMockPubSubClient({ status: 'ready' });
+      const slowSubscriber = createMockPubSubClient({ status: 'ready' });
+      slowSubscriber.subscribe.mockImplementationOnce(() => new Promise<void>((resolve) => {
+        releaseSubscribe = resolve;
+      }));
       const { initializeRedisBridge, shutdownRedisBridge, redisBridge, mocks } =
-        await loadBridgeWithMocks({ publisher: slowPublisher });
+        await loadBridgeWithMocks({ publisher: slowPublisher, subscriber: slowSubscriber });
 
-      const first = initializeRedisBridge({ publishOnly: true });
-      await shutdownRedisBridge();
+      const first = initializeRedisBridge();
+      await vi.waitFor(() => expect(releaseSubscribe).toBeTypeOf('function'));
+      const stop1 = shutdownRedisBridge();
       const second = initializeRedisBridge({ publishOnly: true });
-      await shutdownRedisBridge();
-      slowPublisher.emit('ready');
-      await Promise.all([first, second]);
+      const stop2 = shutdownRedisBridge();
+      releaseSubscribe();
+      await Promise.all([first, stop1, second, stop2]);
 
       expect(redisBridge.isActive()).toBe(false);
-      expect(mocks.rootClient.duplicate).toHaveBeenCalledTimes(1);
+      expect(mocks.rootClient.duplicate).toHaveBeenCalledTimes(2);
     });
 
     it('ignores an explicit initialize while an attempt is in flight', async () => {

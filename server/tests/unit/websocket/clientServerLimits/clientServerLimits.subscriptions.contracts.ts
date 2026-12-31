@@ -391,4 +391,78 @@ export const registerClientServerLimitSubscriptionContracts = () => {
       process.off('unhandledRejection', onUnhandled);
     }
   });
+
+  it('enforces MAX_SUBSCRIPTIONS_PER_CONNECTION across concurrent async wallet subscribe requests', async () => {
+    const prevLimit = process.env.MAX_WS_SUBSCRIPTIONS;
+    process.env.MAX_WS_SUBSCRIPTIONS = '2';
+    try {
+      let resolveFirst!: (val: { hasAccess: boolean; canEdit: boolean; role: string }) => void;
+      let resolveSecond!: (val: { hasAccess: boolean; canEdit: boolean; role: string }) => void;
+      mockCheckWalletAccess
+        .mockImplementationOnce(() => new Promise((r) => { resolveFirst = r; }))
+        .mockImplementationOnce(() => new Promise((r) => { resolveSecond = r; }));
+
+      const Server = await loadServer();
+      const server = new Server();
+      activeServers.push(server);
+      const client = createClient({ userId: 'user-1' });
+      // Fill to limit - 1 so only ONE of the two concurrent wallet subscribes may be admitted.
+      client.subscriptions.add('existing:0');
+
+      const p1 = (server as any).handleSubscribe(client, { channel: 'wallet:deadbeef' });
+      const p2 = (server as any).handleSubscribe(client, { channel: 'wallet:cafebabe' });
+
+      resolveFirst({ hasAccess: true, canEdit: true, role: 'owner' });
+      resolveSecond({ hasAccess: true, canEdit: true, role: 'owner' });
+      await Promise.all([p1, p2]);
+
+      expect(client.subscriptions.size).toBe(2);
+      expect(client.subscriptions.has('wallet:deadbeef')).toBe(true);
+      expect(client.subscriptions.has('wallet:cafebabe')).toBe(false);
+    } finally {
+      if (prevLimit === undefined) delete process.env.MAX_WS_SUBSCRIPTIONS;
+      else process.env.MAX_WS_SUBSCRIPTIONS = prevLimit;
+    }
+  });
+
+  it('deduplicates and enforces MAX_SUBSCRIPTIONS_PER_CONNECTION across concurrent async batch subscribes', async () => {
+    const prevLimit = process.env.MAX_WS_SUBSCRIPTIONS;
+    process.env.MAX_WS_SUBSCRIPTIONS = '2';
+    try {
+      let resolveBatch1!: (val: { hasAccess: boolean; canEdit: boolean; role: string }) => void;
+      let resolveBatch2a!: (val: { hasAccess: boolean; canEdit: boolean; role: string }) => void;
+      let resolveBatch2b!: (val: { hasAccess: boolean; canEdit: boolean; role: string }) => void;
+      mockCheckWalletAccess
+        .mockImplementationOnce(() => new Promise((r) => { resolveBatch1 = r; }))
+        .mockImplementationOnce(() => new Promise((r) => { resolveBatch2a = r; }))
+        .mockImplementationOnce(() => new Promise((r) => { resolveBatch2b = r; }));
+
+      const Server = await loadServer();
+      const server = new Server();
+      activeServers.push(server);
+      const client = createClient({ userId: 'user-1' });
+      client.subscriptions.add('existing:0');
+
+      const b1 = (server as any).handleSubscribeBatch(client, { channels: ['wallet:deadbeef'] });
+      const b2 = (server as any).handleSubscribeBatch(client, { channels: ['wallet:deadbeef'] });
+      const b3 = (server as any).handleSubscribeBatch(client, { channels: ['wallet:cafebabe'] });
+
+      resolveBatch1({ hasAccess: true, canEdit: true, role: 'owner' });
+      await b1;
+      resolveBatch2a({ hasAccess: true, canEdit: true, role: 'owner' });
+      await b2;
+      resolveBatch2b({ hasAccess: true, canEdit: true, role: 'owner' });
+      await b3;
+
+      expect(client.subscriptions.size).toBe(2);
+      expect(client.subscriptions.has('wallet:deadbeef')).toBe(true);
+      expect(client.subscriptions.has('wallet:cafebabe')).toBe(false);
+      const payload = parseLastSend(client);
+      expect(payload.data.subscribed).toEqual([]);
+      expect(payload.data.errors).toEqual([{ channel: 'wallet:cafebabe', reason: 'Subscription limit reached' }]);
+    } finally {
+      if (prevLimit === undefined) delete process.env.MAX_WS_SUBSCRIPTIONS;
+      else process.env.MAX_WS_SUBSCRIPTIONS = prevLimit;
+    }
+  });
 };

@@ -113,7 +113,7 @@ export function registerElectrumPoolInternalReconnectMetricsTests(context: Elect
         () => null
       );
 
-      expect(dedicated.state).toBe('idle');
+      expect(dedicated.state).toBe('active');
       expect(emitSubscriptionReconnected).toHaveBeenCalledWith(dedicated.client);
 
       const regular = {
@@ -140,7 +140,7 @@ export function registerElectrumPoolInternalReconnectMetricsTests(context: Elect
       expect(connections.has(regular.id)).toBe(false);
     });
 
-    it('reconnectConnection success path restores idle state and emits subscription event', async () => {
+    it('reconnectConnection success path preserves active state for dedicated connections and emits subscription event', async () => {
       context.pool = createPool({ maxReconnectAttempts: 1 });
       const subscriptionListener = vi.fn();
       context.pool!.on('subscriptionReconnected', subscriptionListener);
@@ -158,10 +158,11 @@ export function registerElectrumPoolInternalReconnectMetricsTests(context: Elect
           isConnected: vi.fn().mockReturnValue(true),
         },
       });
+      (context.pool as any).connections.set(conn.id, conn);
 
       await (context.pool as any).reconnectConnection(conn);
 
-      expect(conn.state).toBe('idle');
+      expect(conn.state).toBe('active');
       expect(verifyNodeClientNetwork).toHaveBeenCalledWith(conn.client, 'mainnet');
       expect(subscriptionListener).toHaveBeenCalledWith(conn.client);
     });
@@ -257,6 +258,7 @@ export function registerElectrumPoolInternalReconnectMetricsTests(context: Elect
           isConnected: vi.fn().mockReturnValue(true),
         },
       });
+      (context.pool as any).connections.set(conn.id, conn);
 
       await (context.pool as any).reconnectConnection(conn);
 

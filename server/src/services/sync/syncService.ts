@@ -26,7 +26,8 @@ import {
 
 const log = createLogger('SYNC:SVC');
 
-const API_SYNC_FALLBACK_LOCK_KEY = 'api:sync-fallback';
+const API_SYNC_FALLBACK_STUCK_LOCK_KEY = 'api:sync-fallback:stuck';
+const API_SYNC_FALLBACK_CONFIRMATIONS_LOCK_KEY = 'api:sync-fallback:confirmations';
 
 /** Consecutive failed worker health checks before the API takes over polling. */
 const WORKER_TAKEOVER_FAILURE_THRESHOLD = 3;
@@ -37,6 +38,8 @@ class SyncService {
   private confirmationInterval: NodeJS.Timeout | null = null;
   // Polls worker health to dynamically start/stop in-process intervals
   private workerHealthPollTimer: NodeJS.Timeout | null = null;
+  private staleSyncSweepInFlight = false;
+  private confirmationSweepInFlight = false;
 
   /** Lifecycle and reporting state for this API process. */
   private state: SyncState = {
@@ -339,11 +342,12 @@ class SyncService {
    * Elapsed wall-clock age must never request wallet-history work.
    */
   private async checkAndQueueStaleSyncs(): Promise<void> {
-    if (!this.state.isRunning) return;
+    if (!this.state.isRunning || this.staleSyncSweepInFlight) return;
+    this.staleSyncSweepInFlight = true;
 
     try {
       const leaseTtlMs = getConfig().sync.intervalMs;
-      const lease = await withLock(API_SYNC_FALLBACK_LOCK_KEY, leaseTtlMs, async () => {
+      const lease = await withLock(API_SYNC_FALLBACK_STUCK_LOCK_KEY, leaseTtlMs, async () => {
         // First, check for stuck syncs - wallets marked as syncing in DB but not in memory
         // This can happen if sync times out or crashes without proper cleanup
         const stuckWallets = await walletRepository.findStuckSyncing();
@@ -366,6 +370,8 @@ class SyncService {
       }
     } catch (error) {
       log.error('[SYNC] Failed to check for stale syncs', { error: getErrorMessage(error) });
+    } finally {
+      this.staleSyncSweepInFlight = false;
     }
   }
 
@@ -379,11 +385,12 @@ class SyncService {
   private async updateConfirmations(
     refresh: () => Promise<PendingConfirmationRefreshResult>,
   ): Promise<void> {
-    if (!this.state.isRunning) return;
+    if (!this.state.isRunning || this.confirmationSweepInFlight) return;
+    this.confirmationSweepInFlight = true;
 
     try {
       const leaseTtlMs = getConfig().sync.confirmationUpdateIntervalMs;
-      const lease = await withLock(API_SYNC_FALLBACK_LOCK_KEY, leaseTtlMs, async () => {
+      const lease = await withLock(API_SYNC_FALLBACK_CONFIRMATIONS_LOCK_KEY, leaseTtlMs, async () => {
         const result = await refresh();
         for (const failure of result.failures) {
           log.error(`[SYNC] Failed to update confirmations for wallet ${failure.walletId}`, {
@@ -407,6 +414,8 @@ class SyncService {
       }
     } catch (error) {
       log.error('[SYNC] Failed to update confirmations', { error: getErrorMessage(error) });
+    } finally {
+      this.confirmationSweepInFlight = false;
     }
   }
 }

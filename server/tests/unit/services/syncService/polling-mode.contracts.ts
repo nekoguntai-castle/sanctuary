@@ -250,7 +250,7 @@ export function registerSyncServicePollingModeTests(
       });
     });
 
-    it("P2-6: gates in-process fallback sweeps with a distributed api:sync-fallback lease", async () => {
+    it("P2-6: gates in-process fallback sweeps with separate distributed leases and in-process inFlight guards", async () => {
       mockGetWorkerHealthStatus.mockReturnValue({ healthy: false, failures: 3 });
       await context.syncService.start();
 
@@ -259,7 +259,7 @@ export function registerSyncServicePollingModeTests(
       mockPrismaClient.wallet.findMany.mockClear();
       await context.syncService["checkAndQueueStaleSyncs"]();
       expect(mockWithLock).toHaveBeenCalledWith(
-        "api:sync-fallback",
+        "api:sync-fallback:stuck",
         expect.any(Number),
         expect.any(Function),
       );
@@ -269,11 +269,25 @@ export function registerSyncServicePollingModeTests(
       mockPrismaClient.transaction.findMany.mockClear();
       await context.syncService["updateAllConfirmations"]();
       expect(mockWithLock).toHaveBeenLastCalledWith(
-        "api:sync-fallback",
+        "api:sync-fallback:confirmations",
         expect.any(Number),
         expect.any(Function),
       );
       expect(mockPrismaClient.transaction.findMany).not.toHaveBeenCalled();
+
+      // Overlapping in-process ticks short-circuit before calling withLock a second time
+      let releaseStuck!: () => void;
+      mockWithLock.mockClear();
+      mockWithLock.mockImplementationOnce(async (_key, _ttl, fn) => {
+        await new Promise<void>((r) => { releaseStuck = r; });
+        return { success: true, result: await fn() } as any;
+      });
+      const firstStuck = context.syncService["checkAndQueueStaleSyncs"]();
+      const secondStuck = context.syncService["checkAndQueueStaleSyncs"]();
+      await secondStuck;
+      expect(mockWithLock).toHaveBeenCalledTimes(1);
+      releaseStuck();
+      await firstStuck;
     });
   });
 }

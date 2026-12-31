@@ -46,7 +46,16 @@ function detachEventHandlers(state: NetworkState): void {
  * second reconnect; the caller decides whether to reconnect. A reconnect
  * placeholder has no client of its own, so only its fields are reset.
  */
-export function teardownNetworkState(state: NetworkState): void {
+function assertActiveHeaderClient(state: NetworkState): void {
+  if (!isActiveClientState(state) || !state.connected) {
+    throw new Error(`Electrum ${state.network} subscription client is disconnected`);
+  }
+}
+
+export function teardownNetworkState(
+  state: NetworkState,
+  onNetworkTeardown?: (network: BitcoinNetwork) => void,
+): void {
   state.connected = false;
   state.subscribedToHeaders = false;
   state.subscribedAddresses.clear();
@@ -54,6 +63,7 @@ export function teardownNetworkState(state: NetworkState): void {
   if (state.placeholder) return;
   detachEventHandlers(state);
   activeClientStates.delete(state.client);
+  onNetworkTeardown?.(state.network);
   state.client.disconnect?.();
 }
 
@@ -92,7 +102,10 @@ async function observeLiveHeader(
   await callbacks.onHeaderObservation(
     state.network,
     block,
-    (startHeight, count) => state.client.getBlockHeaders(startHeight, count),
+    async (startHeight, count) => {
+      assertActiveHeaderClient(state);
+      return state.client.getBlockHeaders(startHeight, count);
+    },
   );
   if (!isRunning()) return;
   state.lastBlockHeight = block.height;
@@ -181,7 +194,7 @@ export async function connectNetwork(
     await subscribeHeaders(state, callbacks, isRunning);
     if (!isRunning()) {
       if (networks.get(network) === state) networks.delete(network);
-      teardownNetworkState(state);
+      teardownNetworkState(state, callbacks.onNetworkTeardown);
       return;
     }
 
@@ -220,7 +233,10 @@ export async function subscribeHeaders(
     await callbacks.onHeaderObservation(
       state.network,
       { height: header.height, hex: header.hex },
-      (startHeight, count) => state.client.getBlockHeaders(startHeight, count),
+      async (startHeight, count) => {
+        assertActiveHeaderClient(state);
+        return state.client.getBlockHeaders(startHeight, count);
+      },
     );
     if (!isRunning()) {
       state.client.disconnect();
@@ -301,7 +317,7 @@ export function setupEventHandlers(
         log.error(`Failed to reconcile ${network} block header at height ${next.height}`, {
           error: getErrorMessage(error),
         });
-        teardownNetworkState(state);
+        teardownNetworkState(state, callbacks.onNetworkTeardown);
         if (isRunning()) scheduleReconnect(network);
       }
     });
@@ -331,7 +347,7 @@ export function setupEventHandlers(
     // schedule a reconnect over whatever replaced it.
     if (!isActiveClientState(state)) return;
     log.warn(`Electrum ${network} connection closed`);
-    teardownNetworkState(state);
+    teardownNetworkState(state, callbacks.onNetworkTeardown);
 
     if (isRunning()) {
       scheduleReconnect(network);

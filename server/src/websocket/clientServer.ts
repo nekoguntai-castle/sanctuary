@@ -65,12 +65,17 @@ const log = createLogger('WS:CLIENT');
  * - Bounded message queues with configurable overflow policy
  * - Heartbeat for dead connection detection
  */
+const MAX_LOCAL_LOG_BROADCAST_QUEUE = 100;
+
 export class SanctauryWebSocketServer {
   private wss: WebSocketServer;
   private clients: Set<AuthenticatedWebSocket> = new Set();
+  private pendingConnections: Set<AuthenticatedWebSocket> = new Set();
   private subscriptions: Map<string, Set<AuthenticatedWebSocket>> = new Map();
   private connectionsPerUser: Map<string, Set<AuthenticatedWebSocket>> = new Map();
   private localBroadcastQueue: Promise<void> = Promise.resolve();
+  private localBroadcastQueueDepth = 0;
+  private droppedLogBroadcasts = 0;
 
   constructor() {
     this.wss = new WebSocketServer({
@@ -125,8 +130,8 @@ export class SanctauryWebSocketServer {
       this.handleDisconnect(client);
     });
 
-    // Check total connection limit
-    if (this.clients.size >= MAX_WEBSOCKET_CONNECTIONS) {
+    // Check total connection limit (including pending async-auth upgrades)
+    if (this.clients.size + this.pendingConnections.size >= MAX_WEBSOCKET_CONNECTIONS) {
       log.warn(`Connection rejected: total limit of ${MAX_WEBSOCKET_CONNECTIONS} reached`);
       client.close(1008, 'Server connection limit reached');
       return;
@@ -137,12 +142,16 @@ export class SanctauryWebSocketServer {
       trackUserConnection: (userId, c) => this.trackUserConnection(userId, c),
       getUserConnections: (userId) => this.connectionsPerUser.get(userId),
       completeClientRegistration: (c) => this.completeClientRegistration(c),
+      onAuthSettled: (c) => { this.pendingConnections.delete(c); },
       /* v8 ignore start -- delegate callback; send behavior is covered through message handlers */
       sendToClient: (c, msg) => this.sendToClient(c, msg),
       /* v8 ignore stop */
     });
 
     if (isAsyncAuth) {
+      if (client.readyState === WebSocket.OPEN && !client.isQueueStopped) {
+        this.pendingConnections.add(client);
+      }
       return; // Client registration happens in promise callback
     }
 
@@ -165,6 +174,12 @@ export class SanctauryWebSocketServer {
    * Extracted to be callable from both sync and async auth paths
    */
   private completeClientRegistration(client: AuthenticatedWebSocket) {
+    this.pendingConnections.delete(client);
+    if (this.clients.size >= MAX_WEBSOCKET_CONNECTIONS) {
+      log.warn(`Connection rejected at registration: total limit of ${MAX_WEBSOCKET_CONNECTIONS} reached`);
+      client.close(1008, 'Server connection limit reached');
+      return;
+    }
     this.clients.add(client);
 
     // Track WebSocket connection metric
@@ -257,6 +272,7 @@ export class SanctauryWebSocketServer {
    * Handle client disconnect
    */
   private handleDisconnect(client: AuthenticatedWebSocket) {
+    this.pendingConnections.delete(client);
     stopClientQueue(client);
     // Clear any pending auth timeout
     if (client.authTimeout) {
@@ -426,9 +442,16 @@ export class SanctauryWebSocketServer {
    * connected to this specific server instance.
    */
   public async localBroadcast(event: WebSocketEvent): Promise<void> {
-    const broadcast = this.localBroadcastQueue.then(
-      () => broadcastAuthorizedEvent(event, this.authorizationContext()),
-    );
+    if (event.type === 'log' && this.localBroadcastQueueDepth >= MAX_LOCAL_LOG_BROADCAST_QUEUE) {
+      this.droppedLogBroadcasts += 1;
+      return;
+    }
+    this.localBroadcastQueueDepth += 1;
+    const broadcast = this.localBroadcastQueue
+      .then(() => broadcastAuthorizedEvent(event, this.authorizationContext()))
+      .finally(() => {
+        this.localBroadcastQueueDepth = Math.max(0, this.localBroadcastQueueDepth - 1);
+      });
     this.localBroadcastQueue = broadcast.catch(() => undefined);
     return broadcast;
   }
@@ -486,7 +509,11 @@ export class SanctauryWebSocketServer {
    * Get statistics
    */
   public getStats() {
-    return getClientWebSocketStats(this.clients, this.subscriptions, this.connectionsPerUser);
+    return {
+      ...getClientWebSocketStats(this.clients, this.subscriptions, this.connectionsPerUser),
+      localBroadcastQueueDepth: this.localBroadcastQueueDepth,
+      droppedLogBroadcasts: this.droppedLogBroadcasts,
+    };
   }
 
   /**

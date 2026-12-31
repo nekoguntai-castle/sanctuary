@@ -134,6 +134,8 @@ class RedisWebSocketBridge {
   private retryTimer: NodeJS.Timeout | null = null;
   private retryDelayMs = BRIDGE_RETRY_INITIAL_MS;
   private attemptInFlight = false;
+  private connectPromise: Promise<void> | null = null;
+  private connectAbortController: AbortController | null = null;
   private reportedLocalOnly = false;
   /** A start requested while an attempt was in flight; see initialize(). */
   private queuedStart: RedisWebSocketBridgeOptions | null = null;
@@ -172,13 +174,21 @@ class RedisWebSocketBridge {
     this.attemptInFlight = true;
     const lifecycle = this.lifecycle;
     let connected = false;
+    const attempt = (async () => {
+      try {
+        connected = await this.connect(options);
+        // Shut down while connecting: release what this attempt opened before
+        // any later attempt can store its own connections in the same fields.
+        if (connected && lifecycle !== this.lifecycle) await this.cleanup();
+      } finally {
+        this.attemptInFlight = false;
+      }
+    })();
+    this.connectPromise = attempt;
     try {
-      connected = await this.connect(options);
-      // Shut down while connecting: release what this attempt opened before
-      // any later attempt can store its own connections in the same fields.
-      if (connected && lifecycle !== this.lifecycle) await this.cleanup();
+      await attempt;
     } finally {
-      this.attemptInFlight = false;
+      this.connectPromise = null;
     }
 
     const queuedStart = this.queuedStart;
@@ -208,6 +218,9 @@ class RedisWebSocketBridge {
       return false;
     }
 
+    const abortController = new AbortController();
+    this.connectAbortController = abortController;
+
     try {
       const redisClient = getRedisClient();
       if (!redisClient) {
@@ -225,8 +238,8 @@ class RedisWebSocketBridge {
       // Wait for connections to be command-ready. Duplicate clients can reach
       // ready before listeners are attached, so handle already-ready clients.
       await Promise.all([
-        this.waitForReady(this.publisher, 'Publisher'),
-        ...(this.subscriber ? [this.waitForReady(this.subscriber, 'Subscriber')] : []),
+        this.waitForReady(this.publisher, 'Publisher', abortController.signal),
+        ...(this.subscriber ? [this.waitForReady(this.subscriber, 'Subscriber', abortController.signal)] : []),
       ]);
 
       if (this.subscriber) {
@@ -262,12 +275,18 @@ class RedisWebSocketBridge {
 
       return true;
     } catch (error) {
-      log.error('Failed to initialize Redis WebSocket bridge', {
-        error: getErrorMessage(error),
-      });
+      if (abortController.signal.aborted) {
+        log.debug('Redis WebSocket bridge initialization aborted during shutdown');
+      } else {
+        log.error('Failed to initialize Redis WebSocket bridge', {
+          error: getErrorMessage(error),
+        });
+      }
       // Clean up partial initialization
       await this.cleanup();
       return false;
+    } finally {
+      this.connectAbortController = null;
     }
   }
 
@@ -308,7 +327,7 @@ class RedisWebSocketBridge {
     this.gatewayEventHandler = handler;
   }
 
-  private waitForReady(client: Redis | null, label: string): Promise<void> {
+  private waitForReady(client: Redis | null, label: string, signal?: AbortSignal): Promise<void> {
     /* v8 ignore next -- constructor wiring guarantees Redis clients before readiness waits */
     if (!client) {
       return Promise.reject(new Error(`${label} client is not available`));
@@ -316,6 +335,11 @@ class RedisWebSocketBridge {
 
     if (client.status === 'ready') {
       return Promise.resolve();
+    }
+
+    /* v8 ignore next 3 -- defensive guard if signal was aborted before listener registration */
+    if (signal?.aborted) {
+      return Promise.reject(new Error(`${label} connection aborted`));
     }
 
     return new Promise<void>((resolve, reject) => {
@@ -328,6 +352,7 @@ class RedisWebSocketBridge {
         clearTimeout(timeout);
         client.removeListener('ready', onReady);
         client.removeListener('error', onError);
+        signal?.removeEventListener('abort', onAbort);
       };
 
       const onReady = () => {
@@ -341,8 +366,14 @@ class RedisWebSocketBridge {
         reject(error);
       };
 
+      const onAbort = () => {
+        cleanup();
+        reject(new Error(`${label} connection aborted`));
+      };
+
       client.once('ready', onReady);
       client.once('error', onError);
+      signal?.addEventListener('abort', onAbort, { once: true });
     });
   }
 
@@ -552,6 +583,10 @@ class RedisWebSocketBridge {
     this.clearRetry();
     this.retryDelayMs = BRIDGE_RETRY_INITIAL_MS;
     this.reportedLocalOnly = false;
+    this.connectAbortController?.abort();
+    if (this.connectPromise) {
+      await this.connectPromise;
+    }
     if (!this.isInitialized) {
       return;
     }
@@ -572,8 +607,10 @@ class RedisWebSocketBridge {
    * Check if bridge is active (Redis connected and initialized)
    */
   isActive(): boolean {
-    if (!this.isInitialized || this.publisher === null) return false;
-    return this.publishOnly || this.subscriber !== null;
+    if (!this.isInitialized || this.publisher === null || this.publisher.status !== 'ready') {
+      return false;
+    }
+    return this.publishOnly || (this.subscriber !== null && this.subscriber.status === 'ready');
   }
 
   /**

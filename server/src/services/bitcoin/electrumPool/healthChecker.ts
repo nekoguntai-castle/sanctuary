@@ -98,6 +98,11 @@ export async function performConnectionHealthChecks(
         serverHealthResults.set(conn.serverId, { success: 0, fail: 0 });
       }
 
+      const reservedIdle = conn.state === 'idle' && !conn.isDedicated;
+      if (reservedIdle) {
+        conn.state = 'active';
+      }
+
       const startTime = Date.now();
       try {
         if (!conn.client.isConnected()) {
@@ -128,6 +133,10 @@ export async function performConnectionHealthChecks(
         } else {
           await handleConnectionError(conn);
         }
+      } finally {
+        if (reservedIdle && conn.state === 'active') {
+          conn.state = 'idle';
+        }
       }
     }
   }
@@ -148,6 +157,7 @@ export async function sendKeepalives(
   for (const [id, conn] of connections) {
     // Only ping idle, non-dedicated connections
     if (conn.state === 'idle' && !conn.isDedicated) {
+      conn.state = 'active';
       try {
         if (conn.client.isConnected()) {
           await conn.client.ping();
@@ -156,6 +166,10 @@ export async function sendKeepalives(
       } catch (error) {
         log.debug(`Keepalive ping failed for ${id} (${conn.serverLabel}): ${error}`);
         // Don't handle errors here - the health check will catch dead connections
+      } finally {
+        if (conn.state === 'active') {
+          conn.state = 'idle';
+        }
       }
     }
   }

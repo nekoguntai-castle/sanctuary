@@ -354,5 +354,47 @@ export function registerElectrumManagerStartContracts() {
 
       expect(mockElectrumClientCtor).toHaveBeenCalledTimes(1);
     });
+
+    it('guards header fetchers so a torn-down client cannot be resurrected by a stale closure', async () => {
+      vi.mocked(acquireLock).mockResolvedValueOnce({ key: 'lock', token: 'token' } as any);
+      vi.mocked(prisma.address.findMany).mockResolvedValueOnce([]);
+
+      await manager.start();
+      const fetchHeaders = vi.mocked(mockCallbacks.onHeaderObservation).mock.calls[0][2] as (start: number, count: number) => Promise<unknown>;
+      await manager.stop();
+      mockClient.getBlockHeaders.mockClear();
+
+      await expect(fetchHeaders(100, 2)).rejects.toThrow('disconnected');
+      expect(mockClient.getBlockHeaders).not.toHaveBeenCalled();
+    });
+
+    it('does not tear down a newer ownership epoch when a stale startWithLock loses ownership mid-startup', async () => {
+      let releaseFirstConnect!: () => void;
+      mockClient.connect
+        .mockImplementationOnce(() => new Promise<void>((resolve) => { releaseFirstConnect = resolve; }))
+        .mockResolvedValue(undefined);
+      vi.mocked(acquireLock)
+        .mockResolvedValueOnce({ key: 'lock', token: 'token-1' } as any)
+        .mockResolvedValueOnce({ key: 'lock', token: 'token-2' } as any);
+      vi.mocked(prisma.address.findMany).mockResolvedValue([]);
+
+      const firstStart = manager.start();
+      await vi.waitFor(() => {
+        expect(mockClient.connect).toHaveBeenCalledTimes(1);
+      });
+
+      // Stop epoch 1 and start epoch 2 cleanly before epoch 1's connect resolves.
+      await manager.stop();
+      await manager.start();
+      expect(manager.isSubscriptionOwner()).toBe(true);
+      const epochTwo = manager.getSubscriptionOwnershipEpoch();
+
+      releaseFirstConnect();
+      await firstStart;
+
+      // Stale epoch 1 must NOT have torn down epoch 2's live ownership!
+      expect(manager.isSubscriptionOwner()).toBe(true);
+      expect(manager.getSubscriptionOwnershipEpoch()).toBe(epochTwo);
+    });
   });
 }

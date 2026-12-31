@@ -4,6 +4,7 @@ import {
   activeServers,
   createClient,
   createRequest,
+  flushMicrotasks,
   loadModule,
   loadServer,
   metricMocks,
@@ -12,6 +13,7 @@ import {
   mockIsTokenRevoked,
   mockLogger,
   mockResolveCurrentAccessTokenPayload,
+  mockVerifyToken,
   parseLastSend,
 } from './clientServerLimitsTestHarness';
 
@@ -606,5 +608,89 @@ export const registerClientServerLimitBroadcastStatsLifecycleContracts = () => {
 
     expect(wss.handleUpgrade).toHaveBeenCalled();
     expect(wss.emit).toHaveBeenCalledWith('connection', socket, request);
+  });
+
+  it('counts pending async-auth connections toward MAX_WEBSOCKET_CONNECTIONS', async () => {
+    let resolveAuth!: (value: any) => void;
+    mockVerifyToken.mockImplementationOnce(() => new Promise((r) => { resolveAuth = r; }));
+
+    const prevMax = process.env.MAX_WEBSOCKET_CONNECTIONS;
+    process.env.MAX_WEBSOCKET_CONNECTIONS = '2';
+    try {
+      const Server = await loadServer();
+      const server = new Server();
+      activeServers.push(server);
+
+      const existing = createClient();
+      (server as any).clients.add(existing);
+
+      const pendingWs = createClient();
+      (server as any).handleConnection(pendingWs, createRequest({ headers: { authorization: 'Bearer tok-1' } }));
+
+      // Server now has 1 registered + 1 pending = 2 (at cap); a third must be rejected immediately.
+      const overflowWs = createClient();
+      (server as any).handleConnection(overflowWs, createRequest());
+      expect(overflowWs.close).toHaveBeenCalledWith(1008, 'Server connection limit reached');
+
+      resolveAuth({
+        userId: 'u1',
+        username: 'alice',
+        isAdmin: false,
+        sessionVersion: 0,
+        jti: 'j1',
+        exp: Math.floor(Date.now() / 1000) + 60,
+      });
+      await flushMicrotasks();
+      expect((server as any).pendingConnections.size).toBe(0);
+      expect((server as any).clients.size).toBe(2);
+
+      // Re-checking cap in completeClientRegistration rejects a connection if the pool filled up.
+      const lateClient = createClient();
+      (server as any).completeClientRegistration(lateClient);
+      expect(lateClient.close).toHaveBeenCalledWith(1008, 'Server connection limit reached');
+
+      // A socket that is already closing during handleConnection must not be tracked as pending.
+      (server as any).clients.clear();
+      const closingWs = createClient({ readyState: WebSocket.CLOSING });
+      (server as any).handleConnection(closingWs, createRequest({ headers: { authorization: 'Bearer tok-2' } }));
+      expect((server as any).pendingConnections.size).toBe(0);
+    } finally {
+      if (prevMax === undefined) delete process.env.MAX_WEBSOCKET_CONNECTIONS;
+      else process.env.MAX_WEBSOCKET_CONNECTIONS = prevMax;
+    }
+  });
+
+  it('caps ephemeral log events in localBroadcastQueue and exposes queue depth and drops in getStats', async () => {
+    const Server = await loadServer();
+    const server = new Server();
+    activeServers.push(server);
+
+    let releaseFirst!: () => void;
+    mockCheckWalletAccess.mockImplementationOnce(() => new Promise((r) => {
+      releaseFirst = () => r({ hasAccess: true, canEdit: true, role: 'owner' });
+    }));
+    const claims = { userId: 'u1', username: 'alice', isAdmin: false, sessionVersion: 0, jti: 'j1' };
+    const client = createClient({
+      userId: 'u1', authJti: 'j1', authSessionVersion: 0,
+      authExpiresAt: Date.now() + 60_000, authClaims: claims,
+    });
+    client.subscriptions.add('wallet:w1');
+    (server as any).clients.add(client);
+    (server as any).subscriptions.set('wallet:w1', new Set([client]));
+
+    const head = server.localBroadcast({ type: 'balance', data: { balance: 1 }, walletId: 'w1' });
+    const logs: Promise<void>[] = [];
+    for (let i = 0; i < 105; i++) {
+      logs.push(server.localBroadcast({ type: 'log', data: { message: `m${i}` }, walletId: 'w1' }));
+    }
+
+    await new Promise((resolve) => setImmediate(resolve));
+    const statsWhileQueued = server.getStats() as any;
+    expect(statsWhileQueued.localBroadcastQueueDepth).toBeGreaterThan(0);
+    expect(statsWhileQueued.droppedLogBroadcasts).toBeGreaterThan(0);
+
+    releaseFirst();
+    await Promise.all([head, ...logs]);
+    expect((server.getStats() as any).localBroadcastQueueDepth).toBe(0);
   });
 };

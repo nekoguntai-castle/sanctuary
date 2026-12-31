@@ -101,7 +101,7 @@ export function computePoolStats(
 ): PoolStats {
   const allConnections = Array.from(connections.values());
   const activeCount = allConnections.filter(c => c.state === 'active').length;
-  const idleCount = allConnections.filter(c => c.state === 'idle').length;
+  const idleCount = allConnections.filter(c => c.state === 'idle' && !c.isDedicated).length;
 
   const serverStatsArray = buildServerStats(servers, serverStats, allConnections);
 

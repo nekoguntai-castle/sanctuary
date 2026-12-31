@@ -375,6 +375,7 @@ export class ElectrumPool extends EventEmitter {
       log.info('Shutting down Electrum pool...');
       this.isShuttingDown = true;
       const initialization = this.initializePromise;
+      const subscriptionAcquisition = this.subscriptionConnectionPromise;
 
       // Clear intervals
       if (this.healthCheckInterval) {
@@ -417,7 +418,15 @@ export class ElectrumPool extends EventEmitter {
           });
         });
       }
+      if (subscriptionAcquisition) {
+        await subscriptionAcquisition.catch((error) => {
+          log.debug('Pool subscription acquisition stopped during shutdown', {
+            error: getErrorMessage(error),
+          });
+        });
+      }
       this.initializePromise = null;
+      this.subscriptionConnectionPromise = null;
       this.connections.clear();
       this.isInitialized = false;
 
@@ -928,7 +937,7 @@ export class ElectrumPool extends EventEmitter {
       this.subscriptionConnectionId,
       (client) => this.emit('subscriptionReconnected', client),
       this.network,
-      () => this.isShuttingDown,
+      () => this.isShuttingDown || conn.state === 'closed' || !this.connections.has(conn.id),
     );
   }
 
