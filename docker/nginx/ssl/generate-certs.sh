@@ -12,6 +12,12 @@ DAYS=365
 echo "Generating self-signed SSL certificate for: ${DOMAIN}"
 mkdir -p "${CERT_DIR}"
 
+# Preserve restrictive permissions if a private key already existed on disk.
+EXISTING_PRIVKEY_MODE=""
+if [ -f "${CERT_DIR}/privkey.pem" ]; then
+  EXISTING_PRIVKEY_MODE="$(stat -c '%a' "${CERT_DIR}/privkey.pem" 2>/dev/null || stat -f '%Lp' "${CERT_DIR}/privkey.pem" 2>/dev/null || true)"
+fi
+
 # Generate private key and certificate
 # Using 4096-bit RSA for stronger security (recommended for production)
 openssl req -x509 -nodes -days ${DAYS} -newkey rsa:4096 \
@@ -21,11 +27,14 @@ openssl req -x509 -nodes -days ${DAYS} -newkey rsa:4096 \
   -addext "subjectAltName=DNS:${DOMAIN},DNS:*.${DOMAIN},IP:127.0.0.1,IP:::1"
 
 if [ $? -eq 0 ]; then
-  # Set permissions so Docker containers can read the certificates
-  # The gateway container runs as non-root user and needs read access
-  # NOTE: For production, use proper certificates with restricted permissions
-  # and ensure your deployment handles certificate access securely
-  chmod 644 "${CERT_DIR}/privkey.pem" "${CERT_DIR}/fullchain.pem"
+  # Set permissions so Docker containers can read newly generated self-signed certs,
+  # while never widening permissions on a pre-existing privkey.pem.
+  chmod 644 "${CERT_DIR}/fullchain.pem"
+  if [ -n "${EXISTING_PRIVKEY_MODE}" ]; then
+    chmod "${EXISTING_PRIVKEY_MODE}" "${CERT_DIR}/privkey.pem"
+  else
+    chmod 644 "${CERT_DIR}/privkey.pem"
+  fi
 
   echo "Certificates generated successfully:"
   echo "  - ${CERT_DIR}/fullchain.pem"

@@ -309,3 +309,56 @@ esac
   assert.equal(store.inspect().active.value.generation, 1);
   releaseDeploymentLock(store.lockPath, owner.token, 'run-rollback');
 });
+
+test('CLI abort-pending and discard-prepared recover production pointers under lock', () => {
+  const state = fixture();
+  const store = new DeploymentStore({ runtimeDirectory: state.runtimeDirectory, deploymentId: 'deployment-prod' });
+  store.initialize({
+    projectDirectory: state.projectDirectory,
+    composeProjectName: path.basename(state.projectDirectory).toLowerCase(),
+  });
+  const owner = acquireDeploymentLock(store.lockPath, { operationRunId: 'run-prod-recovery' });
+  const bundle = resolveDeploymentDefinition(state.definitionOptions);
+  const first = store.prepareRevision({
+    bundle, expectedActiveDigest: null, operationRunId: 'run-prod-recovery', lockToken: owner.token,
+  });
+  const firstHealthy = advance(store, 'run-prod-recovery', owner.token, first);
+  store.activateRevision({
+    operationRunId: 'run-prod-recovery', lockToken: owner.token, expectedPendingDigest: firstHealthy.pendingDigest,
+  });
+
+  const pending = store.prepareRevision({
+    bundle, expectedActiveDigest: store.readActive().value.manifestDigest,
+    operationRunId: 'run-prod-recovery', lockToken: owner.token,
+  });
+  const badAbort = run('abort-pending', {
+    runtimeDirectory: state.runtimeDirectory, deploymentId: 'deployment-prod',
+    operationRunId: 'run-prod-recovery', lockToken: owner.token, expectedPendingDigest: '0'.repeat(64),
+  });
+  assert.equal(badAbort.status, 3);
+  const aborted = run('abort-pending', {
+    runtimeDirectory: state.runtimeDirectory, deploymentId: 'deployment-prod',
+    operationRunId: 'run-prod-recovery', lockToken: owner.token, expectedPendingDigest: pending.pendingDigest,
+  });
+  assert.equal(aborted.status, 0, aborted.stderr.toString());
+  assert.equal(parseStrictJson(aborted.stdout).aborted.generation, 2);
+  assert.equal(store.inspect().pending, null);
+  assert.equal(store.inspect().active.value.generation, 1);
+
+  const third = store.prepareRevision({
+    bundle, expectedActiveDigest: store.readActive().value.manifestDigest,
+    operationRunId: 'run-prod-recovery', lockToken: owner.token,
+  });
+  const finalized = store.finalizePreparedRevision({
+    operationRunId: 'run-prod-recovery', lockToken: owner.token, expectedPendingDigest: third.pendingDigest,
+  });
+  const discarded = run('discard-prepared', {
+    runtimeDirectory: state.runtimeDirectory, deploymentId: 'deployment-prod',
+    operationRunId: 'run-prod-recovery', lockToken: owner.token, expectedPreparedDigest: finalized.preparedDigest,
+  });
+  assert.equal(discarded.status, 0, discarded.stderr.toString());
+  assert.equal(parseStrictJson(discarded.stdout).discarded.generation, 3);
+  assert.equal(store.inspect().prepared, null);
+  assert.equal(store.inspect().active.value.generation, 1);
+  releaseDeploymentLock(store.lockPath, owner.token, 'run-prod-recovery');
+});

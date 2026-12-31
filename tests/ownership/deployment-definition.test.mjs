@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -128,13 +128,25 @@ test('custom overlays are opt-in, raw-scanned, and reject secret/config bypasses
   assert.throws(() => resolveDeploymentDefinition(options(fixture, { customOverlays: [link] })), /non-symlink/);
 });
 
-test('compose arguments refuse environment path replacement without hashing its contents', () => {
+test('compose arguments tolerate atomic env rewrites while refusing symlink or world-writable env files', () => {
   const fixture = projectFixture();
   const bundle = resolveDeploymentDefinition(options(fixture));
   const envFile = path.join(fixture.runtimeDirectory, 'sanctuary.env');
   renameSync(envFile, `${envFile}.old`);
-  writeFileSync(envFile, 'JWT_SECRET=replacement\n');
-  assert.throws(() => composeArguments(bundle.definition), /environment file identity changed/);
+  writeFileSync(envFile, 'JWT_SECRET=replacement\n', { mode: 0o600 });
+  const args = composeArguments(bundle.definition);
+  assert.equal(args[args.indexOf('--env-file') + 1], envFile);
+  assert.equal(
+    resolveDeploymentDefinition(options(fixture)).definition.definitionDigest,
+    bundle.definition.definitionDigest,
+  );
+
+  chmodSync(envFile, 0o666);
+  assert.throws(() => composeArguments(bundle.definition), /world-writable/);
+
+  unlinkSync(envFile);
+  symlinkSync(`${envFile}.old`, envFile);
+  assert.throws(() => composeArguments(bundle.definition), /non-symlink/);
 });
 
 test('legacy diagnostics are read-only and never infer adoption', () => {

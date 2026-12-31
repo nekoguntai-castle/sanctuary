@@ -141,8 +141,8 @@ install_deployment_lock_runtime() {
     node --input-type=module - "$1" <<'NODE'
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  closeSync, constants, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync,
-  realpathSync, rmdirSync, unlinkSync, writeFileSync,
+  closeSync, constants, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync,
+  readFileSync, realpathSync, rmdirSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
@@ -204,6 +204,13 @@ const ensureOwnerDirectory = (directory, label) => {
     throw new Error(`${label} directory must be owner-only`);
   }
 };
+const removeTempSiblings = (directory) => {
+  for (const name of readdirSync(directory)) {
+    if (/\.tmp-\d+-[0-9a-f-]+$/.test(name)) {
+      try { unlinkSync(path.join(directory, name)); } catch {}
+    }
+  }
+};
 const writeLock = (lockPath, owner) => {
   const parent = path.dirname(lockPath);
   ensureOwnerDirectory(parent, 'installer mutation lock');
@@ -212,15 +219,19 @@ const writeLock = (lockPath, owner) => {
     throw error;
   }
   const ownerPath = path.join(lockPath, 'owner.json');
+  const tempPath = `${ownerPath}.tmp-${process.pid}-${randomUUID()}`;
   try {
-    writeFileSync(ownerPath, canonical(owner), { flag: 'wx', mode: 0o600 });
-    const descriptor = openSync(ownerPath, constants.O_RDONLY);
+    writeFileSync(tempPath, canonical(owner), { flag: 'wx', mode: 0o600 });
+    const descriptor = openSync(tempPath, constants.O_RDONLY);
     try { fsyncSync(descriptor); } finally { closeSync(descriptor); }
+    linkSync(tempPath, ownerPath);
+    unlinkSync(tempPath);
     fsyncDirectory(lockPath);
     fsyncDirectory(parent);
   } catch (error) {
+    try { unlinkSync(tempPath); } catch {}
     try { unlinkSync(ownerPath); } catch {}
-    try { rmdirSync(lockPath); } catch {}
+    try { removeTempSiblings(lockPath); rmdirSync(lockPath); } catch {}
     throw error;
   }
 };
@@ -234,6 +245,7 @@ const assertOwned = (lockPath, token) => {
 const removeLock = (lockPath) => {
   const ownerPath = path.join(lockPath, 'owner.json');
   unlinkSync(ownerPath);
+  removeTempSiblings(lockPath);
   fsyncDirectory(lockPath);
   rmdirSync(lockPath);
   fsyncDirectory(path.dirname(lockPath));
@@ -299,7 +311,7 @@ ensure_install_deployment_lock() {
     load_persisted_install_ownership_identity "$SANCTUARY_ENV_FILE"
     resolve_install_project_identity
     SANCTUARY_DEPLOYMENT_ID="${SANCTUARY_DEPLOYMENT_ID:-deploy-$SANCTUARY_PROJECT}"
-    SANCTUARY_OPERATION_RUN_ID="${SANCTUARY_OPERATION_RUN_ID:-run-$$}"
+    SANCTUARY_OPERATION_RUN_ID="${SANCTUARY_OPERATION_RUN_ID:-run-$(date -u +%Y%m%d-%H%M%S)-$$-$(node -e 'process.stdout.write(crypto.randomUUID().slice(0, 8))')}"
     SANCTUARY_LOCK_CONTROLLER_PID="${SANCTUARY_LOCK_CONTROLLER_PID:-$$}"
     export SANCTUARY_PROJECT_DIR SANCTUARY_RUNTIME_DIR SANCTUARY_ENV_FILE SANCTUARY_PROJECT
     export SANCTUARY_DEPLOYMENT_ID SANCTUARY_OPERATION_RUN_ID SANCTUARY_LOCK_CONTROLLER_PID

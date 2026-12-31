@@ -92,6 +92,68 @@ function readOwner(lockPath) {
   return { owner, digest: canonicalSha256(owner) };
 }
 
+function probePartialOwnerProcess(rawText) {
+  const pidMatch = rawText.match(/"pid"\s*:\s*([1-9][0-9]*)/);
+  if (!pidMatch) return { hasPid: false, matches: null };
+  const pid = Number(pidMatch[1]);
+  if (!Number.isSafeInteger(pid) || pid < 1) return { hasPid: false, matches: null };
+  const startMatch = rawText.match(/"processStartIdentity"\s*:\s*"([^"]+)"/);
+  if (startMatch) {
+    return { hasPid: true, matches: processMatches({ pid, processStartIdentity: startMatch[1] }) };
+  }
+  try {
+    process.kill(pid, 0);
+    return { hasPid: true, matches: true };
+  } catch (error) {
+    if (error.code === 'ESRCH') return { hasPid: true, matches: false };
+    if (error.code === 'EPERM') return { hasPid: true, matches: true };
+    return { hasPid: true, matches: null };
+  }
+}
+
+function inspectCorruptOwner(lockPath, error) {
+  try {
+    const bytes = readFileSync(ownerPath(lockPath));
+    const ownerDigest = sha256(bytes);
+    if (bytes.length === 0) {
+      return { state: 'ambiguous', reason: 'owner record is empty', ownerDigest };
+    }
+    const rawText = bytes.toString('utf8');
+    if (rawText.trimStart().startsWith('{')) {
+      const partial = probePartialOwnerProcess(rawText);
+      if (partial.hasPid) {
+        if (partial.matches === false) {
+          return {
+            state: 'ambiguous',
+            reason: 'owner record is truncated (owner process is not running)',
+            ownerDigest,
+            processMatches: false,
+          };
+        }
+        return {
+          state: 'ambiguous',
+          reason: 'owner record is truncated (owner process may still be running)',
+          ownerDigest,
+          processMatches: partial.matches,
+        };
+      }
+      if (/invalid JSON|unexpected end|unterminated/i.test(error.message)) {
+        return { state: 'ambiguous', reason: 'owner record is truncated', ownerDigest };
+      }
+    }
+    return { state: 'ambiguous', reason: error.message, ownerDigest };
+  } catch {
+    return { state: 'ambiguous', reason: error.message };
+  }
+}
+
+const RECOVERABLE_AMBIGUOUS_REASONS = new Set([
+  'owner record is missing',
+  'owner record is empty',
+  'owner record is truncated (owner process is not running)',
+  'owner record is truncated',
+]);
+
 export function inspectDeploymentLock(lockPath) {
   try {
     const { owner, digest } = readOwner(lockPath);
@@ -106,10 +168,7 @@ export function inspectDeploymentLock(lockPath) {
         throw lockError;
       }
     }
-    try {
-      const bytes = readFileSync(ownerPath(lockPath));
-      return { state: 'ambiguous', reason: error.message, ownerDigest: sha256(bytes) };
-    } catch { return { state: 'ambiguous', reason: error.message }; }
+    return inspectCorruptOwner(lockPath, error);
   }
 }
 
@@ -195,8 +254,12 @@ export function recoverStaleDeploymentLock(lockPath, expectedOwnerDigest) {
   const inspection = inspectDeploymentLock(lockPath);
   if (!['locked', 'ambiguous'].includes(inspection.state)) throw new Error('deployment lock is not held');
   if (inspection.ownerDigest !== expectedOwnerDigest) throw new Error('deployment lock changed before recovery');
-  if (inspection.state === 'ambiguous' && inspection.reason !== 'owner record is missing') {
-    throw new Error('deployment lock owner record is ambiguous');
+  if (inspection.state === 'ambiguous' && !RECOVERABLE_AMBIGUOUS_REASONS.has(inspection.reason)) {
+    throw new Error(
+      inspection.processMatches === true
+        ? 'deployment lock owner is still running'
+        : 'deployment lock owner record is ambiguous',
+    );
   }
   if (inspection.state === 'locked' && inspection.processMatches !== false) {
     throw new Error(inspection.processMatches ? 'deployment lock owner is still running' : 'deployment lock owner liveness is ambiguous');

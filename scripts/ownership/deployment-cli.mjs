@@ -218,6 +218,16 @@ function finalizePreparedCommand(request) {
   output(storeFrom(request).finalizePreparedRevision(request));
 }
 
+function abortPendingCommand(request) {
+  exact(request, ['runtimeDirectory', 'deploymentId', 'operationRunId', 'lockToken', 'expectedPendingDigest']);
+  output(storeFrom(request).abortPendingRevision(request));
+}
+
+function discardPreparedCommand(request) {
+  exact(request, ['runtimeDirectory', 'deploymentId', 'operationRunId', 'lockToken', 'expectedPreparedDigest']);
+  output(storeFrom(request).discardPreparedRevision(request));
+}
+
 function beginRollbackCommand(request) {
   exact(request, ['runtimeDirectory', 'deploymentId', 'operationRunId', 'lockToken', 'expectedActiveDigest', 'targetGeneration']);
   output(storeFrom(request).beginRollback(request));
@@ -261,6 +271,7 @@ const COMMANDS = new Map([
   ['lock-release', lockReleaseCommand], ['lock-heartbeat', lockHeartbeatCommand], ['lock-recover', lockRecoverCommand],
   ['prepare', prepareCommand], ['transition', transitionCommand], ['activate', activateCommand],
   ['finalize-prepared', finalizePreparedCommand],
+  ['abort-pending', abortPendingCommand], ['discard-prepared', discardPreparedCommand],
   ['begin-rollback', beginRollbackCommand], ['complete-rollback', completeRollbackCommand],
   ['inspect', inspectCommand], ['compose-args', composeArgsCommand],
 ]);

@@ -37,6 +37,9 @@ move_file() {
 
   mv "$source_file" "$dest_file"
   case "$dest_file" in
+    */privkey.pem|privkey.pem)
+      # Preserve operator private key permissions; never weaken them to 0644.
+      ;;
     *.pem)
       chmod 644 "$dest_file" 2>/dev/null || true
       ;;

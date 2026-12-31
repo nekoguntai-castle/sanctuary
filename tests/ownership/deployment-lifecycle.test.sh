@@ -505,6 +505,35 @@ deployment_verify_legacy_upgrade
 deployment_activate
 deployment_lock_release
 
+# Production abort-pending and discard-prepared recover stuck pointers back to active.
+printf 'services:\n  app:\n    image: example:third-broken\n' > "$PROJECT/docker-compose.yml"
+unset SANCTUARY_DEPLOYMENT_LOCK_TOKEN DEPLOYMENT_LOCK_OWNERSHIP SANCTUARY_PENDING_DIGEST
+export SANCTUARY_OPERATION_RUN_ID=run-pending-abort
+deployment_begin no no no
+[ "$SANCTUARY_DEPLOYMENT_GENERATION" = 3 ]
+deployment_transition build_started
+deployment_lock_release
+
+unset SANCTUARY_DEPLOYMENT_LOCK_TOKEN DEPLOYMENT_LOCK_OWNERSHIP SANCTUARY_PENDING_DIGEST
+export SANCTUARY_OPERATION_RUN_ID=run-abort-action
+abort_result="$(deployment_abort_pending)"
+[ "$abort_result" = "$(printf 'aborted\t3\t2')" ]
+[ ! -e "$RUNTIME/ownership/deployments/deployment-test/pending-revision.json" ]
+[ ! -e "$RUNTIME/ownership/deployments/deployment-test/mutation-lock" ]
+
+export SANCTUARY_OPERATION_RUN_ID=run-prepared-discard
+deployment_begin no no no
+[ "$SANCTUARY_DEPLOYMENT_GENERATION" = 4 ]
+deployment_finalize_prepared
+deployment_lock_release
+
+unset SANCTUARY_DEPLOYMENT_LOCK_TOKEN DEPLOYMENT_LOCK_OWNERSHIP SANCTUARY_PENDING_DIGEST
+export SANCTUARY_OPERATION_RUN_ID=run-discard-action
+discard_result="$(deployment_discard_prepared)"
+[ "$discard_result" = "$(printf 'discarded\t4\t2')" ]
+[ ! -e "$RUNTIME/ownership/deployments/deployment-test/prepared-revision.json" ]
+[ ! -e "$RUNTIME/ownership/deployments/deployment-test/mutation-lock" ]
+
 grep -RIl 'not-recorded' "$RUNTIME/ownership" | grep -q . && {
   echo 'deployment state leaked environment contents' >&2
   exit 1

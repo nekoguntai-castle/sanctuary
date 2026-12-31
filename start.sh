@@ -13,6 +13,8 @@
 #   ./start.sh --rebuild        # Rebuild containers (after updates)
 #   ./start.sh --stop           # Stop all services
 #   ./start.sh --logs           # View logs
+#   ./start.sh --abort-pending  # Discard an unfinished pending revision and return to active
+#   ./start.sh --discard-prepared # Discard an unactivated prepared revision and return to active
 # ============================================
 
 # Requires bash 4.4+; macOS ships 3.2, so fail fast. Keep this the first
@@ -296,8 +298,14 @@ check_docker_prerequisites() {
     fi
 }
 
-# Run Docker checks
-check_docker_prerequisites
+# Run Docker checks (skip for offline ownership pointer recovery and help)
+case "${1:-}" in
+    --abort-pending|--discard-prepared|--help|-h)
+        ;;
+    *)
+        check_docker_prerequisites
+        ;;
+esac
 
 # Check if local images exist - if not, we need to build
 NEED_BUILD="no"
@@ -537,6 +545,16 @@ case "${1:-}" in
         "$SCRIPT_DIR/scripts/ownership/run-operator-compose.sh" down
         echo "Sanctuary stopped."
         ;;
+    --abort-pending)
+        echo "Aborting pending deployment revision..."
+        IFS=$'\t' read -r _ aborted_gen active_gen <<< "$(deployment_abort_pending)"
+        echo "Aborted pending generation ${aborted_gen}. Active generation: ${active_gen}."
+        ;;
+    --discard-prepared)
+        echo "Discarding prepared deployment revision..."
+        IFS=$'\t' read -r _ discarded_gen active_gen <<< "$(deployment_discard_prepared)"
+        echo "Discarded prepared generation ${discarded_gen}. Active generation: ${active_gen}."
+        ;;
     --logs)
         detect_enabled_stacks yes
         configure_enabled_stacks
@@ -686,6 +704,8 @@ case "${1:-}" in
         echo "  --rebuild         Rebuild containers (use after updates)"
         echo "  --stop            Stop all services"
         echo "  --logs            View container logs"
+        echo "  --abort-pending   Discard an unfinished pending revision and return to active"
+        echo "  --discard-prepared Discard an unactivated prepared revision and return to active"
         echo "  --help            Show this help"
         echo ""
         echo "Environment variables:"

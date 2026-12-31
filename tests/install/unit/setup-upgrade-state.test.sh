@@ -282,9 +282,108 @@ resume_reensure_contract() (
     [[ "$(sed -n "$((up_line - 1))p" "$log")" == pin ]] || fail "resume started postgres without pinning resource labels: $(cat "$log")"
     if [[ "$offline" == true ]]; then grep -q 'up -d --no-build --pull never postgres' "$log" || fail 'offline re-ensure lost --pull never'; fi
 )
+make_fake_volume_docker() {
+    local bin_dir="$1"
+    mkdir -p "$bin_dir"
+    cat > "$bin_dir/docker" <<'DOCKER'
+#!/usr/bin/env bash
+[ "${1:-}" = volume ] && [ "${2:-}" = ls ] || exit 0
+shift 2
+want_project="" want_volume="" want_name=""
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --filter)
+            case "$2" in
+                label=com.docker.compose.project=*) want_project="${2#label=com.docker.compose.project=}" ;;
+                label=com.docker.compose.volume=*) want_volume="${2#label=com.docker.compose.volume=}" ;;
+                name=*) want_name="${2#name=}" ;;
+            esac
+            shift 2 ;;
+        *) shift ;;
+    esac
+done
+while read -r name project volume; do
+    [ -n "$name" ] || continue
+    [ -z "$want_project" ] || [ "$project" = "$want_project" ] || continue
+    [ -z "$want_volume" ] || [ "$volume" = "$want_volume" ] || continue
+    [ -z "$want_name" ] || [[ "$name" =~ $want_name ]] || continue
+    printf '%s\n' "$name"
+done <<< "${FIXTURE_VOLUMES:-}"
+DOCKER
+    chmod +x "$bin_dir/docker"
+}
+existing_db_identity_guard_contract() (
+    local fixture
+    fixture="$(mktemp -d "$ROOT/.tmp/setup-db-guard.XXXXXX")"
+    make_fake_volume_docker "$fixture/bin"
+    PATH="$fixture/bin:$PATH"
+    export FIXTURE_VOLUMES="sanctuary_postgres_data sanctuary postgres_data"
+    SANCTUARY_PROJECT=sanctuary
+    ENV_FILE="$fixture/sanctuary.env"
+    LEGACY_LOCAL_ENV_FILE="$fixture/absent"
+    OPT_NEW_IDENTITY=false
+    unset JWT_SECRET ENCRYPTION_KEY ENCRYPTION_SALT GATEWAY_SECRET POSTGRES_PASSWORD || true
+    eval "$(extract has_existing_database)"
+    eval "$(extract guard_existing_database_identity)"
+
+    local out status=0
+    out="$(guard_existing_database_identity 2>&1)" || status=$?
+    [[ "$status" != 0 ]] || fail 'existing DB with missing env must fail closed'
+    [[ "$out" == *"--new-identity"* ]] || fail "missing --new-identity recovery guidance: $out"
+    [[ ! -e "$ENV_FILE" ]] || fail 'guard must not create ENV_FILE'
+
+    printf 'JWT_SECRET=only-jwt\n' > "$ENV_FILE"
+    status=0
+    out="$(guard_existing_database_identity 2>&1)" || status=$?
+    [[ "$status" != 0 ]] || fail 'existing DB with incomplete env must fail closed'
+    [[ "$out" == *"POSTGRES_PASSWORD"* ]] || fail "missing secret name in guard error: $out"
+
+    cat > "$ENV_FILE" <<'ENV'
+JWT_SECRET=jwt
+ENCRYPTION_KEY=key
+ENCRYPTION_SALT=salt
+GATEWAY_SECRET=gw
+POSTGRES_PASSWORD=pg
+ENV
+    guard_existing_database_identity >/dev/null || fail 'complete env must pass existing-DB guard'
+
+    ENV_FILE="$fixture/missing-again.env"
+    OPT_NEW_IDENTITY=true
+    guard_existing_database_identity >/dev/null || fail '--new-identity must allow proceeding'
+)
+privkey_permission_preservation_contract() (
+    local fixture mode
+    fixture="$(mktemp -d "$ROOT/.tmp/setup-privkey.XXXXXX")"
+    mkdir -p "$fixture/ssl"
+    printf 'cert\n' > "$fixture/ssl/fullchain.pem"
+    printf 'key\n' > "$fixture/ssl/privkey.pem"
+    chmod 644 "$fixture/ssl/fullchain.pem"
+    chmod 600 "$fixture/ssl/privkey.pem"
+    SSL_DIR="$fixture/ssl"
+    LEGACY_SSL_DIR="$ROOT/docker/nginx/ssl"
+    eval "$(extract generate_ssl_certificates)"
+    generate_ssl_certificates >/dev/null
+    mode="$(stat -c %a "$fixture/ssl/privkey.pem")"
+    [[ "$mode" == 600 ]] || fail "setup.sh weakened existing privkey.pem mode to $mode"
+
+    mkdir -p "$fixture/repo/scripts/secrets" "$fixture/repo/docker/nginx/ssl" "$fixture/runtime"
+    cp "$ROOT/scripts/secrets/migrate-runtime-secrets.sh" "$fixture/repo/scripts/secrets/migrate-runtime-secrets.sh"
+    printf 'cert\n' > "$fixture/repo/docker/nginx/ssl/fullchain.pem"
+    printf 'key\n' > "$fixture/repo/docker/nginx/ssl/privkey.pem"
+    chmod 644 "$fixture/repo/docker/nginx/ssl/fullchain.pem"
+    chmod 600 "$fixture/repo/docker/nginx/ssl/privkey.pem"
+    SANCTUARY_RUNTIME_DIR="$fixture/runtime" bash "$fixture/repo/scripts/secrets/migrate-runtime-secrets.sh" >/dev/null
+    mode="$(stat -c %a "$fixture/runtime/ssl/privkey.pem")"
+    [[ "$mode" == 600 ]] || fail "migrate-runtime-secrets.sh weakened privkey.pem mode to $mode"
+)
+install_lock_atomicity_contract() (
+    grep -q 'linkSync' "$ROOT/install.sh" || fail 'install.sh lock writer must use atomic temp + linkSync'
+    grep -q 'SANCTUARY_OPERATION_RUN_ID=.*randomUUID' "$ROOT/install.sh" \
+        || fail 'install.sh SANCTUARY_OPERATION_RUN_ID must include a unique UUID component'
+)
 mkdir -p "$ROOT/.tmp"
 failures=0
-for contract in 'mode_contract false offline online ""' 'mode_contract false online online ""' 'mode_contract true online offline v0.8.74-rc2' 'mode_contract true offline offline v0.8.74-rc2' 'startup_contract true 42' 'startup_contract false 42' 'startup_contract true 0' 'startup_contract true 42 true' 'startup_contract false 42 true' 'health_contract true' 'health_contract false' 'health_contract missing' 'health_contract unhealthy' 'health_contract alternating' 'backup_reminder_contract' 'secret_fallback_contract' 'secret_hard_fail_contract' 'secret_openssl_contract' 'env_file_preservation_contract' 'resume_reensure_contract false' 'resume_reensure_contract true'; do
+for contract in 'mode_contract false offline online ""' 'mode_contract false online online ""' 'mode_contract true online offline v0.8.74-rc2' 'mode_contract true offline offline v0.8.74-rc2' 'startup_contract true 42' 'startup_contract false 42' 'startup_contract true 0' 'startup_contract true 42 true' 'startup_contract false 42 true' 'health_contract true' 'health_contract false' 'health_contract missing' 'health_contract unhealthy' 'health_contract alternating' 'backup_reminder_contract' 'secret_fallback_contract' 'secret_hard_fail_contract' 'secret_openssl_contract' 'env_file_preservation_contract' 'resume_reensure_contract false' 'resume_reensure_contract true' 'existing_db_identity_guard_contract' 'privkey_permission_preservation_contract' 'install_lock_atomicity_contract'; do
     if ( eval "$contract" ); then echo "PASS: $contract"; else failures=$((failures + 1)); fi
 done
 [[ "$failures" == 0 ]]

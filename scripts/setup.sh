@@ -15,6 +15,7 @@
 #
 # Options:
 #   --force              Overwrite existing runtime env without prompting
+#   --new-identity       Explicitly allow generating new secrets when an existing database volume is present
 #   --non-interactive    Don't prompt for any input (use defaults or env vars)
 #   --no-start           Don't start services after setup
 #   --upgrade            Force clean rebuild of Docker images (no cache)
@@ -108,6 +109,7 @@ COMPOSE_SSL_DIR="${SANCTUARY_COMPOSE_SSL_DIR:-$SSL_DIR}"
 # Default Options
 # ============================================
 OPT_FORCE=false
+OPT_NEW_IDENTITY=false
 OPT_NON_INTERACTIVE=false
 OPT_NO_START=false
 OPT_SKIP_SSL=false
@@ -138,6 +140,10 @@ while [[ $# -gt 0 ]]; do
     case $1 in
         --force)
             OPT_FORCE=true
+            shift
+            ;;
+        --new-identity)
+            OPT_NEW_IDENTITY=true
             shift
             ;;
         --non-interactive)
@@ -687,9 +693,75 @@ generate_ssl_certificates() {
         fi
     else
         echo -e "${GREEN}✓${NC} SSL certificates already exist"
-        chmod 644 "$SSL_DIR/privkey.pem" "$SSL_DIR/fullchain.pem" 2>/dev/null || true
     fi
     echo ""
+}
+
+has_existing_database() {
+    local project="${SANCTUARY_PROJECT:-${COMPOSE_PROJECT_NAME:-sanctuary}}"
+    local owned="" vol=""
+
+    command -v docker >/dev/null 2>&1 || return 1
+    owned="$(docker volume ls -q \
+        --filter "label=com.docker.compose.project=$project" \
+        --filter "label=com.docker.compose.volume=postgres_data" 2>/dev/null)" || return 1
+    [ -n "$owned" ] || owned="$(docker volume ls -q --filter "name=^${project}_postgres_data\$" 2>/dev/null)" || return 1
+    while IFS= read -r vol; do
+        [ -n "$vol" ] || continue
+        if [[ "$vol" == "${project}_postgres_data" ]] || [[ "$vol" == *_postgres_data ]] || [[ "$vol" == postgres_data ]]; then
+            return 0
+        fi
+        if [ "$(docker volume inspect --format '{{index .Labels "com.docker.compose.volume"}}' "$vol" 2>/dev/null || true)" = "postgres_data" ]; then
+            return 0
+        fi
+    done <<< "$owned"
+    return 1
+}
+
+guard_existing_database_identity() {
+    if [ "${OPT_NEW_IDENTITY:-false}" = true ]; then
+        return 0
+    fi
+    if ! has_existing_database; then
+        return 0
+    fi
+
+    local missing_secrets=""
+    missing_secrets="$(
+        if [ -f "$LEGACY_LOCAL_ENV_FILE" ] && [ ! -f "$ENV_FILE" ]; then
+            set -a
+            # shellcheck disable=SC1090
+            source "$LEGACY_LOCAL_ENV_FILE"
+            set +a
+        fi
+        if [ -f "$ENV_FILE" ]; then
+            set -a
+            # shellcheck disable=SC1090
+            source "$ENV_FILE"
+            set +a
+        fi
+        missing=""
+        # Note: existing ENCRYPTION_KEY without ENCRYPTION_SALT is explicitly rejected
+        # with migration guidance inside load_or_generate_secrets().
+        for key in JWT_SECRET ENCRYPTION_KEY GATEWAY_SECRET POSTGRES_PASSWORD; do
+            if [ -z "${!key:-}" ]; then
+                missing="$missing $key"
+            fi
+        done
+        printf '%s' "${missing# }"
+    )"
+
+    if [ -n "$missing_secrets" ]; then
+        echo -e "${RED}✗${NC} Refusing to generate new secrets over an existing PostgreSQL database volume for project '${SANCTUARY_PROJECT:-${COMPOSE_PROJECT_NAME:-sanctuary}}'." >&2
+        echo "  Missing required identity secrets: $missing_secrets" >&2
+        echo "  Checked runtime env: $ENV_FILE" >&2
+        echo "" >&2
+        echo "  Recovery:" >&2
+        echo "    1. Restore your original sanctuary.env to $ENV_FILE (or set SANCTUARY_ENV_FILE=/path/to/sanctuary.env) and re-run setup." >&2
+        echo "    2. Only if you intentionally want a new identity (existing encrypted 2FA/node secrets will become unreadable), re-run with --new-identity." >&2
+        return 1
+    fi
+    return 0
 }
 
 # ============================================
@@ -1540,6 +1612,10 @@ main() {
     # lock-free.
     deployment_lock_only_acquire
     trap deployment_lock_release EXIT
+
+    # Fail closed before generating secrets if an existing database volume is
+    # present without a complete runtime identity.
+    guard_existing_database_identity
 
     # Load existing secrets or generate new ones
     load_or_generate_secrets

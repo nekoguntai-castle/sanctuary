@@ -314,7 +314,7 @@ function useActive() {
   const held = lock(store, operationRunId);
   try {
     const inspection = store.inspect();
-    if (inspection.pending) throw new Error('deployment has an unresolved pending revision');
+    if (inspection.pending) throw new Error('deployment has an unresolved pending revision (run ./start.sh --abort-pending to discard it)');
     if (!inspection.active) throw new Error('deployment is unregistered; mutation is refused');
     store.readManifest(inspection.active.value.generation, { verifySnapshots: true });
     output(['active', inspection.active.value.generation, '-', held.token, held.owned ? 'owned' : 'inherited', 'active']);
@@ -375,6 +375,38 @@ function finalizePrepared() {
   output(['prepared']);
 }
 
+function abortPending() {
+  const { store } = state();
+  const operationRunId = required('SANCTUARY_OPERATION_RUN_ID');
+  const held = lock(store, operationRunId);
+  try {
+    const inspection = store.reconcilePointers({ operationRunId, lockToken: held.token });
+    if (!inspection.pending) throw new Error('no pending deployment revision to abort');
+    const result = store.abortPendingRevision({
+      operationRunId, lockToken: held.token, expectedPendingDigest: inspection.pending.digest,
+    });
+    output(['aborted', result.aborted.generation, result.active?.value.generation ?? 'none']);
+  } finally {
+    if (held.owned) releaseLocks(store, held, operationRunId, { releaseProject: held.projectOwned });
+  }
+}
+
+function discardPrepared() {
+  const { store } = state();
+  const operationRunId = required('SANCTUARY_OPERATION_RUN_ID');
+  const held = lock(store, operationRunId);
+  try {
+    const inspection = store.reconcilePointers({ operationRunId, lockToken: held.token });
+    if (!inspection.prepared) throw new Error('no prepared deployment revision to discard');
+    const result = store.discardPreparedRevision({
+      operationRunId, lockToken: held.token, expectedPreparedDigest: inspection.prepared.digest,
+    });
+    output(['discarded', result.discarded.generation, result.active?.value.generation ?? 'none']);
+  } finally {
+    if (held.owned) releaseLocks(store, held, operationRunId, { releaseProject: held.projectOwned });
+  }
+}
+
 function composeArgs(generation) {
   const { store } = state();
   const revision = store.readManifest(Number(generation), { verifySnapshots: true });
@@ -396,6 +428,7 @@ const COMMANDS = new Map([
   ['guard-legacy-cleanup', [guardLegacyCleanup, 1]], ['use-active', [useActive, 0]],
   ['transition', [transition, 1]], ['activate', [activate, 0]],
   ['finalize-prepared', [finalizePrepared, 0]],
+  ['abort-pending', [abortPending, 0]], ['discard-prepared', [discardPrepared, 0]],
   ['verify-legacy-preconditions', [verifyLegacyPreconditions, 0]],
   ['verify-legacy-compose-volume', [verifyLegacyComposeVolume, 2]],
   ['verify-legacy-upgrade', [verifyLegacyUpgrade, 0]], ['compose-args', [composeArgs, 1]],
@@ -405,7 +438,7 @@ const COMMANDS = new Map([
 async function main([command, ...args]) {
   const entry = COMMANDS.get(command);
   if (!entry || args.length !== entry[1]) {
-    throw new Error('usage: deployment-session.mjs begin|lock-only|assert-lock|guard-legacy-cleanup PROJECT|use-active|transition STAGE|activate|finalize-prepared|verify-legacy-preconditions|verify-legacy-compose-volume COMPOSE_RESOURCE LOCATOR|verify-legacy-upgrade|compose-args GENERATION|release');
+    throw new Error('usage: deployment-session.mjs begin|lock-only|assert-lock|guard-legacy-cleanup PROJECT|use-active|transition STAGE|activate|finalize-prepared|abort-pending|discard-prepared|verify-legacy-preconditions|verify-legacy-compose-volume COMPOSE_RESOURCE LOCATOR|verify-legacy-upgrade|compose-args GENERATION|release');
   }
   entry[0](...args);
 }

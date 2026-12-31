@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -386,4 +386,110 @@ test('rollback points active only after target snapshots and rollback health ver
   const restored = fixtureState.store.completeRollback({ operationRunId: 'run-rollback', lockToken: owner.token, expectedPendingDigest: rollback.pendingDigest });
   assert.equal(restored.active.generation, 1);
   releaseDeploymentLock(fixtureState.store.lockPath, owner.token, 'run-rollback');
+});
+
+test('production abortPendingRevision and discardPreparedRevision recover stuck pointers back to active', () => {
+  const fixtureState = fixture();
+  let owner = acquireDeploymentLock(fixtureState.store.lockPath, { operationRunId: 'run-1' });
+  const first = fixtureState.store.prepareRevision({
+    bundle: resolveDeploymentDefinition(fixtureState.definitionOptions), expectedActiveDigest: null,
+    operationRunId: 'run-1', lockToken: owner.token,
+  });
+  const firstHealthy = advanceDeployment(fixtureState.store, owner, first);
+  fixtureState.store.activateRevision({
+    operationRunId: 'run-1', lockToken: owner.token, expectedPendingDigest: firstHealthy.pendingDigest,
+  });
+  releaseDeploymentLock(fixtureState.store.lockPath, owner.token, 'run-1');
+
+  // Stuck pending upgrade on generation 2 (e.g. failed build or compose change).
+  writeFileSync(path.join(fixtureState.root, 'docker-compose.yml'), 'services:\n  app:\n    image: broken:test\n');
+  owner = acquireDeploymentLock(fixtureState.store.lockPath, { operationRunId: 'run-failed-upgrade' });
+  const activeDigest = fixtureState.store.readActive().value.manifestDigest;
+  let pending = fixtureState.store.prepareRevision({
+    bundle: resolveDeploymentDefinition(fixtureState.definitionOptions),
+    expectedActiveDigest: activeDigest, operationRunId: 'run-failed-upgrade', lockToken: owner.token,
+  });
+  pending = fixtureState.store.transitionPending({
+    operationRunId: 'run-failed-upgrade', lockToken: owner.token,
+    expectedPendingDigest: pending.pendingDigest, nextStage: 'build_started',
+  });
+  releaseDeploymentLock(fixtureState.store.lockPath, owner.token, 'run-failed-upgrade');
+
+  // Abort pending under a new recovery operation lock.
+  owner = acquireDeploymentLock(fixtureState.store.lockPath, { operationRunId: 'run-abort' });
+  assert.throws(() => fixtureState.store.abortPendingRevision({
+    operationRunId: 'run-abort', lockToken: owner.token, expectedPendingDigest: '0'.repeat(64),
+  }), /compare-and-swap/);
+  const aborted = fixtureState.store.abortPendingRevision({
+    operationRunId: 'run-abort', lockToken: owner.token, expectedPendingDigest: pending.pendingDigest,
+  });
+  assert.equal(aborted.aborted.generation, 2);
+  assert.equal(aborted.aborted.stage, 'build_started');
+  assert.equal(fixtureState.store.inspect().pending, null);
+  assert.equal(fixtureState.store.inspect().active.value.generation, 1);
+
+  // Generation 2 is never reused; next prepare allocates generation 3.
+  const third = fixtureState.store.prepareRevision({
+    bundle: resolveDeploymentDefinition(fixtureState.definitionOptions),
+    expectedActiveDigest: activeDigest, operationRunId: 'run-abort', lockToken: owner.token,
+  });
+  assert.equal(third.manifest.generation, 3);
+  const finalized = fixtureState.store.finalizePreparedRevision({
+    operationRunId: 'run-abort', lockToken: owner.token, expectedPendingDigest: third.pendingDigest,
+  });
+  assert.throws(() => fixtureState.store.discardPreparedRevision({
+    operationRunId: 'run-abort', lockToken: owner.token, expectedPreparedDigest: '0'.repeat(64),
+  }), /compare-and-swap/);
+  const discarded = fixtureState.store.discardPreparedRevision({
+    operationRunId: 'run-abort', lockToken: owner.token, expectedPreparedDigest: finalized.preparedDigest,
+  });
+  assert.equal(discarded.discarded.generation, 3);
+  assert.equal(fixtureState.store.inspect().prepared, null);
+  assert.equal(fixtureState.store.inspect().active.value.generation, 1);
+  assert.equal(fixtureState.store.nextGeneration(), 4);
+  releaseDeploymentLock(fixtureState.store.lockPath, owner.token, 'run-abort');
+});
+
+test('stale lock recovery handles 0-byte and dead-PID truncated owner.json while refusing live-PID truncation', () => {
+  const fixtureState = fixture();
+  const lockPath = fixtureState.store.lockPath;
+
+  // 1. 0-byte owner.json from crash right after O_CREAT.
+  mkdirSync(lockPath, { recursive: true, mode: 0o700 });
+  writeFileSync(path.join(lockPath, 'owner.json'), '', { mode: 0o600 });
+  const emptyInspection = inspectDeploymentLock(lockPath);
+  assert.equal(emptyInspection.state, 'ambiguous');
+  assert.equal(emptyInspection.reason, 'owner record is empty');
+  recoverStaleDeploymentLock(lockPath, emptyInspection.ownerDigest);
+  assert.equal(inspectDeploymentLock(lockPath).state, 'unlocked');
+
+  // 2. Truncated owner.json with a proven dead PID.
+  const deadChild = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))']);
+  const deadPid = Number(deadChild.stdout.toString());
+  mkdirSync(lockPath, { recursive: true, mode: 0o700 });
+  writeFileSync(
+    path.join(lockPath, 'owner.json'),
+    `{"acquiredAt":"2026-12-30T00:00:00.000Z","operationRunId":"run-crash","pid":${deadPid},"processStartIdentity":"linux-boot`,
+    { mode: 0o600 },
+  );
+  const deadTruncated = inspectDeploymentLock(lockPath);
+  assert.equal(deadTruncated.state, 'ambiguous');
+  assert.equal(deadTruncated.processMatches, false);
+  recoverStaleDeploymentLock(lockPath, deadTruncated.ownerDigest);
+  assert.equal(inspectDeploymentLock(lockPath).state, 'unlocked');
+
+  // 3. Truncated owner.json with a live PID must be refused.
+  mkdirSync(lockPath, { recursive: true, mode: 0o700 });
+  writeFileSync(
+    path.join(lockPath, 'owner.json'),
+    `{"acquiredAt":"2026-12-30T00:00:00.000Z","operationRunId":"run-live","pid":${process.pid},"processStartIdentity":"linux-boot`,
+    { mode: 0o600 },
+  );
+  const liveTruncated = inspectDeploymentLock(lockPath);
+  assert.equal(liveTruncated.state, 'ambiguous');
+  assert.notEqual(liveTruncated.processMatches, false);
+  assert.throws(
+    () => recoverStaleDeploymentLock(lockPath, liveTruncated.ownerDigest),
+    /still running|ambiguous/,
+  );
 });

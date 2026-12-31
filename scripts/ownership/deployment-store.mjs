@@ -6,6 +6,7 @@ import { assertDeploymentLock } from './deployment-lock.mjs';
 import {
   retireActiveEphemeralRevision, retireFailedEphemeralRevision, retireFailedSuccessorRevision,
 } from './deployment-ephemeral-retirement.mjs';
+import { abortPendingRevision, discardPreparedRevision } from './deployment-recovery.mjs';
 import {
   ensureOwnerDirectory, fsyncDirectory, readCanonical, readOptional, readStableBytes,
   TEMPORARY_STATE_FILE, writeAtomic, writeCreateOnly,
@@ -182,7 +183,7 @@ export class DeploymentStore {
     if (current.value.mode !== 'deploy') throw new Error('rollback recovery requires the rollback controller');
     const manifest = this.readManifest(current.value.generation, { verifySnapshots: true });
     if (manifest.manifest.definitionDigest !== expectedDefinitionDigest) {
-      throw new Error('pending revision definition differs from the requested deployment');
+      throw new Error('pending revision definition differs from the requested deployment (run ./start.sh --abort-pending to discard it and return to the active revision)');
     }
     const active = this.readActive();
     if ((active?.value.manifestDigest ?? null) !== current.value.priorActiveDigest) {
@@ -343,7 +344,7 @@ export class DeploymentStore {
     const revision = this.readManifest(prepared.value.generation, { verifySnapshots: true });
     if (revision.manifestDigest !== prepared.value.manifestDigest
       || revision.manifest.definitionDigest !== expectedDefinitionDigest) {
-      throw new Error('prepared revision definition does not match the requested deployment');
+      throw new Error('prepared revision definition does not match the requested deployment (run ./start.sh --discard-prepared to discard it and return to the active revision)');
     }
     const activeDigest = this.readActive()?.value.manifestDigest ?? null;
     if (activeDigest !== prepared.value.priorActiveDigest) throw new Error('active revision changed before prepared resume');
@@ -392,6 +393,14 @@ export class DeploymentStore {
     unlinkSync(this.pendingPath);
     fsyncDirectory(this.root);
     return { active, activeDigest: canonicalSha256(active) };
+  }
+
+  abortPendingRevision(options) {
+    return abortPendingRevision(this, options);
+  }
+
+  discardPreparedRevision(options) {
+    return discardPreparedRevision(this, options);
   }
 
   retireEphemeralRevision(options) {

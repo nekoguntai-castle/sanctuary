@@ -36,10 +36,25 @@ function resolveExistingFile(filePath, label) {
   return realpathSync(filePath);
 }
 
-function pathIdentity(filePath) {
+function canonicalPathIdentity(filePath) {
+  return `path:${sha256(Buffer.from(filePath))}`;
+}
+
+function verifyEnvFileInput(filePath) {
+  if (!existsSync(filePath)) throw new Error(`deployment environment file does not exist: ${filePath}`);
   const info = lstatSync(filePath);
-  if (!info.isFile() || info.isSymbolicLink()) throw new Error(`definition input must be a regular non-symlink file: ${filePath}`);
-  return `${info.dev}:${info.ino}`;
+  if (!info.isFile() || info.isSymbolicLink()) {
+    throw new Error(`deployment environment file must be a regular non-symlink file: ${filePath}`);
+  }
+  if (realpathSync(filePath) !== filePath) {
+    throw new Error(`deployment environment file canonical path changed: ${filePath}`);
+  }
+  if (typeof process.getuid === 'function' && info.uid !== process.getuid()) {
+    throw new Error(`deployment environment file is not owned by this user: ${filePath}`);
+  }
+  if ((info.mode & 0o002) !== 0) {
+    throw new Error(`deployment environment file must not be world-writable: ${filePath}`);
+  }
 }
 
 function directoryIdentity(directory) {
@@ -138,6 +153,7 @@ export function resolveDeploymentDefinition({
   const projectName = composeProjectName ?? path.basename(projectRoot).toLowerCase();
   if (!PROJECT_NAME.test(projectName)) throw new Error('composeProjectName has an invalid format');
   const resolvedEnvFile = resolveDeploymentEnvFile(projectRoot, { envFile, runtimeDirectory });
+  verifyEnvFileInput(resolvedEnvFile);
   const files = selectedComposeFiles(projectRoot, { installMode, monitoring, tor, customOverlays });
   const resolvedFiles = files.map((candidate) => resolveExistingFile(candidate, 'Compose definition'));
   if (new Set(resolvedFiles).size !== resolvedFiles.length) throw new Error('Compose definition files must not contain duplicates');
@@ -171,7 +187,7 @@ export function resolveDeploymentDefinition({
     projectDirectoryIdentity: directoryIdentity(projectRoot),
     composeProjectName: projectName,
     envFile: resolvedEnvFile,
-    envFileIdentity: pathIdentity(resolvedEnvFile),
+    envFileIdentity: canonicalPathIdentity(resolvedEnvFile),
     installMode,
     profiles,
     overlays: snapshots.map(({ sourcePath, sourceIdentity, snapshotPath, sha256: digest, kind }) => ({
@@ -187,7 +203,7 @@ export function composeArguments(definition, { snapshotRoot, verifyInputs = true
   if (verifyInputs) {
     if (realpathSync(definition.projectDirectory) !== definition.projectDirectory) throw new Error('deployment project directory identity changed');
     if (directoryIdentity(definition.projectDirectory) !== definition.projectDirectoryIdentity) throw new Error('deployment project directory identity changed');
-    if (pathIdentity(definition.envFile) !== definition.envFileIdentity) throw new Error('deployment environment file identity changed');
+    verifyEnvFileInput(definition.envFile);
   }
   const overlays = definition.overlays.map((overlay) => (
     snapshotRoot ? path.join(snapshotRoot, overlay.snapshotPath) : overlay.sourcePath

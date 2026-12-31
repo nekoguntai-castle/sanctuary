@@ -202,6 +202,16 @@ deployment_finalize_prepared() {
   export SANCTUARY_DEPLOYMENT_STATE
 }
 
+deployment_abort_pending() {
+  deployment_lifecycle_initialize
+  node "$DEPLOYMENT_SESSION_SCRIPT" abort-pending
+}
+
+deployment_discard_prepared() {
+  deployment_lifecycle_initialize
+  node "$DEPLOYMENT_SESSION_SCRIPT" discard-prepared
+}
+
 deployment_lock_release() {
   [ "${DEPLOYMENT_LOCK_OWNERSHIP:-}" = owned ] || return 0
   [ -n "${SANCTUARY_DEPLOYMENT_LOCK_TOKEN:-}" ] || return 0
