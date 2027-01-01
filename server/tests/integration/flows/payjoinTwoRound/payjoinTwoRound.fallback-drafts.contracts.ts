@@ -115,7 +115,7 @@ export const registerPayjoinTwoRoundFallbackDraftContracts = (): void => {
       expect(receiver().requests).toHaveLength(0);
     });
 
-    it('refuses to supersede an original bound to a draft while the receiver was answering', async () => {
+    it('refuses to bind a draft to an original already disclosed to the receiver while round one is in flight (C-D9)', async () => {
       const seeded = await seedWallet();
       const original = await createOriginalIntent(seeded);
       const hold = deferred();
@@ -123,14 +123,19 @@ export const registerPayjoinTwoRoundFallbackDraftContracts = (): void => {
       const pending = attemptWithOriginal(seeded, original).then(response => response);
       await vi.waitFor(() => expect(receiver().requests).toHaveLength(1));
 
-      expect((await postDraft(seeded, draftBody(original, original.unsignedPsbt, original))).status).toBe(201);
+      const draftWhileInFlight = await postDraft(seeded, draftBody(original, original.unsignedPsbt, original));
+      expect(draftWhileInFlight.status).toBe(409);
+      expect(draftWhileInFlight.body.details).toMatchObject({ reason: 'payjoin_intent_not_draftable' });
       hold.resolve();
 
       const response = await pending;
-      expect(response.status).toBe(409);
-      expect(response.body.details).toMatchObject({ reason: 'draft_bound_intent' });
-      expect(await payjoinReplacements(seeded.walletId)).toEqual([]);
-      expect(await intentRow(original.intentId)).toMatchObject({ supersededById: null, broadcastState: 'ready' });
+      expect(response.status).toBe(200);
+      expect(response.body).toMatchObject({ success: true, isPayjoin: true });
+      expect(await intentRow(original.intentId)).toMatchObject({
+        supersededById: response.body.intentId,
+        payjoinDisclosedAt: expect.any(Date),
+        broadcastState: 'ready',
+      });
     });
 
     it('serializes a draft insert against a supersession of its original that runs mid-insert', async () => {

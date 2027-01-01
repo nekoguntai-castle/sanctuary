@@ -65,7 +65,10 @@ export const registerPayjoinTwoRoundReleaseRaceContracts = (): void => {
       expect(refused.body.details).toMatchObject({ reason: 'stale_intent' });
       expectOnlyOriginalBroadcast(original);
       expect(await intentRow(proposal.intentId)).toMatchObject({
-        broadcastState: 'ready', supersededById: original.intentId,
+        broadcastState: 'ready',
+        parentIntentId: original.intentId,
+        supersededById: null,
+        payjoinParkedAt: expect.any(Date),
       });
     });
 
@@ -152,7 +155,11 @@ export const registerPayjoinTwoRoundReleaseRaceContracts = (): void => {
       expect((await releaseOriginal(seeded, original)).body).toEqual({ restored: true });
       expect((await broadcastOriginal(seeded, original)).status).toBe(200);
       expect(await payjoinReplacements(seeded.walletId)).toEqual([expect.objectContaining({
-        id: minted.body.intentId, broadcastState: 'ready', supersededById: original.intentId,
+        id: minted.body.intentId,
+        broadcastState: 'ready',
+        parentIntentId: original.intentId,
+        supersededById: null,
+        payjoinParkedAt: expect.any(Date),
       })]);
       expectOnlyOriginalBroadcast(original);
     });

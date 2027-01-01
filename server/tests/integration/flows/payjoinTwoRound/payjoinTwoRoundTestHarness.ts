@@ -434,7 +434,7 @@ export const intentRow = (id: string) => db().transactionSigningIntent.findUniqu
   where: { id },
   select: {
     source: true, broadcastState: true, broadcastMetadata: true, broadcastRawTx: true,
-    supersededById: true, consumedAt: true,
+    parentIntentId: true, supersededById: true, payjoinDisclosedAt: true, payjoinParkedAt: true, consumedAt: true,
   },
 });
 
@@ -445,7 +445,9 @@ export const usageWindows = (walletId: string) => db().policyUsageWindow.findMan
 
 export const payjoinReplacements = (walletId: string) => db().transactionSigningIntent.findMany({
   where: { walletId, source: 'payjoin' },
-  select: { id: true, broadcastState: true, supersededById: true, broadcastMetadata: true },
+  select: {
+    id: true, broadcastState: true, parentIntentId: true, supersededById: true, payjoinParkedAt: true, broadcastMetadata: true,
+  },
 });
 
 /** A promise and its resolver: holds a receiver answer or a prevout lookup open. */

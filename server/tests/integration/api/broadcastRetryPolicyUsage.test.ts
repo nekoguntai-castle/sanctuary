@@ -184,7 +184,14 @@ describeIfDatabase('broadcast retry policy usage (real PolicyUsageWindow)', () =
     expect((await list(wallet.id)).body).toEqual({ items: [], hasMore: false });
     await db.transactionSigningIntent.update({
       where: { id: intent.id },
-      data: { broadcastState: 'unknown', broadcastTxid: txid, broadcastRawTx: '00', broadcastMetadata: {}, broadcastAttemptCount: 60 },
+      data: {
+        broadcastState: 'unknown',
+        broadcastHoldReason: 'stalled',
+        broadcastTxid: txid,
+        broadcastRawTx: '00',
+        broadcastMetadata: {},
+        broadcastAttemptCount: 60,
+      },
     });
     const response = await list(wallet.id);
     expect(response.headers['cache-control']).toBe('no-store');
